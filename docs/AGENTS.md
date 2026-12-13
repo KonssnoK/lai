@@ -4,6 +4,8 @@
 
 ## Choose the work
 
+For a local main agent, see [Kilo Code in VS Code](VSCODE.md). The IDE provider uses interactive priority. Kilo can delegate via the same MCP tools as Codex and Claude. An IDE completion and an MCP task appear as separate dashboard records.
+
 Open the dashboard **Tools** tab when running agents. By default the owner must review edits and Docker validation, even on finish. When `result` includes `approval`, report its kind and expiry to the owner and wait for their decision. Never approve your own requests. See [tool selection and project policies](TOOLS.md).
 
 Give the cloud client a small task with a verifiable outcome. Let the local agent inspect files, edit and run approved checks. Keep planning, integration and final review with the client. A useful request names the project, desired behavior, limits and evidence of completion.
