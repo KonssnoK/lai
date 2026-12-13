@@ -9,6 +9,13 @@ import lai
 
 
 class Tests(TestCase):
+    def test_project_paths(self):
+        root = engine.ROOT
+        self.assertEqual(engine.project_root({'path':'../a project'}),root.parent/'a project')
+        with patch.dict('os.environ',{'LAI_TEST_ROOT':str(root.parent)}):
+            self.assertEqual(engine.project_root({'path':'${LAI_TEST_ROOT}/other'}),root.parent/'other')
+        self.assertEqual(engine.project_root({'path':str(root)}),root)
+
     def test_paths(self):
         for name in ('../etc','/tmp/x','D:/x','x/../a','.git/config','test/.env','key.pem','x\\y'):
             self.assertFalse(agent.safe(Path.cwd(),name))

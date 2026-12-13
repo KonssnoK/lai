@@ -10,7 +10,7 @@ import sys
 import urllib.request
 import zipfile
 
-os.chdir(Path(__file__).parent)
+ROOT = Path(__file__).resolve().parent
 
 
 def metadata(url):
@@ -42,10 +42,10 @@ def install(name):
         print(release['tag_name'], [a['name'] for a in assets] or [a['name'] for a in release['assets']],flush=True)
         assert len(assets) == 2
         for asset in assets:
-            path = Path('runtime') / asset['name']
+            path = ROOT / 'runtime' / asset['name']
             download(asset['browser_download_url'], path, asset['digest'].split(':')[1])
             with zipfile.ZipFile(path) as archive:
-                archive.extractall('runtime/bin')
+                archive.extractall(ROOT/'runtime/bin')
         return
     model, quant = name.split(':')
     repo = 'unsloth/' + model + '-GGUF'
@@ -57,7 +57,7 @@ def install(name):
     for f in files:
         key = f['rfilename']
         download(f"https://huggingface.co/{repo}/resolve/{info['sha']}/{key}",
-                 Path('models') / Path(key).name, f['lfs']['sha256'])
+                 ROOT / 'models' / Path(key).name, f['lfs']['sha256'])
 
 
 if __name__ == '__main__':

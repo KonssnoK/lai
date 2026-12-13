@@ -10,12 +10,17 @@ import httpx
 import psutil
 
 ROOT = Path(__file__).resolve().parent
-os.chdir(ROOT)
 S = ROOT / 'state'
 S.mkdir(exist_ok=True)
-CFG = json.loads(Path('config.json').read_text())
-if Path('local.json').exists():
-    CFG.update(json.loads(Path('local.json').read_text()))
+CFG = json.loads((ROOT/'config.json').read_text(encoding='utf-8-sig'))
+if (ROOT/'local.json').exists():
+    CFG.update(json.loads((ROOT/'local.json').read_text(encoding='utf-8-sig')))
+
+
+def project_root(project):
+    return (ROOT / Path(os.path.expandvars(project['path'])).expanduser()).resolve()
+
+
 API = f"http://127.0.0.1:{CFG['port']}"
 HTTP = httpx.Client(trust_env=False, timeout=5)
 logging.getLogger('httpx').setLevel(logging.WARNING)
@@ -78,7 +83,7 @@ class Engine:
         size = sum(p.stat().st_size for p in model.parent.glob(model.name.split('-00001-of')[0]+'*'))
         if hardware()['ram_free_mb'] < (size >> 20) + 6144:
             raise RuntimeError('Free more RAM before loading model')
-        exe = next(Path('runtime/bin').rglob('llama-server.exe')).resolve()
+        exe = next((ROOT/'runtime/bin').rglob('llama-server.exe')).resolve()
         args = [exe, '-m', model, '--host','127.0.0.1','--port',CFG['port'],
                 '-t',CFG['threads'],'-np',CFG['slots'],'-c',CFG['slots']*CFG['context'],
                 '-ngl', spec.get('layers',99) if mode=='gpu' else 0,
@@ -94,7 +99,7 @@ class Engine:
         env = {k:v for k,v in os.environ.items() if k.upper() in ('SYSTEMROOT','TEMP','TMP','PATH','WINDIR','USERPROFILE')}
         env['LLAMA_API_KEY'] = KEY
         with (S/'server.log').open('wb') as log:
-            self.proc = sp.Popen(list(map(str,args)),stdout=log,stderr=log,stdin=sp.DEVNULL,env=env)
+            self.proc = sp.Popen(list(map(str,args)),cwd=ROOT,stdout=log,stderr=log,stdin=sp.DEVNULL,env=env)
         for _ in range(600):
             if self.proc.poll() is not None:
                 break

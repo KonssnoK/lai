@@ -9,7 +9,7 @@ import lai
 
 async def main():
     lai.demo()
-    server = StdioServerParameters(command=sys.executable,args=['lai.py'])
+    server = StdioServerParameters(command=sys.executable,args=[str(lai.ROOT/'lai.py')])
     async with stdio_client(server) as streams, ClientSession(*streams) as client:
         await client.initialize()
         print([tool.name for tool in (await client.list_tools()).tools],flush=True)

@@ -1,4 +1,4 @@
-from engine import CFG, ROOT, S, comfy, infer
+from engine import CFG, comfy, infer, project_root
 import fnmatch
 import json
 from pathlib import Path
@@ -84,7 +84,7 @@ def check(folder,root,files,project,remaining):
 
 def execute(task,folder,save):
     project = CFG['projects'][task['project']]
-    repo = Path(project['path']).resolve()
+    repo = project_root(project)
     root = folder/'tree'
     role = task['role']
     end = time.monotonic()+CFG['timeout']

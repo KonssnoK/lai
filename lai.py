@@ -245,7 +245,7 @@ if __name__=='__main__':
         marker = S/f'{os.getpid()}.client'
         marker.touch()
         with (S/'worker.log').open('ab') as log:
-            proc = sp.Popen([sys.executable,__file__,'worker','auto'],stdin=sp.DEVNULL,stdout=log,stderr=log)
+            proc = sp.Popen([sys.executable,ROOT/'lai.py','worker','auto'],cwd=ROOT,stdin=sp.DEVNULL,stdout=log,stderr=log)
         try:
             mcp.run()
         finally:

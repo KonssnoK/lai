@@ -1,6 +1,26 @@
-# LAI
+# LAI · Local AI agents
 
-Local asynchronous coding workers for Windows 11. Use Python 3.12, Git, Docker Desktop in Linux container mode and a CUDA-capable NVIDIA driver. All paths below assume D:\src\LAI. Run from that directory in PowerShell.
+Delegate repository work from Codex or Claude Code to local models. LAI runs one shared llama.cpp server and gives each task a detached Git worktree. The client receives a short result and the path to a patch. You review the patch before changing your project.
+
+[GitHub manual](docs/GITHUB.md) · [Agent manual](docs/AGENTS.md) · [Model choices and benchmark results](MODELS.md)
+
+## Try it on an installed machine
+
+Open a new Codex or Claude Code session with the LAI integration enabled. Try this prompt.
+
+> Use LAI to submit a debugger task on project demo with model qwen4. Fix add in calc.py so it sums both inputs. Wait for the result, report the test outcomes and patch path, and leave the original checkout untouched.
+
+Inspect the queue from PowerShell in the LAI directory.
+
+```powershell
+.\lai.cmd metrics
+```
+
+The demo contains an intentional arithmetic error. A passing run produces `state/<task-id>/change.patch` and leaves the error in the original fixture so you can repeat the test. On a fresh clone complete setup first. The smoke test creates the demo repository.
+
+## Requirements
+
+Use Windows 11, Python 3.12, Git, Docker Desktop in Linux container mode and a CUDA-capable NVIDIA driver. Run commands from the repository root in PowerShell. Allow about 45 GB of free disk space for the two starter models, runtime, archives and environment. Optional quantizations and retained worktrees use additional space.
 
 ## Setup
 
@@ -12,14 +32,33 @@ docker pull python:3.12-alpine
 & $p install.py engine Qwen4-35B-A3B:UD-Q4_K_M Qwen3.5-4B:Q4_K_M
 & $p -m unittest -v
 & $p smoke.py qwen4
-codex.cmd mcp add lai -- $p "$PWD\lai.py"
-# Alternative client
-claude.cmd mcp add --scope user lai -- $p "$PWD\lai.py"
+& $p register.py codex
+# Alternative client or both
+& $p register.py claude
 ```
 
 Open a new client session. Ask it to use lai options, submit a demo debugger task to fix add in calc.py, continue planning, then call result with wait_seconds 45. Request detail only on failure. Review the patch before applying it. No client receives full transcripts automatically. No model is downloaded at inference time. The installer selects a recent b-series build and verifies GitHub SHA-256 and Hugging Face LFS checksums. Keep the downloaded archives to reproduce the installed build.
 
-Codex CLI 0.121.0 rejects a pre-existing service_tier value of default on this host. Use `codex.cmd -c 'service_tier="fast"' mcp get lai` for a configuration check without changing the saved tier. Claude Code may require trusting the project before activating user-scoped integrations.
+Codex CLI 0.121.0 can reject an existing service_tier value of default. Add `--compat` to register.py to override the tier for those CLI commands only. Claude Code may require trusting the project before activating user-scoped integrations.
+
+## Run from any directory
+
+The installer, worker, model files, configuration and state are anchored to the checkout. Add its directory to your current PowerShell session while in the repository. You can then change directories and run `lai.cmd metrics` or `lai.cmd profile auto`.
+
+```powershell
+$lai = (Get-Location).Path
+$env:Path = "$lai;$env:Path"
+```
+
+MCP clients store resolved absolute launch paths so a different project's working directory cannot redirect the worker. After moving the checkout, stop old sessions, recreate .venv and reinstall requirements in the new location. Run the following from the new root for existing registrations. Choose codex or claude in place of both if only one is registered.
+
+```powershell
+$p = "$PWD\.venv\Scripts\python.exe"
+& $p register.py both --replace --dry-run
+& $p register.py both --replace
+```
+
+Review the preview before replacing the named lai entries. Restart clients afterwards. Git worktree metadata and historical artifact paths can retain old locations. Finish tasks and preserve reviewed patches before a move. Use git worktree repair for retained worktrees in their owning projects.
 
 ## Register a project
 
@@ -28,7 +67,7 @@ Only register trusted, local Git repositories with a committed HEAD. Copy config
 ```json
 {
   "math": {
-    "path": "D:/src/math",
+    "path": "../math",
     "instructions": "Preserve the public interface and follow STYLE.md.",
     "files": ["src/*.py","tests/*.py","STYLE.md"],
     "editable": ["src/*.py"],
@@ -38,13 +77,15 @@ Only register trusted, local Git repositories with a committed HEAD. Copy config
 }
 ```
 
+Project paths resolve from the LAI checkout. The example uses a sibling directory. Absolute paths, `~/projects/math` and environment variables such as `${PROJECTS}/math` are supported. Make sure variables are available to the MCP client.
+
 Use a prebuilt local Linux image containing sh, cp, dependencies and linters. Put lint, tests and acceptance commands in checks. Every command starts with a fresh copy. Use immutable image digests for repeatability. Match paths with forward slashes. Python fnmatch * crosses directories. Allow only non-sensitive UTF-8 files under 512000 bytes. Keep tests outside editable paths. Only committed tracked files and authorized new files are accessible through the agent. Worktrees start at HEAD, excluding uncommitted changes. A passed task means configured commands exited zero. Ensure they test the requested behavior. Human review remains necessary, particularly for research or analysis.
 
 ```powershell
 & $p lai.py metrics
 & $p lai.py profile creative
 & $p lai.py result TASK_ID
-git -C D:/src/math apply --check D:/src/LAI/state/TASK_ID/change.patch
+git -C ../math apply --check "$PWD/state/TASK_ID/change.patch"
 ```
 
 Apply reviewed changes separately. Concurrent patches are checked against the current checkout individually. Recheck after each application. Worktrees and records persist under state. After review, use git worktree remove on the exact task tree from the project repository. Preserve wanted patches first. No remote, push, deletion, host shell or secrets tool is granted. Operations outside the allowlist require an operator decision outside MCP.
