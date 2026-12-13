@@ -94,6 +94,8 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/bulk',json=args).status_code,400)
         self.assertEqual(len(lai.tasks()),4)
         args.pop('confirmation')
+        self.call('bulk',operation='archive',scope='chats',ids=[child,other])
+        self.assertEqual(self.call('chats'),[])
         result=self.call('bulk',confirmation=self.call('bulk',**args)['confirmation'],**args)
         self.assertEqual(set(result['affected']),{root,child,other,branch})
         self.assertEqual(lai.tasks(),[])

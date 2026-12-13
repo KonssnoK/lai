@@ -45,6 +45,12 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:315px;overflow:auto;c
 :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 #chats{display:grid;grid-template-columns:minmax(230px,26%) minmax(0,1fr);gap:16px;height:max(570px,calc(100dvh - 220px))}
 .threads,.conversation{display:flex;flex-direction:column;min-height:0}
+.chatViews{display:flex;gap:4px;padding:10px 12px 2px}
+.chatViews button{flex:1;background:transparent;color:var(--muted);border-color:transparent}
+.chatViews button[aria-pressed=true]{color:var(--mint);background:#19302e;border-color:#28504a}
+.archivedItem{flex:1;min-width:0;padding:10px 4px;display:grid;gap:6px;border-bottom:1px solid var(--edge)}
+.archivedItem .subject{background:transparent;border:0;text-align:left;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.archivedItem .subject:hover{color:var(--mint)}
 #chatList,#messages{overflow:auto;overscroll-behavior:contain}
 #chatList{padding:8px}.thread{display:grid;gap:4px;padding:13px;border-radius:9px;color:var(--ink);border:1px solid transparent}
 .bulk,.selectThread{display:flex;align-items:center;gap:8px}

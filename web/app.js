@@ -97,11 +97,12 @@ function toolbar(scope,ids=visible[scope]){
   const target=$(scope+'Bulk');
   if(!ids.length){target.hidden=true;return}
   target.hidden=false;
-  const actions=['stop',scope==='tasks'&&$('taskScope').value==='archived'?'restore':'archive','delete'];
+  const archived=scope==='tasks'?$('taskScope').value==='archived':showArchived;
+  const actions=archived?['restore','delete']:['stop','archive','delete'];
   const all=chosen.size===ids.length;
   target.innerHTML='<label><input type="checkbox" data-all="'+scope+'" '+(all?'checked':'')+'> Select all ('+ids.length+')</label>'+
     (chosen.size?'<small>'+chosen.size+' selected</small>'+actions.map(action=>
-      '<button data-bulk="'+scope+'" value="'+action+'" class="'+(action==='delete'?'warn':'')+'">'+cap(action)+'</button>').join(''):'');
+      '<button data-bulk="'+scope+'" value="'+action+'" class="'+(action==='delete'?'warn':'')+'">'+(action==='delete'?'Delete permanently':cap(action))+'</button>').join(''):'');
   target.querySelector('input').indeterminate=chosen.size>0&&!all;
 }
 document.addEventListener('change',e=>{
@@ -116,7 +117,7 @@ document.addEventListener('change',e=>{
 });
 async function batch(button){
   const scope=button.dataset.bulk,operation=button.value;
-  const args={operation,scope,ids:[...picks[scope]]};
+  const args={operation,scope,ids:button.dataset.single?[button.dataset.single]:[...picks[scope]]};
   let result=await request('bulk',args);
   if(operation==='delete'){
     const warning=scope==='chats'?'This includes all turns and branches of the selected conversations.':
@@ -125,7 +126,7 @@ async function batch(button){
     result=await request('bulk',{...args,confirmation:result.confirmation});
   }
   const changed=new Set(result.affected);
-  picks[scope].clear();
+  for(const selection of Object.values(picks))for(const id of changed)selection.delete(id);
   if(operation==='delete'){
     data.tasks=data.tasks.filter(t=>!changed.has(t.id));
     for(const id of changed){drafts.delete(id);delete chatTitles[id]}
@@ -135,7 +136,7 @@ async function batch(button){
   }
   if(changed.has(currentChat)&&['archive','delete'].includes(operation)){
     $('chatNav').href='#chats/new';
-    if(operation==='delete'){currentChat=null;chatTask=null;$('messages').textContent='';fields.goal.value=''}
+    if(operation==='delete'){currentChat=null;chatTask=null;$('messages').textContent='';$('chatTitle').textContent='New chat';fields.goal.value=''}
     if(page==='chats')chatLink('new');
   }
   toast(({stop:'Stop requested',archive:'Archived',restore:'Restored',delete:'Deleted'})[operation]+' · '+changed.size+' records');
@@ -305,6 +306,35 @@ $('new').onclick=openForm;
 const composer=$('promptForm'), fields=composer.elements;
 const drafts=new Map(),sending=new Set();
 let currentChat=null,chatTask=null,chatVersion=0,preferredModel='';
+let showArchived=false;
+function switchChats(archived){
+  showArchived=archived;
+  picks.chats.clear();
+  $('recentChats').setAttribute('aria-pressed',String(!archived));
+  $('archivedChats').setAttribute('aria-pressed',String(archived));
+  $('chatsBulk').hidden=true;
+  $('chatList').textContent='';
+  perform(renderChats);
+}
+$('recentChats').onclick=()=>switchChats(false);
+$('archivedChats').onclick=()=>switchChats(true);
+async function archivedList(){
+  const titles=await request('chat_titles',{});
+  const groups=new Map();
+  for(const t of data.tasks){
+    if(!t.archived||!t.chat||!Object.hasOwn(titles,t.chat))continue;
+    if(!groups.has(t.chat))groups.set(t.chat,{id:t.id,title:titles[t.chat],created:t.created,turns:0});
+    groups.get(t.chat).turns++;
+  }
+  return [...groups.values()];
+}
+function archivedRow(c){
+  return '<div class="selectThread">'+checkbox('chats',c.id,c.title)+'<div class="archivedItem">'+
+    '<button class="subject" data-details="'+c.id+'">'+esc(c.title)+'</button>'+
+    '<small>'+when(c.created)+' · '+c.turns+' turn'+(c.turns===1?'':'s')+'</small>'+
+    '<div class="actions"><button data-chat-action="restore" data-turn="'+c.id+'">Restore</button>'+
+    '<button class="warn" data-bulk="chats" data-single="'+c.id+'" value="delete">Delete permanently</button></div></div></div>';
+}
 function rememberDraft(){
   if(currentChat!==null)drafts.set(currentChat,{text:fields.goal.value,model:fields.model.value,
     effort:fields.reasoning_effort.value,context:fields.context.value});
@@ -315,6 +345,7 @@ function chatLink(id){
   else location.hash=href;
 }
 function newChat(){
+  if(showArchived)switchChats(false);
   if(page==='chats'&&currentChat==='new'){fields.goal.focus();return}
   chatLink('new');
 }
@@ -325,7 +356,7 @@ fields.model.onchange=()=>{
 };
 function chatButtons(t){
   if(!t)return '';
-  if(t.archived)return '<button data-chat-action="restore" data-turn="'+t.id+'">Restore</button>';
+  if(t.archived)return '<button data-chat-action="restore" data-turn="'+t.id+'">Restore</button><button class="warn" data-bulk="tasks" data-single="'+t.id+'" value="delete">Delete permanently</button>';
   if(active(t))return '<button class="warn" data-chat-action="cancel" data-turn="'+t.id+'">Stop</button>';
   return '<button data-chat-action="archive" data-turn="'+t.id+'" title="Archive this conversation and all branches">Archive chat</button>';
 }
@@ -338,7 +369,7 @@ async function renderChats(){
   if(!/^(new|[a-f0-9]{32})$/.test(id))return chatLink('new');
   const change=currentChat!==id;
   if(change)composer.hidden=true;
-  const [list,t]=await Promise.all([request('chats',{}),id==='new'?null:request('task',{task_id:id}).catch(error=>{
+  const [list,t]=await Promise.all([showArchived?archivedList():request('chats',{}),id==='new'?null:request('task',{task_id:id}).catch(error=>{
     if(error.message==='Unknown task')return null;
     throw error;
   })]);
@@ -347,7 +378,7 @@ async function renderChats(){
   const archived=data.tasks.find(row=>row.id===id)?.archived;
   if(archived)return chatLink('new');
   toolbar('chats',list.map(c=>c.id));
-  $('chatList').innerHTML=list.map(c=>'<div class="selectThread">'+checkbox('chats',c.id,c.title)+'<a href="#chats/'+c.id+'" class="thread'+(id===c.id?' chosen':'')+'">'+
+  $('chatList').innerHTML=showArchived?(list.map(archivedRow).join('')||empty('No archived chats')):list.map(c=>'<div class="selectThread">'+checkbox('chats',c.id,c.title)+'<a href="#chats/'+c.id+'" class="thread'+(id===c.id?' chosen':'')+'">'+
     '<strong>'+esc(c.title||'Chat')+'</strong><small>'+model(c.model)+' · '+when(c.created)+'</small>'+
     '<span>'+badge(c.status)+' <small>Turn '+c.turn+'</small></span></a></div>').join('')||empty('No conversations yet');
   if(change){
