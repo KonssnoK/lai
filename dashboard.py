@@ -56,6 +56,10 @@ def snapshot():
 
 
 def action(name,params):
+    if name=='prompt':
+        if not (lai.read(S/'engine.json') or {}).get('direct'):
+            raise ValueError('Start the updated LAI worker before sending prompts')
+        return lai.prompt(**params)
     if name=='submit':
         if not params.get('goal','').strip():
             raise ValueError('Enter a goal')
@@ -80,6 +84,8 @@ def action(name,params):
         uid=params['task_id']
         t=lai.result(uid)
         t['goal']=lai.read(lai.folder(uid)/'task.json')['goal']
+        if t.get('direct') and t['status']=='passed':
+            t['answer']=lai.read(lai.folder(uid)/'answer.json')
         return t
     if name=='detail':
         return lai.detail(**params)

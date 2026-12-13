@@ -70,6 +70,42 @@ class DashboardTests(unittest.TestCase):
     def test_stop(self):
         self.assertEqual(self.call('stop'),'stopping')
 
+    def test_direct_prompt(self):
+        lai.write(self.state/'engine.json',dict(direct=True))
+        with patch.dict(CFG,projects={}):
+            uid=self.call('prompt',goal='Say hello',model='small',context=2048)
+            task=lai.tasks()[0]
+            task.update(status='running',start=lai.time.time())
+            reply='Hello\n'+'world '*200
+            with patch.object(lai,'infer',return_value=(reply,dict(total_tokens=250,completion_tokens=208),
+                    dict(finish_reason='length'))) as infer,patch.object(lai,'execute') as agent:
+                lai.run(task)
+                self.assertTrue(infer.call_args.kwargs['plain'])
+                agent.assert_not_called()
+            detail=self.call('task',task_id=uid)
+            self.assertEqual(detail['answer'],reply)
+            self.assertTrue(detail['truncated'])
+            self.assertNotIn('answer',lai.result(uid))
+            self.assertFalse((lai.folder(uid)/'tree').exists())
+
+    def test_prompt_validation_cancel_retry(self):
+        url='/api/prompt'
+        self.assertEqual(self.client.post(url,json=dict(goal='test')).status_code,400)
+        lai.write(self.state/'engine.json',dict(direct=True))
+        for goal in [' ','password=example','x'*4001]:
+            self.assertEqual(self.client.post(url,json=dict(goal=goal)).status_code,400)
+        uid=self.call('prompt',goal='hello')
+        self.call('cancel',task_id=uid)
+        task=lai.tasks()[0]
+        task.update(start=lai.time.time())
+        with patch.object(lai,'infer') as infer:
+            lai.run(task)
+            infer.assert_not_called()
+        self.assertEqual(lai.result(uid)['status'],'cancelled')
+        retry=self.call('retry',task_id=uid,model='small')
+        self.assertTrue(lai.result(retry)['direct'])
+        self.assertEqual(lai.result(retry)['model'],'small')
+
     def test_preview(self):
         from PIL import Image
         from io import BytesIO

@@ -222,11 +222,15 @@ class Engine:
         raise RuntimeError('Server startup failed. Inspect state/server.log locally')
 
 
-def infer(messages, limit, timeout):
+def infer(messages, limit, timeout, *, plain=False):
     response = HTTP.post(API+'/v1/chat/completions',json=dict(
         messages=messages, temperature=0, seed=42, max_tokens=limit, cache_prompt=True,
-        chat_template_kwargs={'enable_thinking':False}, response_format={'type':'json_object'}),
+        chat_template_kwargs={'enable_thinking':False},
+        **({} if plain else {'response_format':{'type':'json_object'}})),
         headers={'Authorization':'Bearer '+KEY},timeout=timeout)
     response.raise_for_status()
     data = response.json()
-    return data['choices'][0]['message']['content'],data['usage'],data.get('timings',{})
+    timing=data.get('timings',{})
+    if plain:
+        timing['finish_reason']=data['choices'][0].get('finish_reason')
+    return data['choices'][0]['message']['content'],data['usage'],timing

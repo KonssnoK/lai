@@ -16,6 +16,7 @@ Open [LAI on port 18741](http://127.0.0.1:18741). After a reboot, start it from 
 
 Use `--port 18742` on either command for a one-off port change, or set dashboard_port in local.json. The server binds to IPv4 loopback only. No external scripts, fonts, proxy or cloud account are required. Keep the service on a trusted machine. Other local processes can reach it. Refresh the browser after restarting the server to renew the request token.
 
+* **Ask model** sends one text prompt to an installed model. Choose a model, optionally set the context size, enter up to 4000 characters and select **Send prompt**. No project folder is required. Each question starts fresh without files, tools or Docker. The shared worker queues it like any other job. The reply appears when complete, up to 4096 output tokens. Reopen it from Tasks and use **Copy reply**. A passed prompt means the model answered. LAI saves the question and reply under `state/<task-id>/`, so leave out secrets.
 * **Overview** samples CPU, RAM, GPU and VRAM every three seconds. The chart keeps 60 readings. Throughput uses completed work in the preceding five minutes.
 * **Tasks** searches execution history. Select a row to inspect the timeline, validation results, logs and artifacts. Use New task to choose a project, role, model, context or approved workflow. Cancellation is cooperative. Retry creates a fresh worktree.
   Completed tasks release their context reservations. Files remain on disk until removed. See [task history and retention](docs/AGENTS.md#task-history-and-retention).

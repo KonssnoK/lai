@@ -136,7 +136,8 @@ async function inspect(id,refresh=false){
   $('detail').innerHTML='<div class="line"><strong>'+esc(cap(t.role))+' · '+esc(t.project)+'</strong>'+badge(t.status)+'</div><small>'+esc(id)+'</small><p class="break">'+esc(t.goal)+'</p><div class="rule"></div>'+
     line('Model',t.workflow?esc(t.workflow):model(t.model))+line('Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',num(t.tokens))+
     (active(t)||t.start?'<div class="timebar"><i style="width:'+fill(100*wait/(wait+elapsed||1))+'%"></i><b style="flex:1"></b></div><small>Queued '+sec(wait)+' · Execution '+sec(elapsed)+'</small>':'')+
-    '<div class="rule"></div><h3>Result</h3><p class="break">'+esc(t.summary||t.escalation||cap(t.status))+'</p>'+
+    '<div class="rule"></div><h3>'+(t.direct?'Reply':'Result')+'</h3><p id="reply" class="break">'+esc(t.answer||t.summary||t.escalation||cap(t.status))+'</p>'+
+    (t.truncated?'<small>Reply reached the output limit.</small>':'')+
     (t.summary&&t.escalation?'<p>'+esc(t.escalation)+'</p>':'')+
     (t.allocation_reason?line('Device choice',esc(t.allocation_reason)):'')+
     (t.tokens_per_second?line('Tokens / second',num(t.tokens_per_second,2)):'')+
@@ -146,7 +147,8 @@ async function inspect(id,refresh=false){
   if(!refresh||$('tools').dataset.state!==t.status){
     $('tools').dataset.state=t.status;
     $('tools').innerHTML=(active(t)?'<button id="cancel" class="warn">Cancel task</button>':['escalated','cancelled'].includes(t.status)?'<select aria-label="Retry model" id="retryModel"></select><button id="retry">Retry</button>':'')+
-      '<button id="trace">View log</button>'+(t.artifacts.some(x=>x.endsWith('.patch'))?'<button id="patch">View patch</button>':'');
+      (t.direct?(t.answer?'<button id="copyReply">Copy reply</button>':''):'<button id="trace">View log</button>')+
+      (t.artifacts.some(x=>x.endsWith('.patch'))?'<button id="patch">View patch</button>':'');
     if($('retryModel'))options($('retryModel'),data.options.models,t.model,x=>labels[x]||x);
     $('files').innerHTML=t.artifacts.map((path,i)=>'<a download href="/artifact/'+id+'/'+i+'">'+
       (path.endsWith('.png')?'<img loading="lazy" alt="Output preview" src="/preview/'+id+'/'+i+'"><br>':'')+
@@ -204,6 +206,26 @@ $('profile').onchange=()=>perform(async()=>{
   await request('profile',{mode});data.profile=mode;toast('Profile set to '+cap(mode));
 },$('profile'));
 $('new').onclick=openForm;
+$('ask').onclick=()=>{
+  if(!data)return;
+  const fields=$('promptForm').elements;
+  const models=data.options.models.filter(key=>data.models[key].installed);
+  if(!models.length)return toast('Install a local model first');
+  options(fields.model,models,fields.model.value||data.settings.default_model,key=>labels[key]||key);
+  fields.context.max=Math.min(data.settings.context_pool,data.settings.max_context);
+  fields.context.placeholder=num(data.settings.context);
+  $('question').showModal();fields.goal.focus();
+};
+$('promptForm').onsubmit=e=>{
+  e.preventDefault();
+  perform(async()=>{
+    const args=Object.fromEntries(new FormData(e.target));
+    args.context=args.context?Number(args.context):null;
+    const id=await request('prompt',args);
+    e.target.elements.goal.value='';
+    $('question').close();location.hash='tasks';await inspect(id);
+  },e.submitter);
+};
 job.project.onchange=job.role.onchange=syncForm;
 job.workflow.onchange=()=>{
   const project=job.project.value,flow=job.workflow.value;
@@ -245,6 +267,7 @@ document.addEventListener('click',e=>{
   if(e.target.classList.contains('close'))e.target.closest('dialog').close();
   if(id==='trace'||id==='patch')perform(()=>excerpt(id==='trace'?'log':'patch'),e.target);
   if(id==='more')perform(()=>excerpt(logKind,true),e.target);
+  if(id==='copyReply')perform(async()=>{await navigator.clipboard.writeText($('reply').textContent);toast('Reply copied')},e.target);
   if(id==='cancel')perform(async()=>{await request('cancel',{task_id:selected});toast('Cancellation requested')},e.target);
   if(id==='retry')perform(async()=>inspect(await request('retry',{task_id:selected,model:$('retryModel').value})),e.target);
 });

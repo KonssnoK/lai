@@ -10,7 +10,7 @@ import os
 import psutil
 import creative
 import assets
-from engine import refresh_catalog, device_choice, training_busy
+from engine import refresh_catalog, device_choice, training_busy, infer
 from cloud_usage import aggregate
 
 from filelock import FileLock, Timeout
@@ -111,15 +111,33 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
             Path(n).suffix.lower() in assets.IMAGE for n in set(inputs))>6:
         raise ValueError('Vision supports up to six views')
     context = context_for(role,context) if not workflow else 0
+    return enqueue(project,goal,role,model,context,inputs=inputs,parameters=parameters,
+                   shared=shared,workflow=workflow,expected_summary=expected_summary)
+
+
+def prompt(goal,model='',context=None):
+    """Queue one plain-text question without granting project tools."""
+    refresh_settings()
+    model=model or CFG['default_model']
+    if model not in CFG['models']:
+        raise ValueError('Unknown model')
+    if not isinstance(goal,str) or not goal.strip() or len(goal)>4000 or SECRET.search(goal):
+        raise ValueError('Enter a non-sensitive prompt of up to 4000 characters')
+    context=context_for('prompt',context)
+    if len(goal.encode())+256>context:
+        raise ValueError('Increase context or shorten the prompt')
+    return enqueue('Local',goal,'prompt',model,context,direct=True,workflow=None)
+
+
+def enqueue(project,goal,role,model,context,**extra):
     with FileLock(S/'queue.lock'):
         if sum(t['status'] in ('queued','running') for t in tasks())>=CFG['queue_limit']:
             raise ValueError('Queue full')
         uid = uuid.uuid4().hex
         folder(uid).mkdir()
         save(dict(id=uid,project=project,role=role,model=model,goal=goal,created=time.time(),
-                  inputs=inputs,parameters=parameters,shared=shared,
-                  status='queued',context=context,workflow=workflow,tokens=0,summary='',modified=[],validation=[],artifacts=[],
-                  issues=[],confidence='unverified',escalation=None,expected_summary=expected_summary))
+                  status='queued',context=context,tokens=0,summary='',modified=[],validation=[],artifacts=[],
+                  issues=[],confidence='unverified',escalation=None,**extra))
     return uid
 
 
@@ -172,6 +190,8 @@ def retry(task_id:str,model:str='') -> str:
     t = read(folder(task_id)/'task.json')
     if t['status'] not in ('escalated','cancelled'):
         raise ValueError('Not retryable')
+    if t.get('direct'):
+        return prompt(t['goal'],model or t['model'],t['context'])
     return submit(t['project'],t['goal'],t['role'],model or t['model'],t.get('expected_summary'),
                   t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''))
 
@@ -232,13 +252,32 @@ def fail(t,error):
         t.update(escalation=reason,issues=[reason])
 
 
+def answer(t):
+    path=folder(t['id'])
+    if (path/'cancel').exists():
+        raise InterruptedError()
+    budget=min(t['context'],CFG['max_tokens'])-len(t['goal'].encode())-128
+    if budget<128:
+        raise ValueError('Insufficient prompt budget')
+    text,usage,timing=infer([dict(role='user',content=t['goal'])],min(4096,budget),CFG['timeout'],plain=True)
+    t.update(tokens=usage['total_tokens'],generated_tokens=usage['completion_tokens'],timings=timing)
+    if (path/'cancel').exists():
+        raise InterruptedError()
+    if not text or not text.strip():
+        raise RuntimeError('Model returned an empty answer')
+    write(path/'answer.json',clean(text))
+    t.update(status='passed',summary='Response ready',truncated=timing.get('finish_reason')=='length')
+
+
 def run(t):
     try:
-        if t.get('workflow'):
+        if t.get('direct'):
+            answer(t)
+        elif t.get('workflow'):
             creative.execute(t,folder(t['id']),save)
         else:
             execute(t,folder(t['id']),save)
-        if t['status']=='passed':
+        if t['status']=='passed' and not t.get('direct'):
             assets.publish(t,folder(t['id']),CFG['projects'][t['project']])
     except Exception as error:
         fail(t,error)
@@ -272,7 +311,7 @@ def worker():
                     if time.time()-last>300 or (engine.key[1]=='gpu' and (
                             mode=='creative' or training_busy() or queue or (mode=='auto' and queue is not None))):
                         engine.stop()
-                write(S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),
+                write(S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),direct=True,
                                           settings=tuning(),
                                           reserved_context=sum(busy.values()),pool=CFG['context_pool']))
                 for t in tasks():
