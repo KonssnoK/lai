@@ -6,9 +6,67 @@ import json
 import agent
 import engine
 import lai
+import creative
+import cloud_usage
+import bench_report
+import paired
 
 
 class Tests(TestCase):
+    def test_throughput(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'server.log'
+            p.write_text('| prompt eval time = 20 ms / 4 tokens\n'
+                         '| eval time = 100 ms / 6 tokens\n| eval time = 200 ms / 6 tokens\n')
+            self.assertEqual(bench_report.rates(p),dict(prompt_tps=200,generation_tps=40))
+            record=dict(seconds=4,tokens=120,output_tokens=20)
+            (Path(d)/'pair').mkdir()
+            lai.write(Path(d)/'pair'/'paired.json',dict(baseline=record,hybrid=record))
+            data=cloud_usage.aggregate(Path(d))
+            self.assertEqual(data['baseline_throughput']['validated_per_minute'],15)
+            self.assertEqual(data['hybrid_throughput']['output_tokens_per_second'],5)
+
+    def test_cloud_acceptance(self):
+        self.assertTrue(paired.valid('def add(a,b): return a + b'))
+        self.assertFalse(paired.valid(paired.SOURCE))
+        self.assertFalse(paired.valid('def add(a,b): return a + b\nprint(0)'))
+
+    def test_context_queue(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(engine.CFG,queue_limit=2):
+            uid=lai.submit('demo','inspect',role='reviewer')
+            self.assertEqual(lai.result(uid)['context'],8192)
+            uid=lai.submit('demo','fix',context=32768)
+            self.assertEqual(lai.result(uid)['context'],32768)
+            with self.assertRaisesRegex(ValueError,'Queue full'):
+                lai.submit('demo','overflow')
+            for value in (0,-1,65536):
+                with self.assertRaisesRegex(ValueError,'Context'):
+                    lai.submit('demo','invalid',context=value)
+
+    def test_approved_workflows_only(self):
+        for role,workflow in [('creative','external'),('developer','diagnostic')]:
+            with self.assertRaisesRegex(ValueError,'Workflow'):
+                lai.submit('demo','render',role=role,workflow=workflow)
+        with self.assertRaises(RuntimeError):
+            creative.png_size(b'\x89PNG\r\n\x1a\ntruncated')
+
+    def test_paired_telemetry(self):
+        line=json.dumps({'type':'turn.completed','usage':dict(input_tokens=12,cached_input_tokens=4,output_tokens=8)})
+        self.assertEqual(cloud_usage.totals([line,line]),dict(tokens=40,cached=8,turns=2))
+        with self.assertRaises(ValueError):
+            cloud_usage.totals([line,'{"type":"turn.failed"}'])
+        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)):
+            self.assertIsNone(cloud_usage.aggregate(lai.S))
+            uid=lai.submit('demo','fix')
+            task=lai.read(lai.folder(uid)/'task.json')
+            task.update(tokens=99,status='passed',validation=[dict(exit=0)])
+            lai.save(task)
+            a,b=Path(d)/'a',Path(d)/'b'
+            a.write_text(line)
+            b.write_text(line+'\n'+line)
+            cloud_usage.record(uid,a,b)
+            self.assertEqual(lai.metrics()['paired_usage']['saved_tokens'],-20)
+
     def test_project_paths(self):
         root = engine.ROOT
         self.assertEqual(engine.project_root({'path':'../a project'}),root.parent/'a project')
@@ -35,6 +93,34 @@ class Tests(TestCase):
             lai.submit('demo','api_key=example')
         with self.assertRaises(ValueError):
             lai.submit('private','test')
+
+    def test_command_and_targeted_edit(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(
+                lai.CFG['projects']['demo'],path=str(Path(d)/'demo')):
+            lai.demo()
+            uid=lai.submit('demo','fix')
+            task=lai.read(lai.folder(uid)/'task.json')
+            replies=iter([dict(action='run',name='unknown'),
+                          dict(action='run',name='inspect',args=['unexpected']),
+                          dict(action='replace',path='calc.py',old='a - b',new='a + b'),
+                          dict(action='finish',summary='Fixed addition')])
+            with patch.object(agent,'infer',side_effect=lambda *a:(json.dumps(next(replies)),dict(total_tokens=5),{})),patch.object(
+                    agent,'check',return_value=[dict(exit=0,output='ok')]) as check:
+                agent.execute(task,lai.folder(uid),lai.save)
+            self.assertEqual(check.call_count,2)
+            self.assertEqual(check.call_args_list[0].args[3]['checks'],[['python','-m','unittest','-v']])
+            self.assertEqual(task['status'],'passed')
+            self.assertIn('return a + b',lai.detail(uid,'patch'))
+            self.assertIn('return a - b',(lai.S/'demo/calc.py').read_text())
+
+    def test_retry_model(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)):
+            uid=lai.submit('demo','fix',model='small',context=8192)
+            task=lai.read(lai.folder(uid)/'task.json')
+            task['status']='escalated'
+            lai.save(task)
+            repeat=lai.result(lai.retry(uid,'q38'))
+            self.assertEqual((repeat['model'],repeat['context']),('q38',8192))
 
     def test_gate(self):
         with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(lai.CFG['projects']['demo'],path=str(Path(d)/'demo')):

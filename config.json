@@ -1,6 +1,8 @@
 {
   "default_model": "qwen4",
   "models": {
+    "q38": {"file":"Qwen3.8-27B-UD-Q4_K_M.gguf","gpu_mb":11300,"layers":22},
+    "coder": {"file":"Qwen3-Coder-Next-Q3_K_M.gguf","gpu_mb":11000,"moe":true,"cpu_layers":42},
     "q6": {"file":"Qwen3.5-4B-Q6_K.gguf","gpu_mb":5600},
     "q8": {"file":"Qwen3.5-4B-Q8_0.gguf","gpu_mb":6700},
     "small": {
@@ -16,12 +18,16 @@
   "port": 18186,
   "threads": 12,
   "slots": 2,
+  "queue_limit": 32,
+  "context_pool": 32768,
+  "max_context": 32768,
+  "role_context": {"reviewer":8192,"research":16384,"creative":8192},
   "context": 16384,
   "kv": "q8_0",
   "reserve_mb": 2048,
   "timeout": 480,
   "max_steps": 12,
-  "max_tokens": 24000,
+  "max_tokens": 65536,
   "roles": {
     "developer": "Implement the requested change with minimal edits.",
     "debugger": "Find the root cause and fix it.",
@@ -52,6 +58,17 @@
       ],
       "instructions": "Only edit calc.py. Never change tests.",
       "image": "python:3.12-alpine",
+      "commands": {"inspect":["python","-m","unittest","-v"]},
+      "workflows": {
+        "diagnostic": {
+          "graph": {
+            "1":{"class_type":"EmptyImage","inputs":{"width":64,"height":64,"batch_size":1,"color":4210752}},
+            "2":{"class_type":"PreviewImage","inputs":{"images":["1",0]}}
+          },
+          "output":"2",
+          "size":[64,64]
+        }
+      },
       "checks": [
         [
           "python",

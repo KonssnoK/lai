@@ -36,3 +36,37 @@ The eight groups cover instruction following, structured output, tool syntax, lo
 Every model correctly identified subtraction but included prose instead of the required single minus sign. The benchmark rejected that answer even though compilation succeeded. The task API now supports expected_summary for this case. The separate Qwen4 MCP smoke task used 568 local tokens, 9.18 seconds after load on CPU and returned a validated patch. Use small for repetitive low-complexity jobs. Keep qwen4 as the default general candidate pending representative repository tests. The coding fixture is too simple to rank complex reasoning.
 
 The Qwen4 hybrid quick sweep passed all four groups at 16K, 32K and 64K per slot. Elapsed times in that order were 7.42, 7.05 and 7.55 seconds with eight threads and 7.01, 7.07 and 6.96 seconds with sixteen. These short probes verify allocation. Only the 16K full suite tested long retrieval. Keep 12 threads as a conservative starting point for coexistence with other workloads.
+
+## Repository maintenance benchmark
+
+The second suite uses the actual LAI tree at bb75418 and four independent worktrees. It tests a Codex compatibility option, Claude scope selection, installer timeouts and retry behavior with checksum verification, and a split-filename parser. Every patch must pass a task-specific Python check in Docker and apply cleanly. The seven-step, 24000-token limits here are deliberately fixed for comparisons. The suite does not merge patches or measure work on unrelated applications.
+
+The first Coder run passed 1/4. It repeatedly provided the replacement under new while the agent accepted only text. A separate CPU test overlapped part of that trial. After accepting both field names and improving error feedback, all four configurations were rerun with the same four slots, 16K per job, Q8 KV and 12 CPU threads. These are individual runs, with no error bars.
+
+| Model | Passed | Load s | Work s | Validated/min warm | Validated/min cold | Prompt tok/s | Decode tok/s | Batch output tok/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Qwen3.5-4B Q4_K_M | 3/4 | 2.08 | 6.30 | 28.56 | 21.48 | 2007.11 | 128.73 | 137.42 |
+| Qwen4 UD-Q4_K_M | 4/4 | 4.69 | 30.32 | 7.91 | 6.86 | 49.59 | 14.73 | 14.97 |
+| Coder-Next Q3_K_M | 4/4 | 5.73 | 33.76 | 7.11 | 6.08 | 43.89 | 17.69 | 18.01 |
+| Qwen3.8-27B UD-Q4_K_M | 4/4 | 9.27 | 66.66 | 3.60 | 3.16 | 63.92 | 3.00 | 7.02 |
+
+Warm throughput divides passed jobs by batch wall time, including failed attempts, tool calls and tests. Cold includes model startup. Rates are normalized to one minute. Prompt and decode are total tokens divided by summed slot evaluation times in llama.cpp logs. Concurrent intervals overlap. Batch output counts completion tokens across all workers per elapsed work second. Coder decoded faster than Qwen4 but took longer to finish the batch.
+
+The small model missed the filename parser. In the initial one-, two- and four-worker sweep it passed 3/4 each, yielding 17.63, 24.69 and 23.48 warm validated tasks/minute. The later four-worker run was faster. Repeat before increasing concurrency for a production workload. The queue smoke test separately verified that four 8K tasks overlapped and a 32K task waited until all four reservations were released.
+
+Keep Qwen4 as general default. Use small for simple jobs with strong checks, and retry an escalation on qwen4 or coder. Coder used 9217 local tokens across four tasks versus 9416 for Qwen4. The Q3 Coder file was chosen to leave system RAM free. These numbers compare deployable configurations, without isolating the effect of quantization. Qwen3.8 ran with 22 GPU layers. Coder kept experts from 42 layers on CPU. The server warned about unused tensors and disabled some fused operations. Results reflect the installed backend.
+
+Use `python bench_report.py --latest` inside the project virtual environment to reconstruct the last trial from local files. The Qwen4 traces took 15223 bytes versus 2693 bytes for compact result objects. This measures serialization only. Cloud prompts, server tool definitions, cache hits and follow-up work require separate measurement.
+
+## Paired cloud usage and throughput
+
+On 2026-12-13 two fresh Codex CLI 0.177.1 sessions used GPT-6 Luna at low reasoning effort. One fixed a two-line Python addition function directly. The hybrid harness first ran the small CPU agent on the same bug and passed Docker tests, then asked Codex to review the checked function. Both final answers passed the same syntax-tree comparison. No repository content was sent. The comparison includes local startup and validation in the hybrid time. It excludes cloud planning and measures one example per path.
+
+| Path | Cloud tokens | Cached input | Output | Local tokens | End-to-end s | Validated/min | Cloud output tok/s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Cloud only | 10748 | 7168 | 15 | 0 | 3.535 | 16.97 | 4.24 |
+| Local fix and cloud review | 10749 | 7168 | 15 | 585 | 12.290 | 4.88 | 1.22 |
+
+Delegating this trivial task cost one extra cloud token. The local phase took 9.646 seconds. Most cloud traffic was session overhead. Rates divide by the entire elapsed time, including waits. These single-sample rates do not establish sustained capacity or savings for real projects. Prefer a direct answer for tiny self-contained questions. Measure a separate cohort for multi-step repository work.
+
+An earlier tool-based control consumed 32777 reported tokens including 25088 cached input tokens. It failed the tool-use check and is excluded from the matched pair. The initial unsupported model request was rejected before execution. No savings were inferred from those attempts.

@@ -8,12 +8,14 @@ import time
 import uuid
 import os
 import psutil
+import creative
+from cloud_usage import aggregate
 
 from filelock import FileLock, Timeout
 from mcp.server.fastmcp import FastMCP
 
 from agent import execute, clean, git, SECRET
-from engine import CFG, S, ROOT, Engine, allocation, hardware, comfy
+from engine import CFG, S, ROOT, Engine, allocation, hardware, comfy, context_for
 
 mcp = FastMCP('lai')
 
@@ -52,25 +54,32 @@ def tasks():
 @mcp.tool()
 def options() -> dict:
     """List authorized projects, roles and models."""
-    return {k:list(CFG[k]) for k in ('projects','models','roles')}
+    return {**{k:list(CFG[k]) for k in ('projects','models','roles')},
+            'workflows':{p:list(spec.get('workflows',{})) for p,spec in CFG['projects'].items()},
+            'limits':{k:CFG.get(k) for k in ('context','role_context','max_context','context_pool','slots','queue_limit')}}
 
 
 @mcp.tool()
-def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None) -> str:
-    """Queue an independent task. Use only a registered project and a secret-free goal."""
+def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None,
+           context:int|None=None,workflow:str|None=None) -> str:
+    """Queue a task. Optional context reserves tokens. For a fixed approved ComfyUI graph use role creative and workflow."""
     model = model or CFG['default_model']
     if project not in CFG['projects'] or role not in CFG['roles'] or model not in CFG['models']:
         raise ValueError('Unknown option')
     if not 1<=len(goal)<=4000 or SECRET.search(goal) or (expected_summary and
             (len(expected_summary)>900 or SECRET.search(expected_summary))):
         raise ValueError('Invalid or sensitive goal')
+    if workflow is not None and (role!='creative' or not workflow or expected_summary is not None or
+            workflow not in CFG['projects'][project].get('workflows',{})):
+        raise ValueError('Workflow is not approved for this role and project')
+    context = context_for(role,context) if not workflow else 0
     with FileLock(S/'queue.lock'):
-        if sum(t['status'] in ('queued','running') for t in tasks())>=32:
+        if sum(t['status'] in ('queued','running') for t in tasks())>=CFG['queue_limit']:
             raise ValueError('Queue full')
         uid = uuid.uuid4().hex
         folder(uid).mkdir()
         save(dict(id=uid,project=project,role=role,model=model,goal=goal,created=time.time(),
-                  status='queued',tokens=0,summary='',modified=[],validation=[],artifacts=[],
+                  status='queued',context=context,workflow=workflow,tokens=0,summary='',modified=[],validation=[],artifacts=[],
                   issues=[],confidence='unverified',escalation=None,expected_summary=expected_summary))
     return uid
 
@@ -83,6 +92,14 @@ def parallel(jobs:list[dict]) -> list[str]:
     return [submit(**job) for job in jobs]
 
 
+def summarize(task):
+    summary={k:v for k,v in task.items() if k not in ('goal','timings','created','start','expected_summary')}
+    # Older task records can contain full checks, including inline code.
+    summary['validation']=[dict(check=i,exit=c['exit']) if 'exit' in c else c
+                           for i,c in enumerate(task['validation'],1)]
+    return summary
+
+
 @mcp.tool()
 def result(task_id:str,wait_seconds:int=0) -> dict:
     """Concise result. Optionally wait up to 60 seconds for completion."""
@@ -92,7 +109,7 @@ def result(task_id:str,wait_seconds:int=0) -> dict:
         if not t:
             raise ValueError('Unknown task')
         if t['status'] not in ('running','queued') or time.time()>=until:
-            return {k:v for k,v in t.items() if k not in ('goal','timings','created','start','expected_summary')}
+            return summarize(t)
         time.sleep(.5)
 
 
@@ -106,12 +123,13 @@ def cancel(task_id:str) -> str:
 
 
 @mcp.tool()
-def retry(task_id:str) -> str:
-    """Retry a failed task in a new worktree."""
+def retry(task_id:str,model:str='') -> str:
+    """Retry a failed task in a fresh worktree, optionally with a different local model."""
     t = read(folder(task_id)/'task.json')
     if t['status'] not in ('escalated','cancelled'):
         raise ValueError('Not retryable')
-    return submit(t['project'],t['goal'],t['role'],t['model'],t.get('expected_summary'))
+    return submit(t['project'],t['goal'],t['role'],model or t['model'],t.get('expected_summary'),
+                  t.get('context'),t.get('workflow'))
 
 
 @mcp.tool()
@@ -141,9 +159,16 @@ def metrics() -> dict:
     baseline = CFG.get('baseline_cloud_tokens')
     cloud = read(S/'cloud_tokens.json')
     server = read(S/'engine.json')
+    now=time.time()
+    recent=[t for t in done if 'start' in t and 0<=now-t['start']-t.get('seconds',0)<300]
+    throughput=dict(window_seconds=300,finished=len(recent),
+                    validated_per_minute=sum(t['status']=='passed' for t in recent)/5,
+                    local_tokens_per_second=round(sum(t['tokens'] for t in recent)/300,2),
+                    generated_per_second=round(sum(t.get('generated_tokens',0) for t in recent)/300,2))
     if server and time.time()-server['heartbeat']>15:
         server = {'loaded':None,'stale':True}
-    return dict(hardware=hardware(),engine=server,profile=read(S/'profile.json','auto'),
+    return dict(hardware=hardware(),engine=server,profile=read(S/'profile.json','auto'),throughput=throughput,
+                paired_usage=aggregate(S),synthetic_usage=aggregate(S/'paired'),
                 active=[(t['id'],t['role'],round(time.time()-t['start'])) for t in rows if t['status']=='running'],
                 queued=[t['id'] for t in rows if t['status']=='queued'],
                 passed=passed,escalated=len(done)-passed,
@@ -165,7 +190,10 @@ def fail(t,error):
 
 def run(t):
     try:
-        execute(t,folder(t['id']),save)
+        if t.get('workflow'):
+            creative.execute(t,folder(t['id']),save)
+        else:
+            execute(t,folder(t['id']),save)
     except Exception as error:
         fail(t,error)
     t['seconds']=round(time.time()-t['start'],3)
@@ -179,7 +207,7 @@ def worker():
             if t['status']=='running':
                 fail(t,RuntimeError('Worker interrupted'))
                 save(t)
-        busy = []
+        busy = {}
         last = time.time()
         try:
             while True:
@@ -187,13 +215,14 @@ def worker():
                     psutil.pid_exists(int(p.stem)) for p in S.glob('*.client') if p.stem.isdigit()
                 ) and not any(t['status']=='queued' for t in tasks()):
                     break
-                busy = [f for f in busy if not f.done()]
+                busy = {f:v for f,v in busy.items() if not f.done()}
                 mode = read(S/'profile.json','auto')
                 if not busy and engine.key and (time.time()-last>300 or
                     (engine.key[1]=='gpu' and (mode=='creative' or
                      (mode=='auto' and comfy() is not None) or (mode=='mixed' and comfy())))):
                     engine.stop()
-                write(S/'engine.json',dict(loaded=engine.key,heartbeat=time.time()))
+                write(S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),
+                                          reserved_context=sum(busy.values()),pool=CFG['context_pool']))
                 for t in tasks():
                     if t['status']!='queued':
                         continue
@@ -201,16 +230,36 @@ def worker():
                         t.update(status='cancelled')
                         save(t)
                         continue
-                    if len(busy)>=CFG['slots']:
+                    if len(busy)>=CFG['slots'] or 0 in busy.values():
                         break
                     try:
+                        if t.get('workflow'):
+                            if busy:
+                                break
+                            if engine.key and engine.key[1]=='gpu':
+                                engine.stop()
+                            if comfy():
+                                if time.time()-t['created']>=CFG['timeout']:
+                                    raise RuntimeError('ComfyUI queue remained busy')
+                                break
+                            t.update(status='running',start=time.time(),device='comfyui')
+                            save(t)
+                            busy[pool.submit(run,t)] = 0
+                            break
+                        t['context'] = context_for(t['role'],t.get('context'))
+                        if sum(busy.values())+t['context']>CFG['context_pool']:
+                            break
+                        if engine.key and engine.key[0]!=t['model']:
+                            if busy:
+                                break
+                            engine.stop()
                         key = (t['model'],allocation(t['model'],mode,engine.key))
                         if busy and engine.key!=key:
                             break
                         engine.load(*key)
                         t.update(status='running',start=time.time(),device=key[1])
                         save(t)
-                        busy.append(pool.submit(run,t))
+                        busy[pool.submit(run,t)] = t['context']
                     except Exception as error:
                         fail(t,error)
                         save(t)

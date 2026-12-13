@@ -51,6 +51,9 @@ def check(folder,root,files,project,remaining):
         shutil.copyfile(src,dest)
     results = []
     for command in project['checks']:
+        if (not isinstance(command,list) or not command or
+                not all(isinstance(s,str) and not SECRET.search(s) for s in command)):
+            raise RuntimeError('Invalid or sensitive command configuration')
         container = 'lai-'+folder.name
         args = ['docker','run','--rm','--pull=never','--name',container,'--network=none',
                 '--memory=1g','--cpus=2','--pids-limit=96','--cap-drop=ALL','--user=65534',
@@ -115,7 +118,10 @@ def execute(task,folder,save):
     writable = role in CFG['writers']
     tools = 'list, read(path), search(text), check, finish(summary)'
     if writable:
-        tools += ', write(path,text) replacing entire file'
+        tools += ', write(path,text) replacing entire file, replace(path,old,text) replacing one unique substring'
+    commands = project.get('commands',{})
+    if commands:
+        tools += ', run(name) approved commands: '+', '.join(commands)
     if role=='creative':
         tools += ', comfy_queue'
     messages = [dict(role='system',content=CFG['roles'][role]+' '+clean(project.get('instructions',''))+
@@ -128,11 +134,12 @@ def execute(task,folder,save):
     for _ in range(CFG['max_steps']):
         left = CFG['max_tokens']-task['tokens']
         prompt = sum(len(m['content'].encode())+32 for m in messages)
-        limit = min(left-prompt,CFG['context']-prompt,2048)
+        limit = min(left-prompt,task.get('context',CFG['context'])-prompt,2048)
         if limit < 128:
             raise RuntimeError('Context or token budget reached')
         raw,usage,timing = infer(messages,limit,remaining())
         task['tokens'] += usage['total_tokens']
+        task['generated_tokens']=task.get('generated_tokens',0)+usage.get('completion_tokens',0)
         task['timings'] = timing
         remaining()
         raw = clean(raw)
@@ -141,6 +148,8 @@ def execute(task,folder,save):
         try:
             action = json.loads(raw)
             kind = action['action']
+            if kind=='replace' and 'text' not in action and 'new' in action:
+                action['text']=action['new']
             name = action.get('path','')
             value = action.get('text','')
             if kind=='list':
@@ -149,9 +158,27 @@ def execute(task,folder,save):
                 result = '\n'.join(f'{n}:{i}: {line}' for n in sorted(files)
                     for i,line in enumerate((root/n).read_text('utf8').splitlines(),1) if value in line)
             elif kind=='read' and name in files:
-                result = (root/name).read_text('utf8')
-            elif kind=='write' and writable and safe(root,name) and matches(name,project['editable']) and (
+                start = max(0,int(action.get('offset',0)))
+                source = (root/name).read_text('utf8')
+                result = source[start:start+3200]
+                if len(source)>start+3200:
+                    result = source[start:start+3100]+f'\n[read again with offset={start+3100}]'
+            elif kind=='run' and action.get('name') in commands:
+                command = commands[action['name']]
+                if not isinstance(command,list) or not command or not all(isinstance(s,str) for s in command):
+                    raise RuntimeError('Invalid configured command')
+                out = check(folder,root,files,dict(project,checks=[command]),remaining)[0]
+                result = json.dumps(dict(exit=out['exit'],output=out['output']))
+            elif kind in ('write','replace') and writable and safe(root,name) and matches(name,project['editable']) and (
                     name in files or not (root/name).exists()) and isinstance(action['text'],str) and not SECRET.search(value):
+                if kind=='replace':
+                    old = action['old']
+                    original = (root/name).read_text('utf8') if name in files else ''
+                    if not old or original.count(old)!=1:
+                        raise KeyError('Unique original substring required')
+                    value = original.replace(old,value,1)
+                    if SECRET.search(value):
+                        raise RuntimeError('Sensitive edit')
                 (root/name).parent.mkdir(parents=True,exist_ok=True)
                 (root/name).write_text(value,encoding='utf8')
                 files.add(name)
@@ -164,7 +191,7 @@ def execute(task,folder,save):
                 if checks is None:
                     checks = check(folder,root,files,project,remaining)
                     log(checks)
-                    task['validation'] = [{k:v for k,v in c.items() if k!='output'} for c in checks]
+                    task['validation'] = [dict(check=i,exit=c['exit']) for i,c in enumerate(checks,1)]
                 result = json.dumps(checks)
                 if checks[-1]['exit']:
                     failures += 1
@@ -192,7 +219,9 @@ def execute(task,folder,save):
                         return
             else:
                 result = 'Action denied or unknown. Use: '+tools
-        except (KeyError,TypeError,json.JSONDecodeError,AttributeError):
+        except KeyError as error:
+            result = f'Check field {error}. replace requires path, old (one exact match), and text.'
+        except (TypeError,ValueError,AttributeError):
             result = 'Invalid action. Use one JSON object with action and arguments.'
         result = clean(result)[:3200]
         log({'result':result})

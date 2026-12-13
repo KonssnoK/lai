@@ -70,7 +70,8 @@ def main():
     lai.demo()
     with FileLock(S/'worker.lock',timeout=0):
         for model,dev,t,c,n,kv in product(*(v.split(',') for k,v in vars(args).items() if k!='quick')):
-            CFG.update(threads=int(t),context=int(c),slots=int(n),kv=kv)
+            CFG.update(threads=int(t),context=int(c),slots=int(n),kv=kv,
+                       context_pool=int(c)*int(n),max_context=int(c),role_context={})
             row=dict(model=model,device=dev,threads=int(t),context=int(c),slots=int(n),kv=kv)
             try:
                 if dev=='gpu':

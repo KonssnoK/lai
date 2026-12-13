@@ -21,6 +21,14 @@ def project_root(project):
     return (ROOT / Path(os.path.expandvars(project['path'])).expanduser()).resolve()
 
 
+def context_for(role, requested=None):
+    value = CFG.get('role_context',{}).get(role,CFG['context']) if requested is None else requested
+    maximum = min(CFG.get('context_pool',CFG['context']*CFG['slots']),CFG.get('max_context',CFG['context']))
+    if type(value) is not int or not 1024 <= value <= maximum:
+        raise ValueError(f'Context must be between 1024 and {maximum}')
+    return value
+
+
 API = f"http://127.0.0.1:{CFG['port']}"
 HTTP = httpx.Client(trust_env=False, timeout=5)
 logging.getLogger('httpx').setLevel(logging.WARNING)
@@ -84,8 +92,11 @@ class Engine:
         if hardware()['ram_free_mb'] < (size >> 20) + 6144:
             raise RuntimeError('Free more RAM before loading model')
         exe = next((ROOT/'runtime/bin').rglob('llama-server.exe')).resolve()
+        pool = CFG.get('context_pool',CFG['slots']*CFG['context'])
         args = [exe, '-m', model, '--host','127.0.0.1','--port',CFG['port'],
-                '-t',CFG['threads'],'-np',CFG['slots'],'-c',CFG['slots']*CFG['context'],
+                '-t',CFG['threads'],'-np',CFG['slots'],'-c',pool,
+                '--kv-unified','--kv-unified-per-slot',min(pool,CFG.get('max_context',CFG['context'])),
+                '--no-context-shift','--fit-target',CFG['reserve_mb'],
                 '-ngl', spec.get('layers',99) if mode=='gpu' else 0,
                 '-ctk',CFG['kv'],'-ctv',CFG['kv'],'-fa','on','--jinja','--metrics',
                 '--offline','--no-webui']

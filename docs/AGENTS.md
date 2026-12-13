@@ -15,12 +15,12 @@ The fixture is intentionally broken at HEAD. Independent review tasks on that fi
 | Tool | Purpose |
 | --- | --- |
 | options | List project, role and model names. |
-| submit | Queue project and goal with optional role, model and expected_summary. Returns a task ID. |
-| parallel | Submit up to eight jobs. The queue holds at most 32 unfinished tasks. Earlier jobs may queue if a later entry is invalid. |
+| submit | Queue project and goal with optional role, model, context, workflow and expected_summary. Returns a task ID. |
+| parallel | Submit up to eight jobs. The queue_limit default is 32 unfinished tasks. Earlier jobs may queue if a later entry is invalid. |
 | result | Get status and concise evidence by task_id. Set wait_seconds from 0 to 60 to reduce polling. |
 | detail | Retrieve up to 3000 characters by task_id, kind (log or patch) and offset. Review sensitive material locally. |
 | cancel | Request cancellation at the next safe step. A running inference or command can take time to finish. |
-| retry | Start an escalated or cancelled job in a fresh worktree at the current HEAD. |
+| retry | Start an escalated or cancelled job in a fresh worktree at the current HEAD. Pass model to change models without resending the goal. |
 | profile | Set mode to auto, development, creative or mixed. This affects the shared worker. |
 | metrics | Show hardware, queue, local token counts, latest inference speeds and outcomes. |
 
@@ -39,12 +39,41 @@ The scheduler shares one loaded model. Choose the same model for concurrent infe
 
 ## Select a role
 
-Developer, debugger, tester, automation and generic roles can write authorized paths. Reviewer, research, analyst and creative roles are read-only by default. Research uses local documents. Creative can query ComfyUI queue depth. Automation runs approved validation commands in Docker. The prototype does not provide general web browsing, arbitrary host commands or ComfyUI workflow submission.
+Developer, debugger, tester, automation and generic roles can write authorized paths. Reviewer, research, analyst and creative roles have read-only project access by default. Research uses local documents. Creative can query ComfyUI queue depth. The prototype excludes general web browsing and arbitrary host commands.
+
+## Context and commands
+
+Set context on submit to reserve a specific window for a job. By default reviewers and creative agents get 8192 tokens and developers get 16384. The default pool holds 32768 tokens. A 32768-token job runs alone. See [scheduling](../README.md#scheduling) for four-worker configuration. Use metrics to see reserved_context and pool.
+
+In the project configuration add a commands map to authorize diagnostics. Each entry is a complete argument array. Example fragment
+
+```json
+{
+  "commands": {
+    "syntax": ["python","-m","compileall","-q","."],
+    "focused": ["python","-m","unittest","tests.test_parser"]
+  }
+}
+```
+
+Ask the agent to run focused, fix the failure, then finish. The agent can invoke run by name, read slices with an offset, and replace a unique substring. Commands run in fresh disposable containers against the current snapshot. Their outputs go into the local task trace. They cannot substitute for the mandatory final checks. All roles with project access can use its approved commands.
+
+## ComfyUI
+
+Export a trusted workflow in API format. Add it under projects → your project → workflows in local.json. Each workflow entry has graph (the exported node object), output (a string node ID yielding PNG images) and optionally size (expected width and height). Review nodes and their inputs before enabling them. Only authorize graphs safe to run as the ComfyUI user, without credentials or publication steps. Avoid embedding private metadata. The graph is fixed. Neither goal text nor model output changes it.
+
+Start ComfyUI on 127.0.0.1 port 8188. Submit this example to test the included preview graph.
+
+```json
+{"project":"demo","role":"creative","goal":"Verify local preview","workflow":"diagnostic"}
+```
+
+The worker waits for other tasks and the ComfyUI queue to drain, releases GPU inference, and submits the approved graph directly. It validates completion, PNG structure, checksums and configured dimensions for up to eight PNGs totaling 64 MiB. Inspect artifacts in the returned local paths. Visual quality needs review. Cancellation stops local monitoring and never sends a global interrupt to ComfyUI. A submitted render may still complete. Use the returned prompt_id to locate it.
 
 ## Interpret results
 
 * queued means waiting for a worker, a free slot or another model to drain.
-* running means the task owns a slot. The default limits are 12 steps, 24000 total reported tokens with conservative prompt budgeting and 480 seconds of execution. Model startup is separate.
+* running means the task owns a slot. The default limits are 12 steps, 65536 cumulative tokens with conservative prompt budgeting and 480 seconds of execution. Model startup is separate.
 * passed means the configured checks succeeded. An optional expected_summary must also match exactly. For coding, inspect the patch and verify the tests cover the requested outcome. A passing compile check alone cannot establish semantic correctness.
 * escalated means intervention is needed. Inspect issues, validation and the relevant local trace before retrying. Repeated failed checks stop the task.
 * cancelled means work stopped. Check local files before removing a retained worktree.
@@ -66,3 +95,26 @@ If no worker is active, start `& $p lai.py worker` in a dedicated terminal. A st
 For GPU pressure choose creative mode and wait for active jobs to finish. For low RAM free memory or select small. A benchmark lock error means the shared worker or another benchmark owns the server. Close idle clients and wait for existing work rather than killing unrelated processes.
 
 Cloud token values stay unknown unless supplied separately. Local prompt tokens can include cached tokens. Report measured cloud usage and compare equivalent completed tasks before claiming savings.
+
+## Cloud usage
+
+An optional synthetic benchmark runs two signed-in cloud requests through a recent codex.exe supporting --ignore-user-config. It consumes account usage. Run it only when you intend to use cloud inference. Both sessions use fresh temporary working directories with the same instruction. The first gets the broken two-line function inline. For the second, the harness first delegates the same bug to the small CPU agent and runs Docker validation, then sends the verified correction for cloud review. The harness requires an exact match to the reference syntax tree for both final functions. Raw cloud events are processed in memory. Look for synthetic_usage in metrics. The hybrid time includes local startup, validation and cloud review. This narrow comparison excludes project exploration and cloud task planning.
+
+```powershell
+& $p paired.py --use-cloud
+```
+
+### Reading throughput
+
+The CLI throughput field covers a fixed five-minute window. Task counts and tokens are attributed at completion, so idle time reduces the rates. The synthetic and repository benchmarks use actual elapsed batch time. Cloud total tokens per second include cached prompt tokens and measure end-to-end processing. Output tokens per second divide generated tokens by the same elapsed time. These rates include startup and waiting. They do not measure raw server decode speed. Use the local benchmark's separate prompt and generation columns for that comparison.
+
+For matched comparisons use two fresh Codex exec sessions with JSON output on the same task and base revision. Keep the cloud model, task, output requirements and acceptance checks identical. Run one cloud-only session and one using LAI. Include retries and final validation in each record. Store each session's JSONL in a private UTF-8 file under state. Never commit raw events. A completed Codex turn must report input_tokens and output_tokens in usage.
+
+After both solutions pass the same checks, provide the hybrid task ID and the two files.
+
+```powershell
+& $p cloud_usage.py TASK_ID state/cloud-only.jsonl state/hybrid.jsonl --matched-passing-runs
+& $p lai.py metrics
+```
+
+The importer reads usage records, stores only totals alongside the task and replaces the same pair on reimport. The paired_usage field sums input and output tokens including cached inputs once. Negative savings mean higher cloud usage. Matching and baseline correctness are operator attestations. Failed tasks, model prices and cache discounts are outside this calculation. Keep failure rates alongside these successful pairs.

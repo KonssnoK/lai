@@ -95,15 +95,31 @@ Apply reviewed changes separately. Concurrent patches are checked against the cu
 Each MCP adapter starts a worker contender. One file lock owns the queue and one llama-server. Projects share weights and separate chat histories. Model changes wait for active jobs. Cancelling is cooperative between steps. Restarted workers escalate interrupted tasks. Retry uses a new checkout. Run lai.py worker in a dedicated terminal for standalone CLI use. Keep the worker alive while tasks run.
 
 * development requests GPU inference. Close ComfyUI first.
-* creative keeps inference on CPU. The creative role can inspect the local ComfyUI queue at port 8188.
+* creative keeps inference on CPU. The creative role can inspect the local ComfyUI queue or run [approved workflows](docs/AGENTS.md#comfyui) on port 8188.
 * auto uses CPU whenever that endpoint responds.
 * mixed checks queued ComfyUI work and a VRAM reserve before dispatch. Allocation changes wait for current calls. This cannot reserve memory against unrelated programs. Switch to creative and verify GPU memory before launching a large workflow.
 
-Tune gpu_mb for the actual model, KV cache, context and slot count. Context is per slot. The server allocates slots times context. moe keeps routed experts on CPU. Set cpu_layers to offload only a layer subset to CPU and layers to limit GPU layers. An idle server releases weights after five minutes.
+Tune gpu_mb for the actual model and KV cache. The scheduler uses a unified KV cache and reserves each job's requested context until it finishes. The default pool has 32768 tokens shared by at most two agents. Each gets 16384 by default, with overrides in role_context. A single 32768-token task can use the entire pool. FIFO scheduling lets a large waiting job drain the pool. Queue capacity counts running and queued jobs together.
+
+Example local.json for four 16K agents or one 64K agent
+
+```json
+{
+  "slots": 4,
+  "context": 16384,
+  "context_pool": 65536,
+  "max_context": 65536,
+  "max_tokens": 131072,
+  "queue_limit": 32,
+  "role_context": {"reviewer": 8192, "developer": 16384}
+}
+```
+
+The pool is allocated at server startup. Context reservations change without reloading weights. max_context limits individual requests and max_tokens limits cumulative usage across iterations. The agent budgets conservatively using UTF-8 bytes before inference. A long prompt can hit this estimate before the token window fills. Use a recent llama.cpp build with --kv-unified-per-slot. The moe setting keeps routed experts on CPU. Set cpu_layers to offload only a subset to CPU and layers to limit GPU layers. An idle server releases weights after five minutes.
 
 ## Trust boundaries
 
-Only use with trusted local clients and repositories. Git operations run as your account. Checkout filters, local Git configuration and Docker are trusted. Validation mounts a sanitized snapshot read-only, without network, credentials, Docker socket or repository metadata. Resource ceilings are per command. Model actions are restricted to text tools and approved checks. Do not put credentials in tasks, projects, logs, or approved images. Pattern screening is best effort. State includes full worktrees, prompts and debug data. Keep it private. localhost services are accessible to other local processes. Do not expose them to the LAN.
+Only use with trusted local clients and repositories. Git operations run as your account. Checkout filters, local Git configuration and Docker are trusted. Validation mounts a sanitized snapshot read-only, without network, credentials, Docker socket or repository metadata. Resource ceilings are per command. Model actions are restricted to text tools and approved Docker commands. Approved ComfyUI graphs run outside Docker with the privileges of ComfyUI. Do not put credentials in tasks, projects, graphs, logs, or approved images. Pattern screening is best effort. State includes full worktrees, prompts and debug data. Keep it private. localhost services are accessible to other local processes. Do not expose them to the LAN.
 
 ## Measurement
 
@@ -113,6 +129,16 @@ Stop the worker before benchmarking. Results append to state/benchmark.jsonl. Co
 & $p bench.py --models qwen4,small --devices gpu,cpu
 & $p bench.py --quick --threads 8,12,16 --contexts 16384,32768,65536 --slots 1,2 --kv q8_0,f16
 & $p install.py Qwen3.5-4B:Q6_K Qwen3.5-4B:Q8_0
+& $p install.py Qwen3.8-27B:UD-Q4_K_M Qwen3-Coder-Next:Q3_K_M
+& $p repo_bench.py --models small --slots 1,2,4
+& $p repo_bench.py --models qwen4,q38,coder --slots 4 --wait 360
+& $p bench_report.py --latest
+& $p pool_smoke.py
+& $p workflow_smoke.py
 ```
+
+The optional q38 and coder weights require about 55 GB together. repo_bench.py uses a temporary repository populated from commit bb75418 in this checkout, so retain that Git history. It records per-task outcomes under state/repo-bench/results.jsonl on the next port above the configured server. Avoid concurrent GPU work while testing. pool_smoke.py uses CPU inference and Docker on a separate port. workflow_smoke.py needs a running, idle ComfyUI.
+
+For measured savings use [paired usage records](docs/AGENTS.md#cloud-usage).
 
 Add model aliases to models before benchmarking additional files. Metrics count reported local usage. To estimate savings supply baseline_cloud_tokens per successful equivalent task in local.json and cumulative measured orchestrator tokens as a number in state/cloud_tokens.json for the same cohort. Missing data stays null. An escalation is a request for intervention, not proof of actual cloud usage.
