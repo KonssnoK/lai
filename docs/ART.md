@@ -49,7 +49,7 @@ Merge this example into ignored `local.json`. Adjust repository, input and train
 
 Root paths can be checkout-relative or absolute like `D:/projects/studio`. Match slash-separated relative names with case-sensitive Python fnmatch. A single star crosses directories. `tools/*.py` matches both `tools/a.py` and `tools/render/a.py`. The extra slash in `tools/**/*.py` requires at least one nested directory. A mount has its own root. Never authorize a parent containing private material. All project agents can attach any matching file by name.
 
-Use `@art/approved/run/a.png` in a task. The agent can attach additional known names and read mounted text. Inputs are copied into private task state and exposed read-only at `/inputs/@art/approved/run/a.png` in Docker. No live directory bind is granted. Limit explicit inputs to 32 files and total snapshots to 64 MiB. Keep files unchanged during a batch. Shared briefs and input lists save client repetition. Every task still reads and processes its own data.
+Use `@art/approved/run/a.png` in a task. The agent can attach additional known names and read mounted text. Inputs are copied into private task state and exposed read-only at `/inputs/@art/approved/run/a.png` in Docker. No live directory bind is granted. Default limits are 32 inputs and 64 MiB of snapshots. See [batch configuration, pipelines and review](PIPELINES.md). Keep files unchanged during a batch. Shared briefs and input lists save client repetition. Every task still reads and processes its own data.
 
 ## Review a photo or compare images
 
@@ -61,13 +61,13 @@ Example MCP submit arguments
  "goal":"View both images. Check alignment against the reference. Inspect the first image again with box [10,10,90,90] at scale 4. Report visible defects."}
 ```
 
-The agent's `view(path, box, scale)` uses left, top, right, bottom pixel coordinates with exclusive right and bottom edges. Omit the box for the full frame. Integer scaling ranges from 1 to 4. Use crops for detailed inspection. Up to six views are allowed, with a 32 megapixel source limit, 8 megapixels per view and 2048 model image tokens per view. Model encoding can downsample the image. Every explicitly supplied image needs a view. A negative verdict escalates. Inspect `verdict.pass`, `defects` and `confidence`. Confidence is self-reported.
+The agent's `view(path, box, scale)` uses left, top, right, bottom pixel coordinates with exclusive right and bottom edges. Omit the box for the full frame. Integer scaling ranges from 1 to 4. Use crops for detailed inspection. By default up to six views are allowed, with a 32 megapixel source limit, 8 megapixels per view and 2048 model image tokens per view. Model encoding can downsample the image. Every explicitly supplied image needs a view. A negative verdict escalates. Inspect `verdict.pass`, `defects` and `confidence`. Confidence is self-reported.
 
 ## Run an image script
 
 Ask an automation agent to write `tools/lai_job.py`, use the named `pipeline` command, and save `/output/sheet.png`. Include the exact input names. Only configured commands run. The example's mandatory compile check alone does not run the script. Verify the expected files in `artifact_info` and inspect the previews in dashboard task details.
 
-Each command gets fresh temporary output storage. Write up to eight flat PNG files totaling 64 MiB with simple names using letters, numbers, underscores or hyphens. Outputs from the latest named run and final checks can accompany a patch. LAI records sizes and SHA-256 hashes and exports successful PNGs under `output_dir/<task-id>/`. Input copies, intermediate files, parameters, logs and outputs persist locally until removed.
+Each command gets fresh temporary output storage. Default limits allow eight flat PNG files totaling 64 MiB with simple names using letters, numbers, underscores or hyphens. Outputs from the latest named run and final checks can accompany a patch. LAI records sizes and SHA-256 hashes and exports successful PNGs under `output_dir/<task-id>/`. Input copies, intermediate files, parameters, logs and outputs persist locally until removed.
 
 ## Parameterize ComfyUI
 

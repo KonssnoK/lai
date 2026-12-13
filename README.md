@@ -29,6 +29,8 @@ Use `--port 18742` on either command for a one-off port change, or set dashboard
 * **Benchmarks** compares recorded warm and cold throughput, inference speeds and matched cloud usage. Synthetic runs are shown separately.
 * **Settings** selects the default model for future jobs and changes concurrency and context limits while the queue is empty. The next job loads the requested model on demand. Saving writes just the displayed keys to state/dashboard-settings.json, overriding those keys in local.json and config.json. Profiles use the existing shared profile control.
 
+The dashboard flags standalone vision, model, repository and pool/art smoke runs separately from queue tasks. See Benchmarks for recent vision scores.
+
 The dashboard joins the existing worker or starts one if needed. If an older worker is detected, restart existing LAI clients before using new features. Stop the dashboard and close idle MCP clients before running the exclusive inference benchmark.
 
 ## Try it on an installed machine
@@ -127,7 +129,7 @@ Each MCP adapter starts a worker contender. One file lock owns the queue and one
 * auto uses CPU whenever that endpoint responds.
 * mixed checks queued ComfyUI work and a VRAM reserve before dispatch. Allocation changes wait for current calls. This cannot reserve memory against unrelated programs. Switch to creative and verify GPU memory before launching a large workflow.
 
-Tune gpu_mb for the actual model and KV cache. The scheduler uses a unified KV cache and reserves each job's requested context until it finishes. The default pool has 32768 tokens shared by at most two agents. Each gets 16384 by default, with overrides in role_context. A single 32768-token task can use the entire pool. FIFO scheduling lets a large waiting job drain the pool. Queue capacity counts running and queued jobs together.
+Tune gpu_mb for the actual model and KV cache. The scheduler uses a unified KV cache and reserves each job's requested context until it finishes. The default pool has 32768 tokens shared by at most two agents. Each gets 16384 by default, with overrides in role_context. A single 32768-token task can use the entire pool. Higher priority goes first, with FIFO ties. GPU rendering can overlap CPU inference. See [art pipelines, picks and installation](docs/PIPELINES.md). Queue capacity counts running and queued jobs together.
 
 Example local.json for four 16K agents or one 64K agent
 

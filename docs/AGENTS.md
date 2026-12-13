@@ -18,9 +18,10 @@ The fixture is intentionally broken at HEAD. Independent review tasks on that fi
 | --- | --- |
 | options | List projects, roles, models, tools, project_tools, reasoning effort choices by model, vision support, mount aliases, workflows and parameter definitions. |
 | chat | Start a [project conversation](TOOLS.md#workspaces) with project and goal. Defaults to read_only. Use result to retrieve the answer and parent_id to continue. |
-| submit | Queue project and goal with optional mode (default worktree), role, model, context, reasoning_effort, inputs, shared brief, tools, workflow, parameters and expected_summary. Returns a task ID. |
+| submit | Queue project and goal with optional priority (-10 to 10), plan_source, mode (default worktree), role, model, context, reasoning_effort, inputs, shared brief, tools, workflow, parameters and expected_summary. Returns a task ID. |
 | parallel | Submit up to eight jobs. For one project pass shared (brief text) and inputs (read-only names) once. Each job takes its own snapshots at execution time and uses its own token budget. Earlier jobs may queue if a later entry is invalid. |
 | result | Get status and concise evidence by task_id. Set wait_seconds from 0 to 60 to reduce polling. A pending approval returns immediately. |
+| request_delivery | Ask the owner for a pick by artifact index or approval to install declared PNG targets. See [pipelines](PIPELINES.md). |
 | detail | Retrieve up to 3000 characters by task_id, kind (log or patch) and offset. Review sensitive material locally. |
 | cancel | Request cancellation at the next safe step. A running inference or command can take time to finish. |
 | retry | Start an escalated or cancelled job in a fresh worktree at the current HEAD. Pass model to change models without resending the goal. |
@@ -83,7 +84,7 @@ Start ComfyUI on 127.0.0.1 port 8188. Submit this example to test the included p
 {"project":"demo","role":"creative","goal":"Verify local preview","workflow":"diagnostic"}
 ```
 
-The worker waits for other tasks and the ComfyUI queue to drain, releases GPU inference, and submits the approved graph directly. It validates completion, PNG structure, checksums and configured dimensions for up to eight PNGs totaling 64 MiB. Inspect artifacts in the returned local paths. Visual quality needs review. Cancellation stops local monitoring and never sends a global interrupt to ComfyUI. A submitted render may still complete. Use the returned prompt_id to locate it.
+The worker waits for GPU inference and the ComfyUI queue to drain. CPU inference can continue alongside the render. It validates completion, PNG structure, checksums and configured dimensions. Defaults allow eight PNGs totaling 64 MiB. See [pipeline limits and render passes](PIPELINES.md). Inspect artifacts in the returned local paths. Visual quality needs review. Cancellation stops local monitoring and never sends a global interrupt to ComfyUI. A submitted render may still complete. Use the returned prompt_id to locate it.
 
 ## Interpret results
 

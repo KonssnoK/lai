@@ -1,0 +1,91 @@
+# Art pipelines
+
+[Image setup](ART.md) · [Approvals](TOOLS.md) · [MCP guide](AGENTS.md)
+
+Project examples below are fragments for the project's entry in ignored `local.json`. Restart existing dashboard and MCP processes after software updates. The worker refreshes project configuration when idle.
+
+## Execution
+
+```json
+{
+  "limits": {"inputs":128,"input_mib":1024,"outputs":640,"output_mib":1024,"views":40},
+  "role_steps":{"reviewer":64},
+  "vision_max_tokens":524288,
+  "export_png":true,
+  "code_mounts":{"rules":{"path":"../rules/tools","files":["prompt_lint.py","check_rules.py","edge_check.py"]}},
+  "commands":{
+    "cards":["python","/code/rules/check_rules.py","--cards"],
+    "pipeline":["python","tools/lai_job.py"],
+    "lint_text":["python","-c","import json,sys,prompt_lint; w=prompt_lint.lint(*json.loads(sys.argv[1])); print(w); sys.exit(bool(w))"]
+  }
+}
+```
+
+Check `options().project_limits`. Defaults are 32 inputs, 8 outputs, 64 MiB in each direction and 6 views. Each limit accepts integers 1–1024. The per-image caps remain 32 MiB for mounted inputs and 64 MiB for outputs. Allow disk space for intermediate copies. Docker export uses temporary storage and spools the archive to disk. LAI accepts flat PNGs and an optional render plan. Individual commands and the final task output are both bounded.
+
+Each code mount snapshots matching Python files under `/code/<alias>` read-only and adds that directory to PYTHONPATH. Trust and review these modules. Avoid mounting repositories with secrets. Use exact filenames for narrow access. Scripts can import the modules and use their functions on approved inputs. Python isolated mode ignores PYTHONPATH.
+
+Vision steps keep a rolling set of up to six images, releasing older frames under context pressure. Use adjacent views for comparisons and request enough context for your images and text. The cumulative vision budget is distinct from context size. Step, context, cumulative token and timeout limits still apply. Use smaller tasks for independent verdicts.
+
+Set `priority` on submit from −10 through 10. Higher values start first with FIFO ties. One LAI workflow can run alongside CPU inference. Active GPU inference finishes before yielding the GPU. Priority never interrupts a running job. `metrics().lanes` reports pending and active counts together and estimates seconds to drain from the last 20 successful jobs per lane. Unknown estimates appear without history. Different model loads, external queues, locks and pending approvals can change actual completion times.
+
+## Rendering and lint
+
+An owner must register the approved graphs first. Use [the graph setup](ART.md#parameterize-comfyui) and bind image slots to image-loading nodes. Use separate nodes for the source and mask. Alpha is preserved. The graph defines how channels are interpreted. A workflow entry can include these fields alongside its fixed graph and output node.
+
+```json
+{
+  "parameters":{
+    "init":{"type":"init","node":"1","input":"image","required":true},
+    "mask":{"type":"mask","node":"2","input":"image","required":true},
+    "prompt":{"type":"str","node":"3","input":"text","max_length":2000},
+    "negative":{"type":"str","node":"4","input":"text","max_length":2000},
+    "denoise":{"type":"float","node":"5","input":"denoise","min":0.3,"max":0.9}
+  },
+  "lint":{"command":"lint_text","fields":["prompt","negative"]}
+}
+```
+
+Submit a creative task with a registered workflow and an array in the dashboard parameters field or via MCP. Each pass accepts only registered parameters. Passes can switch between registered graphs. The first example below uses the selected workflow.
+
+```json
+[
+  {"init":"@art/start.png","mask":"@art/mask.png","denoise":0.65},
+  {"workflow":"refine","parameters":{"init":"$previous:0","mask":"@art/mask2.png","denoise":0.35}}
+]
+```
+
+Use `$previous` for the preceding pass's first PNG or `$previous:N` for zero-based output N. All passes share the task timeout and output limits. Up to 128 passes run sequentially. Every distinct lint command receives a JSON array of effective strings as its final argument. Nonzero exit blocks all uploads and dispatch for that chain. The example treats warning-only lint results as failures. LAI never clears ComfyUI's queue. A cancelled render already accepted by ComfyUI may complete.
+
+To request rendering from offline Docker, write the array to `/output/render.json` (up to 64 KiB) and export flat PNGs alongside it. Use `$plan:mask.png` for a named PNG from that source task. Confirm `render_plan` in the passed result. Submit a separate creative job with the same project, a registered workflow and `plan_source` set to the source task ID. The dashboard also accepts this ID. Review the plan in Tools. LAI makes the localhost requests and Docker remains offline. Do not delete the source before dispatch.
+
+## Human selections and installation
+
+Open a passed task's details and choose **Request pick** beside a sheet, or call `request_delivery(task_id, kind="pick", index=0)` with its zero-based artifact index, including any patch. The owner has 24 hours to download and inspect the sheet and record a choice in Tools. Read the resulting `picks` in `result`. The selection, sheet path, hash and timestamp remain in task state. The architect maintains the project approval registry and picks log separately. LAI's pick action never writes APPROVED.md.
+
+To enable **Review install**, declare exact source names and relative destination paths. Unmapped outputs are skipped. Example placeholders require local replacement.
+
+```json
+{
+  "install":{
+    "paths":{"hero.png":"game/images/hero.png"},
+    "post_commands":[["C:/approved/python.exe","-I","tools/generate.py"],["C:/approved/engine.exe",".","lint"]]
+  }
+}
+```
+
+The owner can also receive `request_delivery(task_id, kind="install")`. Inspect the file list, replacement hashes and commands in Tools. This decision expires in five minutes. Installation rechecks the plan and hashes. Only mapped PNGs are copied. Files are replaced individually. Failure can leave partial changes. Check `reviews[].installed` and `exits`. Fixed post-commands run sequentially on the host in the project root with a 180-second timeout each and your full account privileges. Trust the executable, scripts, imported modules and checkout before approving. Omit post_commands when unnecessary. A pick is independent of permission to install.
+
+## Measuring visual review
+
+Run `.\.venv\Scripts\python.exe vision_bench.py qwen4-lora-vision --detail` while sufficient memory is available. See **Benchmarks** for scores and `state/vision-bench/<run>/<model>/result.json` for confidence groups by check. A high self-rating is not evidence of accuracy. The report flags manual review when confidence is missing or the lower 95% Wilson bound on measured accuracy is below 95%. This is a conservative reporting heuristic. Use independent, representative labels.
+
+For local drawn adult-art review, add `--manifest path/to/labels.jsonl`. Use one labelled case per line with one or two local images relative to the manifest. Example format only.
+
+```json
+{"check":"iris","images":["eyes.png"],"question":"Is the iris violet with a black pupil?","expected":"yes","scale":4}
+{"check":"expression","images":["face.png"],"question":"Is the tongue visible?","expected":"no"}
+{"check":"fingers","images":["hand.png"],"question":"How many fingers are visible? Answer with a digit.","expected":"5"}
+```
+
+Optional `box` takes the same coordinates as view. This runs locally and stores model answers. Score exact answers and inspect individual failures for refusals or invalid output. No model has been verified here as reliable on adult artwork. The built-in comparisons test synthetic marks only.
