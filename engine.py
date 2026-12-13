@@ -130,6 +130,8 @@ def device_choice(name, profile, current=None):
     queue=comfy()
     if queue:
         return 'cpu','ComfyUI busy'
+    if profile=='auto' and queue is not None:
+        return 'cpu','Auto reserves GPU for ComfyUI'
     free=hardware()['gpu_free_mb']
     if queue is not None:
         try:
@@ -141,8 +143,6 @@ def device_choice(name, profile, current=None):
             free=min(free,int(device['vram_free'])>>20)
         except (httpx.HTTPError,ValueError,KeyError,TypeError,IndexError):
             return 'cpu','ComfyUI telemetry unavailable'
-        if profile=='auto':
-            return 'cpu','Auto reserves GPU for ComfyUI'
     required = CFG['models'][name]['gpu_mb'] + CFG['reserve_mb']
     if current == (name,'gpu'):
         required = CFG['reserve_mb']
@@ -215,16 +215,17 @@ class Engine:
         env['LLAMA_API_KEY'] = KEY
         with (S/'server.log').open('wb') as log:
             self.proc = sp.Popen(list(map(str,args)),cwd=ROOT,stdout=log,stderr=log,stdin=sp.DEVNULL,env=env)
-        for _ in range(600):
+        deadline=time.monotonic()+300
+        while time.monotonic()<deadline:
             if self.proc.poll() is not None:
                 break
             try:
-                if HTTP.get(API+'/health',timeout=1).is_success:
+                if HTTP.get(API+'/health',timeout=.25).is_success:
                     self.key = (name,mode)
                     return
             except httpx.HTTPError:
                 pass
-            time.sleep(.5)
+            time.sleep(.1)
         self.stop()
         raise RuntimeError('Server startup failed. Inspect state/server.log locally')
 
@@ -240,17 +241,58 @@ def efforts(model):
     return ['off']
 
 
-def infer(messages, limit, timeout, reasoning_effort='off', *, plain=False):
+def stream_reply(request,timeout,progress):
+    deadline=time.monotonic()+timeout
+    content=[]
+    usage=None
+    finish=None
+    timing={}
+    next_update=0
+    with HTTP.stream('POST',API+'/v1/chat/completions',
+                     json=dict(request,stream=True,timings_per_token=True,stream_options={'include_usage':True}),
+                     headers={'Authorization':'Bearer '+KEY},timeout=timeout) as response:
+        response.raise_for_status()
+        for line in response.iter_lines():
+            now=time.monotonic()
+            if now>=deadline:
+                raise TimeoutError()
+            if not line.startswith('data:'):
+                continue
+            payload=line[5:].strip()
+            if payload=='[DONE]':
+                break
+            part=json.loads(payload)
+            if 'error' in part:
+                raise RuntimeError('Model generation failed')
+            if part.get('choices'):
+                choice=part['choices'][0]
+                content.append(choice.get('delta',{}).get('content') or '')
+                finish=choice.get('finish_reason') or finish
+            usage=part.get('usage') or usage
+            timing=part.get('timings') or timing
+            if now>=next_update and 'predicted_n' in timing:
+                progress(timing)
+                next_update=now+1
+    if not usage or not finish:
+        raise RuntimeError('Incomplete model response')
+    return dict(choices=[dict(message=dict(content=''.join(content)),finish_reason=finish)],
+                usage=usage,timings=timing)
+
+
+def infer(messages, limit, timeout, reasoning_effort='off', progress=None, *, plain=False):
     template={'enable_thinking':reasoning_effort!='off'}
     if reasoning_effort not in ('off','on'):
         template['reasoning_effort']=reasoning_effort
-    response = HTTP.post(API+'/v1/chat/completions',json=dict(
+    request=dict(
         messages=messages, temperature=0, seed=42, max_tokens=limit, cache_prompt=True,
         chat_template_kwargs=template,
-        **({} if plain else {'response_format':{'type':'json_object'}})),
-        headers={'Authorization':'Bearer '+KEY},timeout=timeout)
-    response.raise_for_status()
-    data = response.json()
+        **({} if plain else {'response_format':{'type':'json_object'}}))
+    if progress:
+        data=stream_reply(request,timeout,progress)
+    else:
+        response=HTTP.post(API+'/v1/chat/completions',json=request,
+                           headers={'Authorization':'Bearer '+KEY},timeout=timeout)
+        data=response.raise_for_status().json()
     timing=data.get('timings',{})
     if plain:
         timing['finish_reason']=data['choices'][0].get('finish_reason')

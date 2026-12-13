@@ -106,6 +106,18 @@ def check(folder,root,files,project,remaining):
     return results
 
 
+def token_progress(task,folder,save):
+    def update(timing):
+        if (folder/'cancel').exists():
+            raise InterruptedError()
+        generated=timing['predicted_n']
+        prompt=timing.get('prompt_n',0)+timing.get('cache_n',0)
+        # Publish a snapshot only. The final usage record updates the task once.
+        save(dict(task,tokens=task['tokens']+prompt+generated,
+                  generated_tokens=task.get('generated_tokens',0)+generated))
+    return update
+
+
 def execute(task,folder,save):
     project = CFG['projects'][task['project']]
     repo = project_root(project)
@@ -176,7 +188,8 @@ def execute(task,folder,save):
         limit = min(left-prompt,task.get('context',CFG['context'])-prompt,2048)
         if limit < 128:
             raise RuntimeError('Context or token budget reached')
-        raw,usage,timing = infer(messages,limit,remaining(),task.get('reasoning_effort','off'))
+        raw,usage,timing = infer(messages,limit,remaining(),task.get('reasoning_effort','off'),
+                                 token_progress(task,folder,save))
         task['tokens'] += usage['total_tokens']
         task['generated_tokens']=task.get('generated_tokens',0)+usage.get('completion_tokens',0)
         task['timings'] = timing

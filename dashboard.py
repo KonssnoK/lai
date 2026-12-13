@@ -50,7 +50,7 @@ def snapshot():
                     for f in ('file','mmproj','lora') if f in m)}
                     for k,m in CFG['models'].items()}
     keys=('id','project','role','model','workflow','status','summary','created','start',
-          'seconds','tokens','device','context','escalation')
+          'seconds','tokens','device','context','escalation','loading_at','load_seconds','queue_reason')
     data['tasks']=[{k:t.get(k) for k in keys} for t in reversed(lai.tasks())]
     return data
 
@@ -82,8 +82,11 @@ def action(name,params):
         return values
     if name=='task':
         uid=params['task_id']
-        t=lai.result(uid)
-        t['goal']=lai.read(lai.folder(uid)/'task.json')['goal']
+        record=lai.read(lai.folder(uid)/'task.json')
+        if not record:
+            raise ValueError('Unknown task')
+        t=lai.summarize(record)
+        t.update(goal=record['goal'],created=record['created'],start=record.get('start'),now=time.time())
         if t.get('direct') and t['status']=='passed':
             t['answer']=lai.read(lai.folder(uid)/'answer.json')
             try:

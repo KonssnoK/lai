@@ -13,6 +13,29 @@ import paired
 
 
 class Tests(TestCase):
+    def test_stream_counts_and_final_usage(self):
+        events=[
+            dict(choices=[dict(delta=dict(reasoning_content='private'))],
+                 timings=dict(prompt_n=5,cache_n=3,predicted_n=1)),
+            dict(choices=[dict(delta=dict(content='OK'))]),
+            dict(choices=[dict(delta={},finish_reason='stop')]),
+            dict(choices=[],usage=dict(total_tokens=11,completion_tokens=3),
+                 timings=dict(prompt_n=5,cache_n=3,predicted_n=3))]
+        task=dict(tokens=12,generated_tokens=4)
+        snapshots=[]
+        with tempfile.TemporaryDirectory() as d,patch.object(engine.HTTP,'stream') as stream:
+            response=stream.return_value.__enter__.return_value
+            response.iter_lines.return_value=['data: '+json.dumps(e) for e in events]+['data: [DONE]']
+            text,usage,timing=engine.infer([],32,30,'low',agent.token_progress(task,Path(d),snapshots.append),plain=True)
+            self.assertEqual(text,'OK')
+            self.assertEqual(snapshots[0],dict(tokens=21,generated_tokens=5))
+            self.assertEqual(task['tokens'],12)
+            self.assertEqual(usage['total_tokens'],11)
+            self.assertEqual(timing['finish_reason'],'stop')
+            response.iter_lines.return_value=['data: '+json.dumps(events[0])]
+            with self.assertRaisesRegex(RuntimeError,'Incomplete'):
+                engine.infer([],32,30,progress=lambda _:None)
+
     def test_throughput(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'server.log'

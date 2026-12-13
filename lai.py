@@ -16,7 +16,7 @@ from cloud_usage import aggregate
 from filelock import FileLock, Timeout
 from mcp.server.fastmcp import FastMCP
 
-from agent import execute, clean, git, SECRET
+from agent import execute, clean, git, SECRET, token_progress
 from engine import CFG, S, ROOT, Engine, hardware, comfy, context_for, tuning, validate_tuning
 
 
@@ -168,6 +168,7 @@ def enqueue(project,goal,role,model,context,reasoning_effort,**extra):
         save(dict(id=uid,project=project,role=role,model=model,goal=goal,created=time.time(),
                   status='queued',context=context,tokens=0,summary='',modified=[],validation=[],artifacts=[],
                   issues=[],confidence='unverified',escalation=None,reasoning_effort=reasoning_effort,**extra))
+        (S/'queue.signal').touch()
     return uid
 
 
@@ -275,6 +276,8 @@ def metrics() -> dict:
 
 
 def fail(t,error):
+    t.pop('queue_reason',None)
+    t['ended']=time.time()
     t['status']='cancelled' if isinstance(error,InterruptedError) else 'escalated'
     if t['status']=='escalated':
         reason = 'Git conflict or worktree error' if isinstance(error,sp.CalledProcessError) else type(error).__name__
@@ -288,7 +291,8 @@ def answer(t):
     if (path/'cancel').exists():
         raise InterruptedError()
     messages,budget=conversation(t['goal'],t.get('parent_id'),t['context'])
-    text,usage,timing=infer(messages,budget,CFG['timeout'],t.get('reasoning_effort','off'),plain=True)
+    text,usage,timing=infer(messages,budget,CFG['timeout'],t.get('reasoning_effort','off'),
+                            token_progress(t,path,save),plain=True)
     t.update(tokens=usage['total_tokens'],generated_tokens=usage['completion_tokens'],timings=timing)
     if (path/'cancel').exists():
         raise InterruptedError()
@@ -309,8 +313,33 @@ def run(t):
         if t['status']=='passed' and not t.get('direct'):
             assets.publish(t,folder(t['id']),CFG['projects'][t['project']])
     except Exception as error:
+        snapshot=read(folder(t['id'])/'task.json',{})
+        if snapshot.get('tokens',0)>t['tokens']:
+            t.update(tokens=snapshot['tokens'],generated_tokens=snapshot.get('generated_tokens',0))
         fail(t,error)
     t['seconds']=round(time.time()-t['start'],3)
+    save(t)
+
+
+def waiting(task,reason):
+    if task.get('queue_reason')!=reason:
+        task['queue_reason']=reason
+        save(task)
+
+
+def load_for_task(engine,t,key,reason):
+    t.update(device=key[1],allocation_reason=reason)
+    if engine.key!=key or engine.proc.poll() is not None:
+        t.update(loading_at=time.time(),queue_reason='Loading model on '+key[1].upper())
+        save(t)
+        try:
+            engine.load(*key)
+        finally:
+            t['load_seconds']=round(time.time()-t['loading_at'],3)
+    t.pop('queue_reason',None)
+    if (folder(t['id'])/'cancel').exists():
+        raise InterruptedError()
+    t.update(status='running',start=time.time())
     save(t)
 
 
@@ -323,6 +352,8 @@ def worker():
                 save(t)
         busy = {}
         last = time.time()
+        signal=S/'queue.signal'
+        signal.touch()
         try:
             while True:
                 if len(sys.argv)>2 and not busy and not any(
@@ -343,50 +374,68 @@ def worker():
                 write(S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),direct=True,
                                           settings=tuning(),
                                           reserved_context=sum(busy.values()),pool=CFG['context_pool']))
+                revision=signal.stat().st_mtime_ns
+                blocked=None
                 for t in tasks():
                     if t['status']!='queued':
                         continue
                     if (folder(t['id'])/'cancel').exists():
-                        t.update(status='cancelled')
+                        fail(t,InterruptedError())
                         save(t)
                         continue
+                    if blocked:
+                        waiting(t,'Waiting behind an earlier task')
+                        continue
                     if len(busy)>=CFG['slots'] or 0 in busy.values():
-                        break
+                        waiting(t,'Waiting for ComfyUI workflow' if 0 in busy.values() else 'All agent slots occupied')
+                        continue
                     try:
                         if t.get('workflow'):
                             if busy:
-                                break
+                                blocked='Waiting for active agents to finish'
+                                waiting(t,blocked)
+                                continue
                             if engine.key and engine.key[1]=='gpu':
                                 engine.stop()
                             if training_busy() or comfy():
                                 if time.time()-t['created']>=CFG['timeout']:
                                     raise RuntimeError('ComfyUI or training remained busy')
+                                waiting(t,'GPU training or ComfyUI busy')
                                 continue
+                            t.pop('queue_reason',None)
                             t.update(status='running',start=time.time(),device='comfyui',allocation_reason='Approved workflow, GPU training lock absent')
                             save(t)
                             busy[pool.submit(run,t)] = 0
                             break
                         t['context'] = context_for(t['role'],t.get('context'))
                         if sum(busy.values())+t['context']>CFG['context_pool']:
-                            break
+                            blocked='Waiting for free context tokens'
+                            waiting(t,blocked)
+                            continue
                         if engine.key and engine.key[0]!=t['model']:
                             if busy:
-                                break
+                                blocked='Waiting for active agents before switching models'
+                                waiting(t,blocked)
+                                continue
                             engine.stop()
                         device,reason=device_choice(t['model'],mode,engine.key)
                         key = (t['model'],device)
                         if busy and engine.key!=key:
-                            break
-                        engine.load(*key)
-                        t.update(status='running',start=time.time(),device=key[1],allocation_reason=reason)
-                        save(t)
+                            blocked='Waiting for active agents before switching devices'
+                            waiting(t,blocked)
+                            continue
+                        load_for_task(engine,t,key,reason)
                         busy[pool.submit(run,t)] = t['context']
                     except Exception as error:
                         fail(t,error)
                         save(t)
                 if busy:
                     last=time.time()
-                time.sleep(1)
+                # React quickly to new work without re-reading all task records every 100 ms.
+                for _ in range(10):
+                    if signal.stat().st_mtime_ns!=revision or any(f.done() for f in busy):
+                        break
+                    time.sleep(.1)
         finally:
             engine.stop()
             write(S/'engine.json',dict(loaded=None,heartbeat=time.time()))

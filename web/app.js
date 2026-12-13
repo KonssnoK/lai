@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const num=(n,d=0)=>n==null?'—':Number(n).toLocaleString('en-US',{maximumFractionDigits:d});
-const sec=n=>n==null?'—':n<60?num(n,1)+'s':Math.floor(n/60)+'m '+Math.floor(n%60)+'s';
+const sec=n=>!Number.isFinite(n)?'—':n<60?num(Math.max(0,n),1)+'s':Math.floor(n/60)+'m '+Math.floor(n%60)+'s';
 const when=t=>new Date(t*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const cap=x=>x.charAt(0).toUpperCase()+x.slice(1);
 const pageNames={overview:'Local agent activity and system performance',tasks:'Queue, execution history and outputs',benchmarks:'Validated work, inference speed and cloud usage',settings:'Shared inference and scheduling limits'};
@@ -73,12 +73,24 @@ function overview(){
   $('speed').innerHTML='<div><small>Validated per minute</small><div class="number">'+num(speeds.at(-1),2)+'</div></div>'+chart(speeds,'mint','speedPlot',Math.max(1,...speeds))+'<div>'+line('Local tokens/s',num(m.throughput.local_tokens_per_second,2))+line('Generated/s',num(m.throughput.generated_per_second,2))+'</div>';
 }
 const active=t=>['running','queued'].includes(t.status);
-const duration=t=>sec(t.seconds??(active(t)?data.now-(t.start||t.created):null));
+const duration=t=>sec(t.seconds??(active(t)?(t.now??data.now)-(t.start??t.created):null));
+const phase=t=>t.status==='queued'&&t.loading_at?'loading':t.status;
+const tokenCount=t=>active(t)&&!t.tokens?'Pending':num(t.tokens);
+function timing(t){
+  const end=t.start??t.ended??(active(t)?t.now:null);
+  if(!Number.isFinite(end)||!Number.isFinite(t.created))return '';
+  const wait=Math.max(0,(t.loading_at??end)-t.created);
+  const load=t.load_seconds??(t.loading_at?Math.max(0,end-t.loading_at):0);
+  const work=t.seconds??(t.start?Math.max(0,t.now-t.start):0);
+  const total=wait+load+work||1;
+  return '<div class="timebar"><i style="width:'+fill(100*wait/total)+'%"></i><em style="width:'+fill(100*load/total)+'%"></em><b style="flex:1"></b></div><small>Queued '+sec(wait)+
+    (t.loading_at?' · Model load '+sec(load):'')+' · Execution '+sec(work)+'</small>';
+}
 function taskTable(rows,short=false){
   if(!rows.length)return empty('No matching tasks');
   return table(short?['Task','Model','Status','Duration']:['Task','Model','Created','Status','Tokens','Duration'],rows.map(t=>{
-    const title=t.summary||t.escalation||t.project+' · '+t.id.slice(0,8);
-    return '<tr data-id="'+esc(t.id)+'" tabindex="0"><td><strong>'+esc(cap(t.role))+' <small> · '+esc(t.project)+'</small></strong><div class="clip"><small>'+esc(title)+'</small></div></td><td>'+(t.workflow?'ComfyUI':model(t.model))+'</td>'+(short?'':'<td>'+when(t.created)+'</td>')+'<td>'+badge(t.status)+'</td>'+(short?'':'<td>'+num(t.tokens)+'</td>')+'<td>'+duration(t)+'</td></tr>';
+    const title=t.queue_reason||t.summary||t.escalation||t.project+' · '+t.id.slice(0,8);
+    return '<tr data-id="'+esc(t.id)+'" tabindex="0"><td><strong>'+esc(cap(t.role))+' <small> · '+esc(t.project)+'</small></strong><div class="clip"><small>'+esc(title)+'</small></div></td><td>'+(t.workflow?'ComfyUI':model(t.model))+'</td>'+(short?'':'<td>'+when(t.created)+'</td>')+'<td>'+badge(phase(t))+'</td>'+(short?'':'<td>'+tokenCount(t)+'</td>')+'<td>'+duration(t)+'</td></tr>';
   }));
 }
 function tasks(){
@@ -131,12 +143,15 @@ function openForm(){
 }
 async function inspect(id,refresh=false){
   const t=await request('task',{task_id:id});
+  const row=data.tasks.find(item=>item.id===id);
+  t.created??=row?.created;
+  t.start??=row?.start;
+  t.now??=data.now;
   if(refresh&&(!$('inspect').open||selected!==id))return;
   if(!refresh){
     selected=id;$('log').hidden=$('more').hidden=true;$('log').textContent='';
     if(!$('inspect').open)$('inspect').showModal();
   }
-  const elapsed=t.seconds??(data.now-(t.start||data.now)),wait=(t.start||data.now)-t.created;
   $('detailTitle').textContent=t.direct?'Chat · Turn '+(t.turn||1):'Task details';
   const follow=$('follow');
   follow.hidden=!t.direct||!t.answer||!!t.missing_history;
@@ -148,12 +163,12 @@ async function inspect(id,refresh=false){
     follow.elements.context.value=t.context;
     follow.elements.context.max=data.settings.max_context;
   }
-  $('detail').innerHTML='<div class="line"><strong>'+esc(cap(t.role))+' · '+esc(t.project)+'</strong>'+badge(t.status)+'</div><small>'+esc(id)+'</small><p class="break">'+esc(t.goal)+'</p><div class="rule"></div>'+
+  $('detail').innerHTML='<div class="line"><strong>'+esc(cap(t.role))+' · '+esc(t.project)+'</strong>'+badge(phase(t))+'</div><small>'+esc(id)+'</small><p class="break">'+esc(t.goal)+'</p><div class="rule"></div>'+
     (t.history?.length?'<details><summary>Earlier messages ('+t.history.length+')</summary>'+t.history.map(m=>'<h3>'+(m.role==='user'?'You':'Model')+'</h3><p class="break">'+esc(m.content)+'</p>').join('')+'</details>':'')+
     (t.missing_history?'<small>Earlier messages unavailable. Start a new chat.</small>':'')+
-    line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line('Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',num(t.tokens))+
-    (active(t)||t.start?'<div class="timebar"><i style="width:'+fill(100*wait/(wait+elapsed||1))+'%"></i><b style="flex:1"></b></div><small>Queued '+sec(wait)+' · Execution '+sec(elapsed)+'</small>':'')+
-    '<div class="rule"></div><h3>'+(t.direct?'Reply':'Result')+'</h3><p id="reply" class="break">'+esc(t.answer||t.summary||t.escalation||cap(t.status))+'</p>'+
+    line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':''))+
+    timing(t)+
+    '<div class="rule"></div><h3>'+(t.direct?'Reply':'Result')+'</h3><p id="reply" class="break">'+esc(t.answer||t.queue_reason||t.summary||t.escalation||cap(t.status))+'</p>'+
     (t.truncated?'<small>Reply reached the output limit.</small>':'')+
     (t.summary&&t.escalation?'<p>'+esc(t.escalation)+'</p>':'')+
     (t.allocation_reason?line('Device choice',esc(t.allocation_reason)):'')+

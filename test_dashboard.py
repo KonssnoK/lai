@@ -70,6 +70,44 @@ class DashboardTests(unittest.TestCase):
     def test_stop(self):
         self.assertEqual(self.call('stop'),'stopping')
 
+    def test_queue_and_load_timing(self):
+        uid=self.call('submit',project='demo',goal='test timing',model='small')
+        task=lai.tasks()[0]
+        queued=self.call('task',task_id=uid)
+        self.assertIsNone(queued['start'])
+        self.assertLessEqual(queued['created'],queued['now'])
+        with patch.object(lai,'Engine') as engine:
+            engine.key=None
+            def loading(*args):
+                detail=self.call('task',task_id=uid)
+                self.assertEqual(detail['status'],'queued')
+                self.assertEqual(detail['queue_reason'],'Loading model on CPU')
+                self.assertGreaterEqual(detail['loading_at'],detail['created'])
+            engine.load.side_effect=loading
+            lai.load_for_task(engine,task,('small','cpu'),'test')
+        running=self.call('task',task_id=uid)
+        self.assertLessEqual(running['loading_at'],running['start'])
+        self.assertLessEqual(running['start'],running['now'])
+        self.assertGreaterEqual(running['load_seconds'],0)
+        self.assertNotIn('queue_reason',running)
+        self.assertNotIn('created',lai.result(uid))
+
+    def test_warm_dispatch_and_cancel_during_load(self):
+        uid=self.call('submit',project='demo',goal='test timing',model='small')
+        task=lai.tasks()[0]
+        with patch.object(lai,'Engine') as engine:
+            engine.key=('small','cpu')
+            engine.proc.poll.return_value=None
+            lai.load_for_task(engine,task,engine.key,'test')
+            engine.load.assert_not_called()
+            self.assertNotIn('loading_at',task)
+            uid=self.call('submit',project='demo',goal='cancel loading',model='qwen4')
+            task=lai.read(lai.folder(uid)/'task.json')
+            engine.load.side_effect=lambda *args: lai.cancel(uid)
+            with self.assertRaises(InterruptedError):
+                lai.load_for_task(engine,task,('qwen4','cpu'),'test')
+            self.assertNotIn('start',task)
+
     def test_direct_prompt(self):
         lai.write(self.state/'engine.json',dict(direct=True))
         with patch.dict(CFG,projects={}):
