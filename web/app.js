@@ -66,6 +66,7 @@ function overview(){
   $('recent').innerHTML=taskTable(ordered.slice(0,5),true);
   const tokens=engine.reserved_context??m.tasks.filter(t=>t.status==='running').reduce((n,t)=>n+(t.context||0),0);
   $('engine').innerHTML=line('Model loaded',current?model(current[0]):badge('idle'))+
+    line('IDE gateway',engine.provider_port?'127.0.0.1:'+esc(engine.provider_port):'Offline')+
     line('Default model',model(cfg.default_model))+line('Device',esc(current?.[1]?.toUpperCase()||'Standby'))+
     '<div class="rule"></div>'+line('Context reserved',num(tokens)+' / '+num(cfg.context_pool))+meter(100*tokens/cfg.context_pool)+
     Object.entries(m.lanes||{}).map(([name,v])=>line(cap(name)+' ETA',v.eta_seconds==null?'No history':sec(v.eta_seconds))).join('')+
@@ -153,7 +154,7 @@ function taskTable(rows,short=false){
 function tasks(){
   const term=$('query').value.toLowerCase(),status=$('status').value;
   const scope=$('taskScope').value;
-  const rows=data.tasks.filter(t=>(scope==='archived'?t.archived:!t.archived&&(scope==='all'||t.chat))&&(!status||t.status===status)&&[t.role,t.model,labels[t.model],t.project,t.summary,t.id,chatTitles[t.id]].join(' ').toLowerCase().includes(term));
+  const rows=data.tasks.filter(t=>(scope==='archived'?t.archived:!t.archived&&(scope==='all'||(scope==='ide'?t.provider:t.chat)))&&(!status||t.status===status)&&[t.role,t.model,labels[t.model],t.project,t.summary,t.id,chatTitles[t.id]].join(' ').toLowerCase().includes(term));
   toolbar('tasks',rows.map(t=>t.id));
   $('count').textContent=rows.length+' tasks';$('queue').innerHTML=taskTable(rows);
 }
@@ -270,7 +271,8 @@ async function inspect(id,refresh=false){
     (t.missing_history?'<small>Earlier messages unavailable. Start a new chat.</small>':'')+
     line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':''))+
     (t.mode&&!t.workflow?line('Workspace access',esc(accessNames[t.mode])):'')+
-    line('Priority',num(t.priority||0))+
+    (t.provider?line('IDE session',esc(t.session))+'<small>Message content stays with your IDE. Resend failed requests there.</small>':'')+
+    line('Priority',t.provider?'Interactive':num(t.priority||0))+
     (t.pass_count?line('Render pass',t.pass_number+' / '+t.pass_count):'')+
     (t.render_plan?line('Render plan','Ready to submit by task ID'):'')+
     (t.picks||[]).map(p=>line('Recorded pick',esc(p.choice))).join('')+
@@ -288,8 +290,8 @@ async function inspect(id,refresh=false){
     (t.modified.length?'<p class="break">Modified · '+esc(t.modified.join(', '))+'</p>':'');
   if(!refresh||$('tools').dataset.state!==t.status){
     $('tools').dataset.state=t.status;
-    $('tools').innerHTML=(active(t)?'<button id="cancel" class="warn">Cancel task</button>':['escalated','cancelled'].includes(t.status)?'<select aria-label="Retry model" id="retryModel"></select><button id="retry">Retry</button>':'')+
-      (t.direct?(t.answer?'<button id="copyReply">Copy reply</button>':''):'<button id="trace">View log</button>')+
+    $('tools').innerHTML=(active(t)?'<button id="cancel" class="warn">Cancel task</button>':!t.provider&&['escalated','cancelled'].includes(t.status)?'<select aria-label="Retry model" id="retryModel"></select><button id="retry">Retry</button>':'')+
+      (t.provider?'':t.direct?(t.answer?'<button id="copyReply">Copy reply</button>':''):'<button id="trace">View log</button>')+
       (t.artifacts.some(x=>x.endsWith('.patch'))?'<button id="patch">View patch</button>':'');
     if($('retryModel')){
       const picker=$('retryModel');

@@ -1,6 +1,6 @@
 # LAI · Local AI agents
 
-Delegate repository work from Codex or Claude Code to local models. LAI runs one shared llama.cpp server and gives each task a detached Git worktree. The client receives a short result and the path to a patch. You review the patch before changing your project.
+Use local Qwen as the main coding model in [VS Code with Kilo Code](docs/VSCODE.md) or delegate repository work from Codex and Claude Code. LAI runs one shared llama.cpp server. Project tasks default to a detached Git worktree and return a patch for review.
 
 [GitHub manual](docs/GITHUB.md) · [Agent manual](docs/AGENTS.md) · [Vision and image pipelines](docs/ART.md) · [Model choices and benchmark results](MODELS.md)
 
@@ -14,7 +14,7 @@ Open [LAI on port 18741](http://127.0.0.1:18741). After a reboot, start it from 
 .\lai.cmd dashboard --stop
 ```
 
-Use `--port 18742` on either command for a one-off port change, or set dashboard_port in local.json. The server binds to IPv4 loopback only. No external scripts, fonts, proxy or cloud account are required. Keep the service on a trusted machine. Other local processes can reach it. Refresh the browser after restarting the server to renew the request token.
+Use `--port 18743` on either command for a one-off port change, or set dashboard_port in local.json. The IDE gateway uses port 18742. The dashboard binds to IPv4 loopback only. No external scripts, fonts, proxy or cloud account are required. Keep the service on a trusted machine. Other local processes can reach it. Refresh the browser after restarting the server to renew the request token.
 
 * **Ask model** opens a new text chat. Choose a model, context size and [reasoning effort](docs/AGENTS.md#reasoning-effort). Enter sends up to 4000 characters. Shift + Enter adds a line. Chats use the shared queue. Tools start unchecked.
 * **Workspace** in a new chat lets you choose a registered project. Start with **Read-only** to inspect saved changes. Choose **Workspace write** to review and apply edits directly or **Isolated worktree** to receive a patch. **New task** defaults to isolation. See [workspace modes and MCP examples](docs/TOOLS.md#workspaces).
@@ -65,6 +65,8 @@ docker pull python:3.12-alpine
 & $p register.py codex
 # Alternative client or both
 & $p register.py claude
+# Optional Kilo provider and MCP setup. Back up and update global Kilo defaults.
+& $p kilo.py
 ```
 
 Open a new client session. Ask it to use lai options, submit a demo debugger task to fix add in calc.py, continue planning, then call result with wait_seconds 45. Request detail only on failure. Review the patch before applying it. No client receives full transcripts automatically. No model is downloaded at inference time. The installer selects a recent b-series build and verifies GitHub SHA-256 and Hugging Face LFS checksums. Keep the downloaded archives to reproduce the installed build.

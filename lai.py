@@ -10,6 +10,7 @@ import uuid
 import os
 import psutil
 import creative
+import gateway
 import delivery
 import toolbox
 import workspace
@@ -224,7 +225,7 @@ def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off
                    parent_id=parent_id,turn=(len(messages)+1)//2,reasoning_effort=reasoning_effort)
 
 
-def enqueue(project,goal,role,model,context,reasoning_effort,**extra):
+def enqueue(project,goal,role,model,context,reasoning_effort,exchange=None,**extra):
     allowed=['off'] if extra.get('workflow') else efforts(model)
     if reasoning_effort not in allowed:
         raise ValueError('Supported reasoning effort: '+', '.join(allowed))
@@ -238,9 +239,16 @@ def enqueue(project,goal,role,model,context,reasoning_effort,**extra):
                 raise ValueError('Restore this chat from Tasks before continuing')
         uid = uuid.uuid4().hex
         folder(uid).mkdir()
-        save(dict(id=uid,project=project,role=role,model=model,goal=goal,created=time.time(),
+        record=dict(id=uid,project=project,role=role,model=model,goal=goal,created=time.time(),
                   status='queued',context=context,tokens=0,summary='',modified=[],validation=[],artifacts=[],
-                  issues=[],confidence='unverified',escalation=None,reasoning_effort=reasoning_effort,**extra))
+                  issues=[],confidence='unverified',escalation=None,reasoning_effort=reasoning_effort,**extra)
+        if exchange is not None:
+            gateway.pending[uid]=exchange
+        try:
+            save(record)
+        except Exception:
+            gateway.pending.pop(uid,None)
+            raise
         (S/'queue.signal').touch()
     return uid
 
@@ -297,6 +305,8 @@ def cancel(task_id:str) -> str:
 def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
     """Retry a failed task in a fresh worktree, optionally with a different local model."""
     t = read(folder(task_id)/'task.json')
+    if t.get('provider'):
+        raise ValueError('Resend the request from your IDE')
     if t['status'] not in ('escalated','cancelled'):
         raise ValueError('Not retryable')
     effort=t.get('reasoning_effort','off') if reasoning_effort is None else reasoning_effort
@@ -383,6 +393,10 @@ def metrics() -> dict:
 
 
 def fail(t,error):
+    if t.get('provider'):
+        gateway.notify(t,'error',(400 if isinstance(error,ValueError) else 502,
+                       str(error) if isinstance(error,ValueError) and str(error).startswith('Context full') else
+                       'Request cancelled or failed. Check LAI task '+t['id']))
     t.pop('queue_reason',None)
     t.pop('approval',None)
     t['ended']=time.time()
@@ -450,7 +464,9 @@ def answer(t):
 
 def run(t):
     try:
-        if t.get('direct') and t.get('mode'):
+        if t.get('provider'):
+            gateway.run(t,folder(t['id']),save)
+        elif t.get('direct') and t.get('mode'):
             parent=read(folder(t['parent_id'])/'task.json') if t.get('parent_id') else None
             execute(t,folder(t['id']),save,history(t.get('parent_id')),parent)
         elif t.get('direct'):
@@ -459,7 +475,7 @@ def run(t):
             creative.execute(t,folder(t['id']),save)
         else:
             execute(t,folder(t['id']),save)
-        if t['status']=='passed' and not t.get('direct') and t.get('mode')!='read_only':
+        if t['status']=='passed' and not t.get('provider') and not t.get('direct') and t.get('mode')!='read_only':
             assets.publish(t,folder(t['id']),CFG['projects'][t['project']])
     except Exception as error:
         snapshot=read(folder(t['id'])/'task.json',{})
@@ -468,6 +484,8 @@ def run(t):
         fail(t,error)
     t['seconds']=round(time.time()-t['start'],3)
     save(t)
+    if t.get('provider') and t['status']=='passed':
+        gateway.notify(t,'done',None)
 
 
 def waiting(task,reason):
@@ -476,7 +494,7 @@ def waiting(task,reason):
         save(task)
 
 
-def load_for_task(engine,t,key,reason):
+def prepare_model(engine,t,key,reason):
     t.update(device=key[1],allocation_reason=reason)
     if engine.key!=key or engine.proc.poll() is not None:
         t.update(loading_at=time.time(),queue_reason='Loading model on '+key[1].upper())
@@ -488,15 +506,19 @@ def load_for_task(engine,t,key,reason):
     t.pop('queue_reason',None)
     if (folder(t['id'])/'cancel').exists():
         raise InterruptedError()
+
+
+def load_for_task(engine,t,key,reason):
+    prepare_model(engine,t,key,reason)
     t.update(status='running',start=time.time())
     save(t)
 
 
 def worker():
     engine = Engine()
-    with FileLock(S/'worker.lock',timeout=0),ThreadPoolExecutor(max(8,CFG['slots']+1)) as pool:
+    with FileLock(S/'worker.lock',timeout=0),gateway.serve(S) as provider,ThreadPoolExecutor(max(8,CFG['slots']+1)) as pool:
         for t in tasks():
-            if t['status']=='running':
+            if t['status']=='running' or (t.get('provider') and t['status']=='queued' and t['id'] not in gateway.pending):
                 fail(t,RuntimeError('Worker interrupted'))
                 save(t)
         busy = {}
@@ -520,7 +542,7 @@ def worker():
                     if time.time()-last>300 or (engine.key[1]=='gpu' and (
                             mode=='creative' or training_busy() or queue or (mode=='auto' and queue is not None))):
                         engine.stop()
-                write(S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),direct=True,
+                write(S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),direct=True,provider_port=provider,
                                           settings=tuning(),
                                           reserved_context=sum(busy.values()),pool=CFG['context_pool']))
                 revision=signal.stat().st_mtime_ns
@@ -534,6 +556,10 @@ def worker():
                         continue
                     rendering=0 in busy.values()
                     inferring=sum(bool(v) for v in busy.values())
+                    if (provider and not t.get('workflow') and not t.get('provider') and
+                            inferring==CFG['slots']-1 and gateway.interactive_hold()):
+                        waiting(t,'Last slot reserved briefly for IDE follow-up')
+                        continue
                     if not t.get('workflow') and (blocked or inferring>=CFG['slots']):
                         waiting(t,blocked or 'All agent slots occupied')
                         continue
@@ -575,6 +601,13 @@ def worker():
                             blocked='Waiting for active agents before switching devices'
                             waiting(t,blocked)
                             continue
+                        if t.get('provider'):
+                            prepare_model(engine,t,key,reason)
+                            gateway.reserve(t)
+                            if sum(busy.values())+t['context']>CFG['context_pool']:
+                                blocked='Waiting for interactive context'
+                                waiting(t,blocked)
+                                continue
                         load_for_task(engine,t,key,reason)
                         busy[pool.submit(run,t)] = t['context']
                     except Exception as error:

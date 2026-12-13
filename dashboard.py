@@ -178,7 +178,7 @@ def snapshot():
     data['models']={k:{'file':m['file'],'installed':all((ROOT/'models'/m[f]).is_file()
                     for f in ('file','mmproj','lora') if f in m)}
                     for k,m in CFG['models'].items()}
-    keys=('id','project','role','model','workflow','status','summary','created','start',
+    keys=('id','project','role','model','provider','session','workflow','status','summary','created','start',
           'seconds','tokens','device','context','escalation','loading_at','load_seconds','queue_reason')
     rows=lai.tasks()
     roots=lai.chat_index(rows)
