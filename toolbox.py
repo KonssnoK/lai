@@ -117,7 +117,7 @@ def host(command,code,cwd,remaining):
 def invoke(task,folder,save,remaining,action):
     from agent import SECRET,clean,check
     name=action['action']
-    project=None if task.get('direct') else CFG['projects'][task['project']]
+    project=None if task.get('direct') and not task.get('mode') else CFG['projects'][task['project']]
     if name not in validate(task.get('tools'),project):
         raise RuntimeError('Tool unavailable')
     cfg=CFG.get('tools',{})

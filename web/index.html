@@ -15,7 +15,7 @@
 <article><div class="heading"><h2>Approvals</h2></div><div class="pad" id="reviewList"></div></article>
 <article><div class="heading"><h2>Available tools</h2></div><div class="pad">
 <p>Enable tools in a chat or task. Each call needs your approval. Denying a request ends the task. Approval expires after five minutes or when the task times out.</p>
-<div id="catalog"></div><p>Project edits stay in a Git worktree. Checks run in offline Docker. Review project permissions and external MCP commands in local.json.</p></div></article>
+<div id="catalog"></div><p>Workspace write changes your checkout after approval. Isolated edits stay in a Git worktree. Checks run in offline Docker. Review project permissions and external MCP commands in local.json.</p></div></article>
 </section>
 <section id="overview">
 <div id="kpis" class="grid four"></div>
@@ -32,6 +32,10 @@
 <div class="heading"><strong id="chatTitle">New chat</strong><div id="chatActions" class="actions"></div></div>
 <div id="messages" role="log" aria-label="Conversation"></div>
 <form id="promptForm" class="pad">
+<div id="chatWorkspace" class="grid two" hidden>
+<label>Workspace<select name="project"></select></label>
+<label id="chatMode" hidden>Access<select name="mode"></select></label></div>
+<small id="workspaceHint" hidden></small>
 <details><summary>Tools for this chat</summary><div id="chatTools" class="toolChoices"></div></details>
 <textarea required rows="3" maxlength="4000" name="goal" aria-label="Message" placeholder="Message a local model…"></textarea>
 <div class="actions"><label>Model<select name="model" required></select></label>
@@ -59,6 +63,7 @@
 </main>
 <dialog id="create"><div class="heading"><h2>New task</h2><button class="close" aria-label="Close">×</button></div>
 <form id="job" class="pad"><div class="grid two"><label>Project<select name="project"></select></label><label>Role<select name="role"></select></label></div>
+<label id="jobMode" hidden>Workspace access<select name="mode"></select><small id="jobHint"></small></label>
 <label>Goal<textarea required rows="5" maxlength="4000" name="goal" placeholder="Describe the change and how to verify it. Leave out secrets."></textarea></label>
 <label id="workflowLabel" hidden>Approved ComfyUI workflow<select name="workflow"></select></label>
 <label id="slotLabel" hidden>Workflow parameters (JSON)<input name="parameters" placeholder="{}"><small id="slotHint"></small></label>

@@ -17,7 +17,8 @@ The fixture is intentionally broken at HEAD. Independent review tasks on that fi
 | Tool | Purpose |
 | --- | --- |
 | options | List projects, roles, models, tools, project_tools, reasoning effort choices by model, vision support, mount aliases, workflows and parameter definitions. |
-| submit | Queue project and goal with optional role, model, context, reasoning_effort, inputs, shared brief, tools, workflow, parameters and expected_summary. Returns a task ID. |
+| chat | Start a [project conversation](TOOLS.md#workspaces) with project and goal. Defaults to read_only. Use result to retrieve the answer and parent_id to continue. |
+| submit | Queue project and goal with optional mode (default worktree), role, model, context, reasoning_effort, inputs, shared brief, tools, workflow, parameters and expected_summary. Returns a task ID. |
 | parallel | Submit up to eight jobs. For one project pass shared (brief text) and inputs (read-only names) once. Each job takes its own snapshots at execution time and uses its own token budget. Earlier jobs may queue if a later entry is invalid. |
 | result | Get status and concise evidence by task_id. Set wait_seconds from 0 to 60 to reduce polling. A pending approval returns immediately. |
 | detail | Retrieve up to 3000 characters by task_id, kind (log or patch) and offset. Review sensitive material locally. |

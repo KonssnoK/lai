@@ -12,11 +12,39 @@ Chat starts without project files. Use **New task** with a registered project an
 
 The dashboard can review several concurrent jobs. Each pending request holds an agent slot and counts toward elapsed time. It expires after five minutes or at the task deadline, whichever comes first. Denial and expiry escalate the job. Cancellation stops it cooperatively. Retrying creates fresh requests. MCP clients can see the pending kind and expiry in `result` and cannot decide through LAI's MCP API.
 
+## Workspaces
+
+Open **Ask model → Workspace** in a new chat. Choose a registered project or keep **No workspace** for ordinary chat. Workspace and access stay fixed across turns, retries and branches. Start a new chat to change them. **New task** offers the same modes for project agents.
+
+| Access | MCP mode | Behavior |
+| --- | --- | --- |
+| Read-only | `read_only` | Read a fresh snapshot of saved files each turn. No writes to the project. Default for workspace chats. |
+| Workspace write | `workspace_write` | Edit a private snapshot, run checks, then review the proposed files under **Tools**. Allow once writes to the checkout without staging or committing. |
+| Isolated worktree | `worktree` | Start at committed HEAD. Each chat follow-up reapplies its parent's cumulative patch on the original base. Download the patch from **Details**. Default for tasks. |
+
+Live modes include tracked changes and non-ignored untracked files saved to disk. Files must match the project's `files` patterns. Live edits also require `editable` and a writer role. Workspace chats use the reviewer role for read-only access and developer for edits. LAI skips links, suspected credentials, non-UTF-8 data and files of 512,000 bytes or more. The live snapshot budget is 64 MiB. Keep file patterns narrow. Saved logs and validation copies can include private source text. Registered read-only input mounts remain available.
+
+Live modes disable host Python and custom MCP extensions. Optional web calls still require review. Approving Docker validation never grants a live write. A final live edit always needs its own approval, even with automatic isolated edits enabled. LAI rechecks destination contents before writing and stops on a conflict. Avoid concurrent edits during application. Replacement is per file, so an OS error partway through a batch can leave some files updated. Check the task's modified paths. Deleting a chat does not revert edits.
+
+### MCP examples
+
+Use `options()` to list registered projects and `workspace_modes`. Pass project names instead of arbitrary paths.
+
+```python
+chat(project="demo", goal="Read calc.py and explain the current bug.")
+result(task_id="<first turn ID>", wait_seconds=30)
+chat(project="demo", parent_id="<first turn ID>", goal="Which test catches it?")
+submit(project="demo", role="developer", mode="workspace_write",
+       goal="Fix addition and run the tests.")
+```
+
+Only MCP-started chats return their answer through `result`. Dashboard chat answers stay out of that response. Each `parallel` job can specify its own mode. Restart an existing MCP client to discover the new schema.
+
 ## What runs where
 
 | Tool or action | Access |
 | --- | --- |
-| Project edit | The proposed file is written in a detached Git worktree. Review the resulting patch before applying it yourself. |
+| Project edit | Isolated edits produce a patch. Live edits require a final review of the before and after contents. |
 | Project Docker check | Runs the displayed command list with a copy of allowed files and any approved input mounts. Covers named commands and validation on finish. |
 | python | Runs a snippet in offline Docker with a clean scratch directory. The default local image is `python:3.12-alpine`. No project mount. |
 | web_search | Sends the displayed query to DuckDuckGo. Results may be empty when the provider throttles or challenges the request. |

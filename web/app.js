@@ -179,9 +179,14 @@ function renderSettings(){
   $('models').innerHTML=table(['Model','Weights'],Object.entries(data.models).map(([id,m])=>'<tr><td><strong>'+model(id)+'</strong><small>'+esc(id)+'</small></td><td>'+badge(m.installed?'installed':'missing')+'</td></tr>'));
   $('roles').innerHTML=data.options.roles.map(role=>line(cap(role),num(data.options.limits.role_context[role]||cfg.context))).join('');
 }
-function toolChoices(id,selected=[],project=null){
+const accessNames={read_only:'Read-only',workspace_write:'Workspace write',worktree:'Isolated worktree'};
+const accessHints={read_only:'Reads saved files, including uncommitted changes. No project edits.',
+  workspace_write:'Reads saved files. After checks, review changes before writing to your checkout.',
+  worktree:'Starts from committed HEAD. Changes stay in a separate worktree as a patch.'};
+function toolChoices(id,selected=[],project=null,mode=null){
   const allowed=project?data.options.project_tools?.[project]||[]:Object.keys(data.options.tools||{});
-  $(id).innerHTML=Object.entries(data.options.tools||{}).filter(([name])=>allowed.includes(name)).map(([name,label])=>
+  $(id).innerHTML=Object.entries(data.options.tools||{}).filter(([name])=>allowed.includes(name)&&
+    (!mode||mode==='worktree'||!(name==='host_python'||name.startsWith('mcp_')))).map(([name,label])=>
     '<label title="'+esc(label)+'"><input type="checkbox" value="'+esc(name)+'" '+(selected.includes(name)?'checked':'')+'>'+esc(name)+'</label>').join('')||empty('No tools enabled');
 }
 const chosenTools=id=>Array.from($(id).querySelectorAll('input:checked'),el=>el.value);
@@ -196,12 +201,15 @@ async function openReview(id){
     $('approvalBody').innerHTML=reviewButtons(pending);
   }else{
     const {code,content,...args}=item.details;
-    const details=(JSON.stringify(args,null,2)+(code!=null?'\n\nScript\n'+code:
+    const preview=item.kind==='live_edit'?args.workspace+'\n'+args.files.map(f=>
+      '\nFile  '+f.path+'\n\nBefore\n'+(f.before??'(new file)')+'\n\nAfter\n'+f.after).join('\n────────\n'):JSON.stringify(args,null,2);
+    const details=(preview+(code!=null?'\n\nScript\n'+code:
       content!=null?'\n\nProposed file\n'+content:'')).replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,
         c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
     const warning=item.kind==='host_python'||item.kind.startsWith('mcp_')?
       'Runs on this PC with your account permissions. It can access files, credentials and the network.':
       ['web_search','fetch_page'].includes(item.kind)?'Sends the displayed request to an external service.':
+      item.kind==='live_edit'?'Writes these files directly to your working directory. Changes remain unstaged.':
       item.kind==='edit'?'Writes this file in a detached worktree.':'Executes in an offline Docker container.';
     $('approvalBody').innerHTML='<h3>'+esc(item.kind)+' · '+esc(item.project)+' · '+model(item.model)+'</h3>'+
       '<p class="break">'+esc(item.goal)+'</p><p class="warnText">'+esc(warning)+'</p>'+
@@ -225,7 +233,7 @@ function syncForm(){
   $('workflowLabel').hidden=job.role.value!=='creative'||!flows.length;
   options(job.workflow,['',...flows],'',v=>v||'No workflow · use agent');
   job.inputs.value='';
-  toolChoices('taskTools',[],job.project.value);
+  job.mode.onchange();
   job.workflow.onchange();
   job.context.max=Math.min(data.settings.context_pool,data.settings.max_context);
   job.context.placeholder=num(data.options.limits.role_context[job.role.value]||data.settings.context);
@@ -235,6 +243,7 @@ function openForm(){
   $('job').reset();
   options(job.role,data.options.roles,'developer');
   options(job.project,data.options.projects,'',x=>x);
+  options(job.mode,data.options.workspace_modes||[],'worktree',x=>accessNames[x]);
   options(job.model,data.options.models,data.settings.default_model,x=>labels[x]||x);
   syncForm();$('create').showModal();job.goal.focus();
 }
@@ -254,6 +263,7 @@ async function inspect(id,refresh=false){
     (t.history?.length?'<details><summary>Earlier messages ('+t.history.length+')</summary>'+t.history.map(m=>'<h3>'+(m.role==='user'?'You':'Model')+'</h3><p class="break">'+esc(m.content)+'</p>').join('')+'</details>':'')+
     (t.missing_history?'<small>Earlier messages unavailable. Start a new chat.</small>':'')+
     line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':''))+
+    (t.mode&&!t.workflow?line('Workspace access',esc(accessNames[t.mode])):'')+
     timing(t)+
     (t.approval?'<button data-review="">Review pending actions</button>':'')+
     (t.reviews||[]).map(r=>line(r.kind,esc(r.outcome)+' · '+when(r.time))).join('')+
@@ -386,8 +396,17 @@ function archivedRow(c){
 }
 function rememberDraft(){
   if(currentChat!==null)drafts.set(currentChat,{text:fields.goal.value,model:fields.model.value,
+    project:fields.project.value,mode:fields.mode.value,
     tools:chosenTools('chatTools'),effort:fields.reasoning_effort.value,context:fields.context.value});
 }
+function chatAccess(selected=[]){
+  const project=fields.project.value,mode=project?fields.mode.value:null;
+  $('chatMode').hidden=$('workspaceHint').hidden=!project;
+  $('workspaceHint').textContent=accessHints[mode]||'';
+  toolChoices('chatTools',selected,project,mode);
+}
+fields.project.onchange=()=>{fields.mode.value='read_only';chatAccess()};
+fields.mode.onchange=()=>chatAccess();
 function chatLink(id){
   const href='#chats/'+id;
   if(location.hash===href)navigate();
@@ -445,7 +464,11 @@ async function renderChats(){
     fields.context.placeholder=num(data.settings.context);
     fields.context.value=draft?.context??t?.context??'';
     fields.goal.value=draft?.text||'';
-    toolChoices('chatTools',draft?.tools??t?.tools??[]);
+    $('chatWorkspace').hidden=!data.options.workspace_modes;
+    options(fields.project,['',...data.options.projects],t?(t.mode?t.project:''):draft?.project||'',x=>x||'No workspace');
+    options(fields.mode,data.options.workspace_modes||[],t?.mode||draft?.mode||'read_only',x=>accessNames[x]);
+    fields.project.disabled=fields.mode.disabled=!!t;
+    chatAccess(draft?.tools??t?.tools??[]);
   }
   chatTask=t;
   const busy=t&&active(t);
@@ -480,6 +503,7 @@ composer.onsubmit=e=>{
   const args={goal:fields.goal.value,model:fields.model.value,context:Number(fields.context.value)||null,
     reasoning_effort:fields.reasoning_effort.value,parent_id:chatTask?.status==='passed'?id:chatTask?.parent_id||null};
   const tools=chosenTools('chatTools');
+  if(fields.project.value){args.project=fields.project.value;args.mode=fields.mode.value}
   if(tools.length)args.tools=tools;
   sending.add(id);$('sendChat').disabled=true;
   perform(async()=>{
@@ -488,6 +512,7 @@ composer.onsubmit=e=>{
       drafts.delete(id);
       if(currentChat===id){
         fields.goal.value='';
+        if(id==='new'){fields.project.value='';chatAccess()}
         if(page==='chats')chatLink(next);
         else $('chatNav').href='#chats/'+next;
       }
@@ -516,11 +541,16 @@ async function chatAction(button){
 }
 job.model.onchange=()=>setEffort(job.reasoning_effort,job.model.value);
 job.project.onchange=job.role.onchange=syncForm;
+job.mode.onchange=()=>{
+  $('jobHint').textContent=accessHints[job.mode.value]||'';
+  toolChoices('taskTools',[],job.project.value,job.mode.value);
+};
 job.workflow.onchange=()=>{
   const project=job.project.value,flow=job.workflow.value;
   const mounts=data.options.mounts?.[project]||[],slots=data.options.parameters?.[project]?.[flow]||{};
   $('inferenceFields').hidden=!!flow;
   $('taskToolDetails').hidden=!!flow;
+  $('jobMode').hidden=!!flow||!data.options.workspace_modes;
   $('effortLabel').hidden=!!flow;
   setEffort(job.reasoning_effort,flow?'':job.model.value);
   $('mountLabel').hidden=!!flow||!mounts.length;
@@ -534,6 +564,7 @@ $('job').onsubmit=e=>{
   perform(async()=>{
     const args=Object.fromEntries(new FormData(e.target));
     args.workflow=args.workflow||null;
+    if(args.workflow||!args.mode||args.mode==='worktree')delete args.mode;
     const tools=chosenTools('taskTools');
     if(!args.workflow&&tools.length)args.tools=tools;
     args.inputs=args.workflow?[]:args.inputs.split('\n').map(s=>s.trim()).filter(Boolean);

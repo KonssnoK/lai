@@ -10,6 +10,7 @@ import os
 import psutil
 import creative
 import toolbox
+import workspace
 import assets
 from engine import refresh_catalog, device_choice, training_busy, infer, efforts
 from cloud_usage import aggregate
@@ -88,6 +89,7 @@ def options() -> dict:
     refresh_settings()
     return {**{k:list(CFG[k]) for k in ('projects','models','roles')},
             'tools':toolbox.catalog(),
+            'workspace_modes':list(workspace.MODES),
             'project_tools':{p:toolbox.project_tools(spec) for p,spec in CFG['projects'].items()},
             'workflows':{p:list(spec.get('workflows',{})) for p,spec in CFG['projects'].items()},
             'parameters':{p:{w:v.get('parameters',{}) for w,v in spec.get('workflows',{}).items()}
@@ -102,8 +104,9 @@ def options() -> dict:
 @mcp.tool()
 def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None,
            context:int|None=None,workflow:str|None=None,inputs:list[str]|None=None,
-           parameters:dict|None=None,shared:str='',reasoning_effort:str='off',tools:list[str]|None=None) -> str:
-    """Queue an agent. Optional tools require owner approval in the dashboard. See options() for names."""
+           parameters:dict|None=None,shared:str='',reasoning_effort:str='off',tools:list[str]|None=None,
+           mode:str='worktree') -> str:
+    """Queue a registered project. Choose worktree (HEAD), read_only or workspace_write (live, approval required)."""
     refresh_settings()
     model = model or CFG['default_model']
     if project not in CFG['projects'] or role not in CFG['roles'] or model not in CFG['models']:
@@ -116,6 +119,9 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
         raise ValueError('Workflow is not approved for this role and project')
     spec=CFG['projects'][project]
     tools=toolbox.validate(tools,spec)
+    workspace.validate(mode,tools)
+    if workflow and mode!='worktree':
+        raise ValueError('Workflows do not support live workspaces')
     if workflow and tools:
         raise ValueError('Workflows do not accept additional tools')
     if not isinstance(shared,str) or len(shared)>4000 or SECRET.search(shared):
@@ -137,7 +143,7 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
         raise ValueError('Vision supports up to six views')
     context = context_for(role,context) if not workflow else 0
     return enqueue(project,goal,role,model,context,reasoning_effort=reasoning_effort,inputs=inputs,parameters=parameters,
-                   shared=shared,workflow=workflow,expected_summary=expected_summary,tools=tools)
+                   shared=shared,workflow=workflow,expected_summary=expected_summary,tools=tools,mode=mode)
 
 
 def history(parent_id):
@@ -166,8 +172,18 @@ def conversation(goal,parent_id,context):
     return messages,min(4096,budget)
 
 
-def prompt(goal,model='',context=None,reasoning_effort='off',parent_id=None,tools=None):
-    """Queue a chat turn with optional tools and no attached project."""
+@mcp.tool()
+def chat(project:str,goal:str,model:str='',context:int|None=None,reasoning_effort:str='off',
+         parent_id:str|None=None,tools:list[str]|None=None,mode:str|None=None) -> str:
+    """Start a registered project chat (default read_only) or continue an MCP chat. Use result to read."""
+    if parent_id and not read(folder(parent_id)/'task.json',{}).get('mcp_chat'):
+        raise ValueError('Choose an MCP chat turn')
+    return prompt(goal,model,context,reasoning_effort,parent_id,tools,project,mode,mcp_chat=True)
+
+
+def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off',parent_id:str|None=None,
+           tools:list[str]|None=None,project:str|None=None,mode:str|None=None,*,mcp_chat=False) -> str:
+    """Queue a chat. Optional registered project defaults to read_only."""
     refresh_settings()
     model=model or CFG['default_model']
     if model not in CFG['models']:
@@ -176,7 +192,21 @@ def prompt(goal,model='',context=None,reasoning_effort='off',parent_id=None,tool
         raise ValueError('Enter a non-sensitive prompt of up to 4000 characters')
     context=context_for('prompt',context)
     messages,_=conversation(goal,parent_id,context)
-    return enqueue('Local',goal,'prompt',model,context,direct=True,workflow=None,tools=toolbox.validate(tools),
+    if parent_id:
+        parent=read(folder(parent_id)/'task.json')
+        previous=parent['project'] if parent.get('mode') else None
+        if (project is not None and project!=previous) or (mode is not None and mode!=parent.get('mode')):
+            raise ValueError('Start a new chat to change workspace or access')
+        project,mode=previous,parent.get('mode')
+    if project is not None and project not in CFG['projects']:
+        raise ValueError('Choose a registered workspace')
+    tools=toolbox.validate(tools,CFG['projects'].get(project))
+    if project is not None:
+        mode='read_only' if mode is None else mode
+        workspace.validate(mode,tools)
+    elif mode is not None:
+        raise ValueError('Choose a project for this workspace mode')
+    return enqueue(project or 'Local',goal,'prompt',model,context,direct=True,workflow=None,tools=tools,mode=mode,mcp_chat=mcp_chat,
                    parent_id=parent_id,turn=(len(messages)+1)//2,reasoning_effort=reasoning_effort)
 
 
@@ -233,7 +263,10 @@ def result(task_id:str,wait_seconds:int=0) -> dict:
         if not t:
             raise ValueError('Unknown task')
         if t.get('approval') or t['status'] not in ('running','queued') or time.time()>=until:
-            return summarize(t)
+            summary=summarize(t)
+            if t.get('mcp_chat') and t['status']=='passed':
+                summary['answer']=read(folder(task_id)/'answer.json')
+            return summary
         time.sleep(.5)
 
 
@@ -254,9 +287,11 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
         raise ValueError('Not retryable')
     effort=t.get('reasoning_effort','off') if reasoning_effort is None else reasoning_effort
     if t.get('direct'):
-        return prompt(t['goal'],model or t['model'],t['context'],effort,t.get('parent_id'),t.get('tools'))
+        return prompt(t['goal'],model or t['model'],t['context'],effort,t.get('parent_id'),t.get('tools'),
+                      t['project'] if t.get('mode') else None,t.get('mode'),mcp_chat=t.get('mcp_chat',False))
     return submit(t['project'],t['goal'],t['role'],model or t['model'],t.get('expected_summary'),
-                  t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'))
+                  t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
+                  t.get('mode','worktree'))
 
 
 @mcp.tool()
@@ -374,13 +409,16 @@ def answer(t):
 
 def run(t):
     try:
-        if t.get('direct'):
+        if t.get('direct') and t.get('mode'):
+            parent=read(folder(t['parent_id'])/'task.json') if t.get('parent_id') else None
+            execute(t,folder(t['id']),save,history(t.get('parent_id')),parent)
+        elif t.get('direct'):
             answer(t)
         elif t.get('workflow'):
             creative.execute(t,folder(t['id']),save)
         else:
             execute(t,folder(t['id']),save)
-        if t['status']=='passed' and not t.get('direct'):
+        if t['status']=='passed' and not t.get('direct') and t.get('mode')!='read_only':
             assets.publish(t,folder(t['id']),CFG['projects'][t['project']])
     except Exception as error:
         snapshot=read(folder(t['id'])/'task.json',{})
