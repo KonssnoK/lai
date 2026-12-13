@@ -39,6 +39,7 @@ def suite(model,context,slots,quick):
             ('bug','Read calc.py and correct add so that it sums both inputs.','debugger'),
             ('implementation','Implement add and a new function double(x) returning twice x in calc.py.','developer')]:
             project=CFG['projects']['demo']
+            project['permissions']=dict(edit='allow',docker='allow')
             project['checks']=[['python','-m','unittest','-v']]
             if name=='explore':
                 project['checks']=[['python','-m','compileall','-q','.']]

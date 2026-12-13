@@ -54,7 +54,7 @@ def refresh_catalog():
             return False
     except (OSError,ValueError,TypeError,AttributeError):
         return False
-    for key in ('projects','models','role_steps','gpu_locks','max_steps','timeout','threads'):
+    for key in ('projects','models','role_steps','gpu_locks','max_steps','timeout','threads','tools'):
         CFG[key]=cfg.get(key,[] if key=='gpu_locks' else {})
     _revision=current
     return True

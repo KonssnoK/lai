@@ -1,5 +1,8 @@
 annotated-types==0.8.0
 Pillow==12.2.0
+beautifulsoup4==4.15.0
+duckduckgo-mcp-server==0.6.1
+soupsieve==4.1.5
 anyio==4.16.0
 attrs==26.1.0
 certifi==2026.11.20

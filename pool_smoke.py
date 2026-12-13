@@ -19,6 +19,7 @@ def main():
     lai.profile('creative')
     # Validation must observe the original bug even before the model edits.
     spec=CFG['projects']['demo']
+    spec['permissions']=dict(edit='allow',docker='allow')
     output=check(run,run/'demo',{'calc.py','test_calc.py'},
                  dict(spec,checks=[spec['commands']['inspect']]),lambda:30)
     assert output[0]['exit']==1 and 'AssertionError' in output[0]['output'],output

@@ -1,5 +1,6 @@
 {
   "default_model": "qwen4",
+  "tools": {"web":true,"domains":[],"host_python":false,"max_calls":6,"mcp":{}},
   "models": {
     "qwen4-lora": {
       "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",

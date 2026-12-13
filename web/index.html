@@ -4,12 +4,19 @@
 <body>
 <header><div class="wrap bar">
 <a class="brand" href="#overview" aria-label="LAI overview"><svg width="35" height="32" viewBox="0 0 36 32"><path fill="#66e5c4" d="M1 27 15 3h7L8 27Z"/><path fill="#9dffe2" d="m20 11 4-7 12 23h-8Z"/><path fill="#36a991" d="m17 18 5 9H12Z"/></svg>LAI</a>
-<nav><a href="#overview">Overview</a><a id="chatNav" href="#chats">Chats</a><a href="#tasks">Tasks</a><a href="#benchmarks">Benchmarks</a><a href="#settings">Settings</a></nav>
+<nav><a href="#overview">Overview</a><a id="chatNav" href="#chats">Chats</a><a href="#tasks">Tasks</a><a href="#permissions" id="toolsNav">Tools</a><a href="#benchmarks">Benchmarks</a><a href="#settings">Settings</a></nav>
 <div id="live" class="live">Connecting</div></div></header>
 <main class="wrap">
 <div class="intro"><div><h1 id="title">Overview</h1><p id="subtitle">Local agent activity and system performance</p></div>
 <div class="actions"><label class="profile"><span>Profile</span><select id="profile" aria-label="Hardware profile"><option value="auto">Auto</option><option value="development">Development</option><option value="mixed">Mixed</option><option value="creative">Creative</option></select></label><button id="ask">Ask model</button><button class="primary" id="new"><b>＋</b> New task</button></div></div>
 <div id="notice" hidden></div>
+<button id="reviewBanner" class="warn" hidden></button>
+<section id="permissions" hidden>
+<article><div class="heading"><h2>Approvals</h2></div><div class="pad" id="reviewList"></div></article>
+<article><div class="heading"><h2>Available tools</h2></div><div class="pad">
+<p>Enable tools in a chat or task. Each call needs your approval. Denying a request ends the task. Approval expires after five minutes or when the task times out.</p>
+<div id="catalog"></div><p>Project edits stay in a Git worktree. Checks run in offline Docker. Review project permissions and external MCP commands in local.json.</p></div></article>
+</section>
 <section id="overview">
 <div id="kpis" class="grid four"></div>
 <article class="resources"><div class="heading"><h2>System resources</h2><small id="span">Live samples</small></div><div class="grid four" id="hardware"></div></article>
@@ -25,6 +32,7 @@
 <div class="heading"><strong id="chatTitle">New chat</strong><div id="chatActions" class="actions"></div></div>
 <div id="messages" role="log" aria-label="Conversation"></div>
 <form id="promptForm" class="pad">
+<details><summary>Tools for this chat</summary><div id="chatTools" class="toolChoices"></div></details>
 <textarea required rows="3" maxlength="4000" name="goal" aria-label="Message" placeholder="Message a local model…"></textarea>
 <div class="actions"><label>Model<select name="model" required></select></label>
 <label>Reasoning<select name="reasoning_effort"></select></label>
@@ -57,8 +65,10 @@
 <label id="mountLabel" hidden>Read-only inputs (one per line)<textarea name="inputs" rows="2"></textarea></label>
 <div class="grid two" id="inferenceFields"><label>Model<select name="model"></select></label><label>Context tokens<input type="number" name="context" min="1024"></label></div>
 <label id="effortLabel">Reasoning effort<select name="reasoning_effort"></select></label>
+<details id="taskToolDetails"><summary>Additional tools</summary><div id="taskTools" class="toolChoices"></div></details>
 <button class="primary">Queue task →</button></form></dialog>
 <dialog id="inspect"><div class="heading"><h2 id="detailTitle">Task details</h2><button class="close" aria-label="Close">×</button></div><div class="pad"><div id="detail"></div><div id="tools" class="actions"></div><div id="files"></div><pre id="log" hidden></pre><button id="more" hidden>Load more</button></div>
 </dialog>
+<dialog id="review"><div class="heading"><h2>Review request</h2><button class="close" aria-label="Close">×</button></div><div class="pad" id="approvalBody"></div></dialog>
 <div id="toast" role="status" hidden></div>
 </body></html>

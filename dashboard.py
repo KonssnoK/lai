@@ -19,6 +19,7 @@ from filelock import FileLock, Timeout
 
 import bench_report
 import lai
+import permissions
 from engine import CFG, ROOT, S, tuning, validate_tuning
 
 WEB=ROOT/'web'
@@ -143,12 +144,18 @@ def snapshot():
     rows=lai.tasks()
     roots=lai.chat_index(rows)
     archived={root for root in set(roots.values()) if (lai.folder(root)/'archived').exists()}
+    data['pending']=[t['id'] for t in rows if t.get('approval') and t['status']=='running']
     data['tasks']=[dict({k:t.get(k) for k in keys},chat=roots.get(t['id']),
                         archived=roots.get(t['id']) in archived) for t in reversed(rows)]
     return data
 
 
 def action(name,params):
+    if name=='review':
+        return permissions.decide(lai.folder(params['task_id']),params['request_id'],params['allow'])
+    if name=='pending':
+        return [dict(task_id=t['id'],project=t['project'],goal=t['goal'],model=t['model'],**t['approval'])
+                for t in lai.tasks() if t.get('approval') and t['status']=='running']
     if name=='bulk':
         return bulk(**params)
     if name=='chats':

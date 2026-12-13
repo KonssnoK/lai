@@ -43,6 +43,12 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:315px;overflow:auto;c
 #detail .break{white-space:pre-wrap}#reply{color:var(--ink);font-size:15px;line-height:1.6}
 .timebar em{background:var(--blue)}.loading{color:var(--blue);background:#152b44}
 :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+#reviewBanner{margin-bottom:16px;width:100%}#review{width:min(840px,96vw)}
+.toolChoices{display:flex;gap:12px;flex-wrap:wrap;padding-top:8px}
+.toolChoices label{display:flex;align-items:center;color:var(--ink)}.toolChoices input{width:auto;accent-color:var(--mint)}
+summary{cursor:pointer;color:var(--mint)}#permissions .line{flex-wrap:wrap}#catalog b{overflow-wrap:anywhere}
+#review pre{max-height:46vh;unicode-bidi:plaintext}#review .warnText{color:var(--orange)}
+#review .actions{margin-top:16px}.bar nav{overflow-x:auto;white-space:nowrap}
 #chats{display:grid;grid-template-columns:minmax(230px,26%) minmax(0,1fr);gap:16px;height:max(570px,calc(100dvh - 220px))}
 .threads,.conversation{display:flex;flex-direction:column;min-height:0}
 .chatViews{display:flex;gap:4px;padding:10px 12px 2px}

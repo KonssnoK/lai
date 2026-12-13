@@ -119,7 +119,7 @@ class Tests(TestCase):
 
     def test_command_and_targeted_edit(self):
         with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(
-                lai.CFG['projects']['demo'],path=str(Path(d)/'demo')):
+                lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')):
             lai.demo()
             uid=lai.submit('demo','fix')
             task=lai.read(lai.folder(uid)/'task.json')
@@ -146,7 +146,7 @@ class Tests(TestCase):
             self.assertEqual((repeat['model'],repeat['context']),('q38',8192))
 
     def test_gate(self):
-        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(lai.CFG['projects']['demo'],path=str(Path(d)/'demo')):
+        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')):
             lai.demo()
             uid=lai.submit('demo','fix')
             task=lai.read(lai.folder(uid)/'task.json')

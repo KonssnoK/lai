@@ -33,6 +33,7 @@ def local_fix(run):
     cfg.update(port=18189,slots=1,context_pool=8192,max_context=8192,context=8192,role_context={})
     engine.API='http://127.0.0.1:18189'
     cfg['projects']={'demo':dict(path=str(run/'demo'),files=['*.py'],editable=['calc.py'],
+                                permissions=dict(edit='allow',docker='allow'),
                                 image='python:3.12-alpine',checks=[['python','-m','unittest','-v']])}
     cfg['roles']={'developer':'Implement the requested correction in calc.py.'}
     lai.demo()

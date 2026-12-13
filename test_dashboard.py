@@ -186,6 +186,13 @@ class DashboardTests(unittest.TestCase):
                 lai.load_for_task(engine,task,('qwen4','cpu'),'test')
             self.assertNotIn('start',task)
 
+    def test_chat_tool_payloads(self):
+        lai.write(self.state/'engine.json',dict(direct=True))
+        for extra in ({},{'tools':[]},{'tools':['python']}):
+            uid=self.call('prompt',goal='Test',model='small',context=None,parent_id=None,
+                          reasoning_effort='off',**extra)
+            self.assertEqual(self.call('task',task_id=uid)['tools'],extra.get('tools',[]))
+
     def test_direct_prompt(self):
         lai.write(self.state/'engine.json',dict(direct=True))
         with patch.dict(CFG,projects={}):

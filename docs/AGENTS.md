@@ -4,6 +4,8 @@
 
 ## Choose the work
 
+Open the dashboard **Tools** tab when running agents. By default the owner must review edits and Docker validation, even on finish. When `result` includes `approval`, report its kind and expiry to the owner and wait for their decision. Never approve your own requests. See [tool selection and project policies](TOOLS.md).
+
 Give the cloud client a small task with a verifiable outcome. Let the local agent inspect files, edit and run approved checks. Keep planning, integration and final review with the client. A useful request names the project, desired behavior, limits and evidence of completion.
 
 > Use LAI options to confirm demo is registered. Submit one debugger task using small. Ask it to read calc.py, repair addition and leave tests unchanged. Return the task ID immediately. When finished, report validation exit codes and the patch location. Fetch only the relevant log excerpt if validation fails.
@@ -14,10 +16,10 @@ The fixture is intentionally broken at HEAD. Independent review tasks on that fi
 
 | Tool | Purpose |
 | --- | --- |
-| options | List projects, roles, models, reasoning effort choices by model, vision support, mount aliases, workflows and parameter definitions. |
-| submit | Queue project and goal with optional role, model, context, inputs, shared brief, workflow, parameters and expected_summary. Returns a task ID. |
+| options | List projects, roles, models, tools, project_tools, reasoning effort choices by model, vision support, mount aliases, workflows and parameter definitions. |
+| submit | Queue project and goal with optional role, model, context, reasoning_effort, inputs, shared brief, tools, workflow, parameters and expected_summary. Returns a task ID. |
 | parallel | Submit up to eight jobs. For one project pass shared (brief text) and inputs (read-only names) once. Each job takes its own snapshots at execution time and uses its own token budget. Earlier jobs may queue if a later entry is invalid. |
-| result | Get status and concise evidence by task_id. Set wait_seconds from 0 to 60 to reduce polling. |
+| result | Get status and concise evidence by task_id. Set wait_seconds from 0 to 60 to reduce polling. A pending approval returns immediately. |
 | detail | Retrieve up to 3000 characters by task_id, kind (log or patch) and offset. Review sensitive material locally. |
 | cancel | Request cancellation at the next safe step. A running inference or command can take time to finish. |
 | retry | Start an escalated or cancelled job in a fresh worktree at the current HEAD. Pass model to change models without resending the goal. |

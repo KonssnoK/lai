@@ -60,6 +60,7 @@ def fixture(path):
     git(path,'-c','user.name=LAI','-c','user.email=bench@localhost','commit','-m','Benchmark '+REV)
     for name,editable,_,test in CASES:
         CFG['projects'][name]=dict(path=str(path),files=['*.py','*.md','config.json'],editable=[editable],
+            permissions=dict(edit='allow',docker='allow'),
             image='python:3.12-alpine',instructions='Read the target first. Prefer replace with keys path, old, text. Finish promptly.',
             checks=[['python','-c',test]],commands={'compile':['python','-m','compileall','-q','.']})
 

@@ -5,7 +5,7 @@ const num=(n,d=0)=>n==null?'—':Number(n).toLocaleString('en-US',{maximumFracti
 const sec=n=>!Number.isFinite(n)?'—':n<60?num(Math.max(0,n),1)+'s':Math.floor(n/60)+'m '+Math.floor(n%60)+'s';
 const when=t=>new Date(t*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const cap=x=>x.charAt(0).toUpperCase()+x.slice(1);
-const pageNames={overview:'Local agent activity and system performance',chats:'Independent conversations with local models',tasks:'Queue, execution history and outputs',benchmarks:'Validated work, inference speed and cloud usage',settings:'Shared inference and scheduling limits'};
+const pageNames={overview:'Local agent activity and system performance',chats:'Independent conversations with local models',permissions:'Review requests and inspect available tools',tasks:'Queue, execution history and outputs',benchmarks:'Validated work, inference speed and cloud usage',settings:'Shared inference and scheduling limits'};
 const inks=['mint','blue','violet','orange'];
 const labels={vision:'Qwen3.5 4B · Vision','qwen4-vision':'Qwen4 35B · Vision',
   'qwen4-lora':'Qwen4 35B · OpenUncensored','qwen4-lora-vision':'Qwen4 35B · OpenUncensored Vision',
@@ -74,7 +74,7 @@ function overview(){
 }
 const active=t=>['running','queued'].includes(t.status);
 const duration=t=>sec(t.seconds??(active(t)?(t.now??data.now)-(t.start??t.created):null));
-const phase=t=>t.status==='queued'&&t.loading_at?'loading':t.status;
+const phase=t=>data.pending?.includes(t.id)?'approval':t.status==='queued'&&t.loading_at?'loading':t.status;
 const tokenCount=t=>active(t)&&!t.tokens?'Pending':num(t.tokens);
 function timing(t){
   const end=t.start??t.ended??(active(t)?t.now:null);
@@ -179,6 +179,44 @@ function renderSettings(){
   $('models').innerHTML=table(['Model','Weights'],Object.entries(data.models).map(([id,m])=>'<tr><td><strong>'+model(id)+'</strong><small>'+esc(id)+'</small></td><td>'+badge(m.installed?'installed':'missing')+'</td></tr>'));
   $('roles').innerHTML=data.options.roles.map(role=>line(cap(role),num(data.options.limits.role_context[role]||cfg.context))).join('');
 }
+function toolChoices(id,selected=[],project=null){
+  const allowed=project?data.options.project_tools?.[project]||[]:Object.keys(data.options.tools||{});
+  $(id).innerHTML=Object.entries(data.options.tools||{}).filter(([name])=>allowed.includes(name)).map(([name,label])=>
+    '<label title="'+esc(label)+'"><input type="checkbox" value="'+esc(name)+'" '+(selected.includes(name)?'checked':'')+'>'+esc(name)+'</label>').join('')||empty('No tools enabled');
+}
+const chosenTools=id=>Array.from($(id).querySelectorAll('input:checked'),el=>el.value);
+function reviewButtons(items){
+  return items.map(r=>'<div class="line"><span>'+esc(r.project)+' · '+model(r.model)+' · '+esc(r.kind)+'</span>'+
+    '<button data-review="'+r.id+'">Review</button></div>').join('')||empty('No requests waiting');
+}
+async function openReview(id){
+  const pending=await request('pending',{});
+  const item=pending.find(r=>r.id===id);
+  if(!item){
+    $('approvalBody').innerHTML=reviewButtons(pending);
+  }else{
+    const {code,content,...args}=item.details;
+    const details=(JSON.stringify(args,null,2)+(code!=null?'\n\nScript\n'+code:
+      content!=null?'\n\nProposed file\n'+content:'')).replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,
+        c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+    const warning=item.kind==='host_python'||item.kind.startsWith('mcp_')?
+      'Runs on this PC with your account permissions. It can access files, credentials and the network.':
+      ['web_search','fetch_page'].includes(item.kind)?'Sends the displayed request to an external service.':
+      item.kind==='edit'?'Writes this file in a detached worktree.':'Executes in an offline Docker container.';
+    $('approvalBody').innerHTML='<h3>'+esc(item.kind)+' · '+esc(item.project)+' · '+model(item.model)+'</h3>'+
+      '<p class="break">'+esc(item.goal)+'</p><p class="warnText">'+esc(warning)+'</p>'+
+      '<pre>'+esc(details)+'</pre><small>Expires '+when(item.expires)+' · '+esc(item.task_id)+'</small>'+
+      '<div class="actions"><button id="decline" class="warn">Deny</button><button id="approve" class="primary">Allow once</button></div>';
+    for(const key of ['decline','approve'])$(key).onclick=()=>perform(async()=>{
+      const allow=key==='approve';
+      if(allow&&(item.kind==='host_python'||item.kind.startsWith('mcp_'))&&!confirm('Run this exact command with your user permissions on the host?'))return;
+      const result=await request('review',{task_id:item.task_id,request_id:item.id,allow});
+      $('review').close();toast(result);
+    },$(key));
+  }
+  if(!$('review').open)$('review').showModal();
+}
+$('reviewBanner').onclick=()=>perform(()=>openReview());
 function setEffort(field,key,value='off'){
   options(field,data.options.reasoning_effort?.[key]||['off'],value,v=>v==='xhigh'?'Extra high':cap(v));
 }
@@ -187,6 +225,7 @@ function syncForm(){
   $('workflowLabel').hidden=job.role.value!=='creative'||!flows.length;
   options(job.workflow,['',...flows],'',v=>v||'No workflow · use agent');
   job.inputs.value='';
+  toolChoices('taskTools',[],job.project.value);
   job.workflow.onchange();
   job.context.max=Math.min(data.settings.context_pool,data.settings.max_context);
   job.context.placeholder=num(data.options.limits.role_context[job.role.value]||data.settings.context);
@@ -216,6 +255,8 @@ async function inspect(id,refresh=false){
     (t.missing_history?'<small>Earlier messages unavailable. Start a new chat.</small>':'')+
     line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':''))+
     timing(t)+
+    (t.approval?'<button data-review="">Review pending actions</button>':'')+
+    (t.reviews||[]).map(r=>line(r.kind,esc(r.outcome)+' · '+when(r.time))).join('')+
     '<div class="rule"></div><h3>'+(t.direct?'Reply':'Result')+'</h3><p id="reply" class="break">'+esc(t.answer||t.partial||t.queue_reason||t.summary||t.escalation||cap(t.status))+'</p>'+
     (t.truncated?'<small>Reply reached the output limit.</small>':'')+
     (t.summary&&t.escalation?'<p>'+esc(t.escalation)+'</p>':'')+
@@ -259,6 +300,14 @@ async function render(){
   const msg=!e||e.stale?'Waiting for the worker heartbeat.':!e.settings?'Older worker detected. Restart existing LAI clients to activate context settings and workflows.':'';
   $('notice').textContent=msg;$('notice').hidden=!msg;
   $('updated').textContent='Updated '+new Date(data.now*1000).toLocaleTimeString();
+  const pending=data.pending||[];
+  $('reviewBanner').hidden=!pending.length;
+  $('reviewBanner').textContent='Review pending actions ('+pending.length+')';
+  $('toolsNav').textContent=pending.length?'Tools · '+pending.length:'Tools';
+  if(page==='permissions'){
+    $('reviewList').innerHTML=reviewButtons(await request('pending',{}));
+    $('catalog').innerHTML=Object.entries(data.options.tools||{}).map(([name,label])=>line(name,esc(label))).join('');
+  }
   if(page==='overview')overview();
   const count=data.tasks.filter(t=>t.chat&&active(t)).length;
   $('chatNav').textContent=count?'Chats · '+count:'Chats';
@@ -337,7 +386,7 @@ function archivedRow(c){
 }
 function rememberDraft(){
   if(currentChat!==null)drafts.set(currentChat,{text:fields.goal.value,model:fields.model.value,
-    effort:fields.reasoning_effort.value,context:fields.context.value});
+    tools:chosenTools('chatTools'),effort:fields.reasoning_effort.value,context:fields.context.value});
 }
 function chatLink(id){
   const href='#chats/'+id;
@@ -396,6 +445,7 @@ async function renderChats(){
     fields.context.placeholder=num(data.settings.context);
     fields.context.value=draft?.context??t?.context??'';
     fields.goal.value=draft?.text||'';
+    toolChoices('chatTools',draft?.tools??t?.tools??[]);
   }
   chatTask=t;
   const busy=t&&active(t);
@@ -429,6 +479,8 @@ composer.onsubmit=e=>{
   if(!id||sending.has(id)||$('sendChat').disabled)return;
   const args={goal:fields.goal.value,model:fields.model.value,context:Number(fields.context.value)||null,
     reasoning_effort:fields.reasoning_effort.value,parent_id:chatTask?.status==='passed'?id:chatTask?.parent_id||null};
+  const tools=chosenTools('chatTools');
+  if(tools.length)args.tools=tools;
   sending.add(id);$('sendChat').disabled=true;
   perform(async()=>{
     try{
@@ -468,6 +520,7 @@ job.workflow.onchange=()=>{
   const project=job.project.value,flow=job.workflow.value;
   const mounts=data.options.mounts?.[project]||[],slots=data.options.parameters?.[project]?.[flow]||{};
   $('inferenceFields').hidden=!!flow;
+  $('taskToolDetails').hidden=!!flow;
   $('effortLabel').hidden=!!flow;
   setEffort(job.reasoning_effort,flow?'':job.model.value);
   $('mountLabel').hidden=!!flow||!mounts.length;
@@ -481,6 +534,8 @@ $('job').onsubmit=e=>{
   perform(async()=>{
     const args=Object.fromEntries(new FormData(e.target));
     args.workflow=args.workflow||null;
+    const tools=chosenTools('taskTools');
+    if(!args.workflow&&tools.length)args.tools=tools;
     args.inputs=args.workflow?[]:args.inputs.split('\n').map(s=>s.trim()).filter(Boolean);
     args.parameters=args.workflow&&args.parameters?JSON.parse(args.parameters):null;
     args.context=!args.workflow&&args.context?Number(args.context):null;
@@ -503,6 +558,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.id)
 document.addEventListener('click',e=>{
   const row=e.target.closest('tr[data-id]'),id=e.target.id;
   if(e.target.closest('a,input'))return;
+  if(e.target.hasAttribute('data-review'))return perform(()=>openReview(e.target.dataset.review),e.target);
   if(e.target.dataset.bulk)return perform(()=>batch(e.target),e.target);
   if(e.target.dataset.chatAction)return perform(()=>chatAction(e.target),e.target);
   if(e.target.dataset.details)return perform(()=>inspect(e.target.dataset.details));
