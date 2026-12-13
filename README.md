@@ -18,6 +18,7 @@ Use `--port 18742` on either command for a one-off port change, or set dashboard
 
 * **Overview** samples CPU, RAM, GPU and VRAM every three seconds. The chart keeps 60 readings. Throughput uses completed work in the preceding five minutes.
 * **Tasks** searches execution history. Select a row to inspect the timeline, validation results, logs and artifacts. Use New task to choose a project, role, model, context or approved workflow. Cancellation is cooperative. Retry creates a fresh worktree.
+  Completed tasks release their context reservations. Files remain on disk until removed. See [task history and retention](docs/AGENTS.md#task-history-and-retention).
 * **Benchmarks** compares recorded warm and cold throughput, inference speeds and matched cloud usage. Synthetic runs are shown separately.
 * **Settings** selects the default model for future jobs and changes concurrency and context limits while the queue is empty. The next job loads the requested model on demand. Saving writes just the displayed keys to state/dashboard-settings.json, overriding those keys in local.json and config.json. Profiles use the existing shared profile control.
 

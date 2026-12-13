@@ -78,6 +78,31 @@ The worker waits for other tasks and the ComfyUI queue to drain, releases GPU in
 * escalated means intervention is needed. Inspect issues, validation and the relevant local trace before retrying. Repeated failed checks stop the task.
 * cancelled means work stopped. Check local files before removing a retained worktree.
 
+## Task history and retention
+
+**Recent tasks shows summaries.** A completed task releases its slot and context reservation. Opening the dashboard does not reload the agent's conversation into the model. The dashboard fetches summary fields for all tasks on each refresh, so its memory use and transfer size grow with the number of records. It fetches detailed logs and patches only when requested.
+
+The shared llama.cpp server can keep model weights, allocated cache memory and reusable prompt data in RAM or VRAM. Memory use may stay high after a task finishes. The worker unloads the model after about five idle minutes.
+
+**LAI currently keeps task files until you remove them.** Under `state/<task-id>/`, `task.json` includes the goal, summary and validation results. For coding tasks, `trace.jsonl` can contain model replies, source excerpts, tool results and test output. These records are sensitive and do not guarantee an exact replay. The `tree/` directory holds a Git worktree and `validation/` holds files copied for checks. Both can grow much larger than the logs. Patches and generated images also remain in the task directory.
+
+On 2026-12-13, the 15 demo tasks contained about 38 KiB of files in total. Their dashboard summaries serialized to about 6 KiB. These figures exclude filesystem overhead and shared resources. They describe a tiny demo repository and do not predict memory use or storage for larger projects.
+
+### Proposed cleanup policy
+
+These are suggested retention periods. LAI does not enforce them automatically.
+
+| Data | Proposed retention |
+|---|---|
+| Task records and summaries | Indefinitely |
+| Detailed logs | 30 days after completion |
+| Successful worktrees | 24 hours after review |
+| Failed worktrees | 7 days after failure |
+| Validation snapshots | Until the task finishes |
+| Patches and generated artifacts | Until explicitly deleted |
+
+Before removing a worktree, check for uncommitted changes and preserve any work you need. Use `git worktree remove` from the owning repository for the specific worktree. Deleting the entire task directory would also discard its history and artifacts.
+
 ## Diagnose a problem
 
 Run these commands from the LAI repository.
