@@ -20,6 +20,8 @@ Call `options` before delegating in the active workspace. Use `current_project` 
 
 | Tool | Purpose |
 | --- | --- |
+| recall | Retrieve recent [project memory](MEMORY.md) or search notes and checkpoints. Pass files=true with a query to include permitted live files. |
+| remember | Save a short non-sensitive decision or checkpoint shared by the project's clients. |
 | options | List projects, roles, models, tools, project_tools, reasoning effort choices by model, vision support, mount aliases, workflows and parameter definitions. |
 | chat | Start a [project conversation](TOOLS.md#workspaces) with project and goal. Defaults to read_only. Use result to retrieve the answer and parent_id to continue. |
 | submit | Queue project and goal with optional priority (-10 to 10), plan_source, mode (default worktree), role, model, context, reasoning_effort, inputs, shared brief, tools, workflow, parameters and expected_summary. Returns a task ID. |

@@ -123,6 +123,9 @@ def bulk(operation,ids,scope,confirmation=None):
             raise ValueError('Conversation changed. Review the selection again.')
         for uid in ordered:
             path=lai.folder(uid)
+            if (lai.S/'memory.sqlite3').exists():
+                with lai.memory.database(lai.S) as db:
+                    db.execute("DELETE FROM notes WHERE kind='checkpoint' AND id=?",(uid,))
             # Never recursively remove a project worktree, output or mounted path.
             if uid in roots:
                 for name in ('answer.json','partial.json','archived','cancel'):
@@ -170,6 +173,7 @@ def vision_reports():
 
 def snapshot():
     data=lai.metrics()
+    data['memory_days']=CFG.get('memory_days',30)
     data['standalone']=standalone()
     data['vision_reports']=vision_reports()
     data['now']=time.time()
@@ -190,6 +194,12 @@ def snapshot():
 
 
 def action(name,params):
+    if name=='recall':
+        return lai.recall(**params)
+    if name=='remember':
+        return lai.remember(**params)
+    if name=='forget':
+        return lai.memory.forget(lai.S,params['project'],params['id'])
     if name=='delivery':
         return delivery.request(params['task_id'],params['kind'],params.get('index',0))
     if name=='review':

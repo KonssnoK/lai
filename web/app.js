@@ -6,6 +6,7 @@ const sec=n=>!Number.isFinite(n)?'—':n<60?num(Math.max(0,n),1)+'s':Math.floor(
 const when=t=>new Date(t*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const cap=x=>x.charAt(0).toUpperCase()+x.slice(1);
 const pageNames={overview:'Local agent activity and system performance',chats:'Independent conversations with local models',permissions:'Review requests and inspect available tools',tasks:'Queue, execution history and outputs',benchmarks:'Validated work, inference speed and cloud usage',settings:'Shared inference and scheduling limits'};
+pageNames.memory='Project notes, task checkpoints and local search';
 const inks=['mint','blue','violet','orange'];
 const labels={vision:'Qwen3.5 4B · Vision','qwen4-vision':'Qwen4 35B · Vision',
   'qwen4-lora':'Qwen4 35B · OpenUncensored','qwen4-lora-vision':'Qwen4 35B · OpenUncensored Vision',
@@ -285,6 +286,9 @@ async function inspect(id,refresh=false){
     line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':''))+
     (t.mode&&!t.workflow?line('Workspace access',esc(accessNames[t.mode])):'')+
     (t.provider?line('IDE session',esc(t.session))+'<small>Message content stays with your IDE. Resend failed requests there.</small>':'')+
+    (t.context_usage?contextBreakdown(t.context_usage):'')+
+    (t.compacted?'<small>Older context was compacted for inference.</small>':'')+
+    (t.checkpoint_error?'<small>Project checkpoint could not be saved.</small>':'')+
     line('Priority',t.provider?'Interactive':num(t.priority||0))+
     (t.pass_count?line('Render pass',t.pass_number+' / '+t.pass_count):'')+
     (t.render_plan?line('Render plan','Ready to submit by task ID'):'')+
@@ -330,6 +334,47 @@ async function excerpt(kind,append=false){
   $('log').hidden=false;$('log').textContent+=txt||'No additional content.';
   offset+=3000;$('more').hidden=txt.length<2999;
 }
+function contextBreakdown(u){
+  const reserved=u.text_tokens+u.image_reserve+u.output_reserve+u.margin;
+  const names={instructions:'Instructions',tools:'Tool definitions',history:'Other history',latest_user:'Latest user message',tool_results:'Tool results'};
+  return line('Context reserved',num(reserved)+' / '+num(u.window))+meter(100*reserved/u.window,reserved>u.window*.85?'orange':'blue')+
+    line('Formatted text',num(u.text_tokens))+line('Output allowance',num(u.output_reserve))+
+    (u.image_reserve?line('Image allowance',num(u.image_reserve)):'')+line('Safety margin',num(u.margin))+
+    '<details><summary>Estimated text tokens by source</summary>'+
+    Object.entries(u.estimated).map(([k,v])=>line(names[k],num(v))).join('')+
+    '<small>Estimates use relative message sizes. Only the formatted text total is tokenized.</small></details>';
+}
+let searchVersion=0;
+async function findNotes(){
+  const project=$('noteProject').value, version=++searchVersion;
+  $('records').textContent='Searching…';
+  $('noteMethod').textContent='';
+  try{
+    const r=await request('recall',{project,query:$('noteQuery').value,limit:15,files:$('noteFiles').checked});
+    if(version!==searchVersion)return;
+    $('noteMethod').textContent=cap(r.method);
+    $('records').innerHTML=r.results.map(n=>'<div class="line"><strong>'+esc(n.path?n.path+' · '+n.offset:cap(n.kind))+'</strong>'+
+      (n.id?'<small>'+when(n.updated)+'</small>':'')+'</div><p class="break">'+esc(n.text)+'</p>'+
+      (n.id?'<button class="warn" data-note="'+esc(n.id)+'">Delete '+esc(n.kind)+'</button>':'')+'<div class="rule"></div>').join('')||empty('No matching records.');
+  }catch(e){if(version===searchVersion)$('records').textContent=e.message}
+}
+$('findNotes').onsubmit=e=>{e.preventDefault();findNotes()};
+$('noteProject').onchange=()=>{$('noteText').value='';$('noteQuery').value='';findNotes()};
+$('addNote').onsubmit=async e=>{
+  e.preventDefault();
+  const project=$('noteProject').value,text=$('noteText').value;
+  try{
+    await request('remember',{project,text});
+    if(project!==$('noteProject').value)return;
+    if(text===$('noteText').value)$('noteText').value='';
+    $('noteQuery').value='';await findNotes();
+  }catch(err){toast(err.message)}
+};
+$('records').onclick=async e=>{
+  const id=e.target.dataset.note;
+  if(!id||!confirm('Permanently delete this memory record? The original task stays in Tasks.'))return;
+  try{await request('forget',{id,project:$('noteProject').value});await findNotes()}catch(err){toast(err.message)}
+};
 async function render(){
   if(!data)return;
   if(document.activeElement!==$('profile')&&!$('profile').disabled)$('profile').value=data.profile;
@@ -350,6 +395,14 @@ async function render(){
     $('catalog').innerHTML=Object.entries(data.options.tools||{}).map(([name,label])=>line(name,esc(label))).join('');
   }
   if(page==='overview')overview();
+  if(page==='memory'){
+    $('retention').textContent=data.memory_days+' days · up to 250 records per project';
+    const selector=$('noteProject'),projects=data.options.projects;
+    if(selector.dataset.list!==JSON.stringify(projects)){
+      selector.dataset.list=JSON.stringify(projects);
+      options(selector,projects,selector.value,x=>x);selector.onchange();
+    }
+  }
   const count=data.tasks.filter(t=>t.chat&&active(t)).length;
   $('chatNav').textContent=count?'Chats · '+count:'Chats';
   if(page==='tasks'){

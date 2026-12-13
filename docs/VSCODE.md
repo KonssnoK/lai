@@ -47,6 +47,8 @@ Kilo can use its native editor and shell tools on the open VS Code workspace. [K
 
 ## What the installer changes
 
+The installer adds a global 70% compaction threshold when unset and a short handoff prompt for LAI sessions. Reload VS Code after installation. See [memory and context](MEMORY.md) for recovery, limits and rollback. Kilo may display a successful `/compact` summary directly in the chat.
+
 * The script updates the existing user configuration at ~/.config/kilo/kilo.jsonc or kilo.json, creating kilo.jsonc when needed. It saves a sibling backup before rewriting. Other provider and MCP entries are preserved. Rewriting normalizes JSON and removes comments. The backup keeps the original formatting.
 * It sets the primary model to lai/ followed by the current LAI default. It registers installed profiles, reasoning choices, supported input types and their current context limits. The output cap is the smaller of 8192 tokens and one quarter of the context window. Re-run setup with --replace after installing an image projector or changing the available models.
 * It adds permission prompts for shell, edits and external directories when no permission policy is already present. Review your actual Kilo permissions and any workspace overrides. The installer leaves existing policies intact.

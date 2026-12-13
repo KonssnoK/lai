@@ -56,6 +56,7 @@ def refresh_catalog():
         return False
     for key in ('projects','models','role_steps','gpu_locks','max_steps','timeout','threads','tools'):
         CFG[key]=cfg.get(key,[] if key=='gpu_locks' else {})
+    CFG['memory_days']=cfg.get('memory_days',30)
     _revision=current
     return True
 

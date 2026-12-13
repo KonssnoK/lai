@@ -92,6 +92,10 @@ $p = "$PWD\.venv\Scripts\python.exe"
 
 Review the preview before replacing the named lai entries. Restart clients afterwards. Git worktree metadata and historical artifact paths can retain old locations. Finish tasks and preserve reviewed patches before a move. Use git worktree repair for retained worktrees in their owning projects.
 
+## Memory and context
+
+Open **Memory** to search project checkpoints and save notes. See [project memory](docs/MEMORY.md) for cross-session recovery, local embedding setup, deletion, retention, and IDE context accounting.
+
 ## Register a project
 
 MCP `options` [detects the current workspace](docs/VSCODE.md#automatic-workspace-detection) by Git root. An existing repository that returns `unregistered` needs a one-time entry below before LAI can run delegated tasks there. Call `options` again after saving.

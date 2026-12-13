@@ -153,6 +153,24 @@ def headers():
     return {'Authorization':'Bearer '+engine.KEY}
 
 
+def context_usage(body,total):
+    """Apportion the measured text total by UTF-8 size. Never store payloads."""
+    messages=body['messages']
+    latest=max((i for i,m in enumerate(messages) if m['role']=='user'),default=-1)
+    def size(value):
+        return len(json.dumps(value,ensure_ascii=False,separators=(',',':')).encode())
+    weights={'tools':size(body['tools']) if body.get('tools') else 0,
+             'instructions':0,'history':0,'latest_user':0,'tool_results':0}
+    for i,m in enumerate(messages):
+        key={'system':'instructions','developer':'instructions','tool':'tool_results'}.get(
+            m['role'],'latest_user' if i==latest else 'history')
+        weights[key]+=size(m)
+    parts={k:round(total*v/sum(weights.values())) for k,v in weights.items()}
+    parts[max(weights,key=weights.get)]+=total-sum(parts.values())
+    return dict(text_tokens=total,estimated=parts,image_reserve=image_count(body)*2048,
+                output_reserve=body['max_tokens'],margin=128,window=min(CFG['max_context'],CFG['context_pool']))
+
+
 def reserve(task):
     """Count the loaded model's formatted prompt, including tool definitions."""
     exchange=pending.get(task['id'])
@@ -174,10 +192,14 @@ def reserve(task):
         tokens=engine.HTTP.post(engine.API+'/tokenize',headers=headers(),timeout=30,
               json=dict(content=prompt,add_special=True,parse_special=True)).raise_for_status().json()['tokens']
         required=len(tokens)+body['max_tokens']+128+images*2048
+        exchange.usage=context_usage(template,len(tokens))
+        exchange.usage['image_reserve']=images*2048
+        task['context_usage']=exchange.usage
         if required>min(CFG['max_context'],CFG['context_pool']):
             raise ValueError('Context full. Compact history or reduce output tokens.')
         exchange.reserved=max(1024,required)
     task['context']=exchange.reserved
+    task['context_usage']=exchange.usage
 
 
 def run(task,folder,save):

@@ -4,7 +4,7 @@
 <body>
 <header><div class="wrap bar">
 <a class="brand" href="#overview" aria-label="LAI overview"><svg width="35" height="32" viewBox="0 0 36 32"><path fill="#66e5c4" d="M1 27 15 3h7L8 27Z"/><path fill="#9dffe2" d="m20 11 4-7 12 23h-8Z"/><path fill="#36a991" d="m17 18 5 9H12Z"/></svg>LAI</a>
-<nav><a href="#overview">Overview</a><a id="chatNav" href="#chats">Chats</a><a href="#tasks">Tasks</a><a href="#permissions" id="toolsNav">Tools</a><a href="#benchmarks">Benchmarks</a><a href="#settings">Settings</a></nav>
+<nav><a href="#overview">Overview</a><a id="chatNav" href="#chats">Chats</a><a href="#tasks">Tasks</a><a href="#memory">Memory</a><a href="#permissions" id="toolsNav">Tools</a><a href="#benchmarks">Benchmarks</a><a href="#settings">Settings</a></nav>
 <div id="live" class="live">Connecting</div></div></header>
 <main class="wrap">
 <div class="intro"><div><h1 id="title">Overview</h1><p id="subtitle">Local agent activity and system performance</p></div>
@@ -12,6 +12,19 @@
 <div id="notice" hidden></div>
 <div id="standalone" class="pad" hidden></div>
 <button id="reviewBanner" class="warn" hidden></button>
+<section id="memory" hidden>
+<article><div class="heading"><h2>Project memory</h2><small id="retention"></small></div>
+<form class="pad" id="findNotes">
+<div class="grid two"><label>Project<select id="noteProject"></select></label>
+<label>Search<input id="noteQuery" maxlength="500" placeholder="Leave blank for recent records"></label></div>
+<div class="actions"><label><input id="noteFiles" type="checkbox"> Include permitted workspace files in search</label><button>Search</button></div>
+</form></article>
+<div class="grid two"><article><div class="heading"><h2>Results</h2><small id="noteMethod"></small></div><div class="pad" id="records"></div></article>
+<article><div class="heading"><h2>Save a note</h2></div><form class="pad" id="addNote">
+<p>Shared with agents on this project. Keep credentials and private conversations out.</p>
+<textarea required id="noteText" rows="7" maxlength="1600" placeholder="Record decisions, evidence and next steps"></textarea>
+<div class="actions"><button class="primary">Save note</button></div></form></article></div>
+</section>
 <section id="permissions" hidden>
 <article><div class="heading"><h2>Approvals</h2></div><div class="pad" id="reviewList"></div></article>
 <article><div class="heading"><h2>Available tools</h2></div><div class="pad">

@@ -54,6 +54,14 @@ def configure(folder,root,config,replace=False,dry_run=False):
             raise ValueError('Existing LAI entry differs. Review it and use --replace for this checkout.')
         entries['lai']=value
     settings['model']='lai/'+model
+    compaction=settings.setdefault('compaction',{})
+    compaction.setdefault('threshold_percent',70)
+    plugin=(root/'kilo-compaction.mjs').resolve().as_uri()
+    plugins=settings.setdefault('plugin',[])
+    if replace:
+        plugins[:]=[p for p in plugins if not (isinstance(p,str) and p.startswith('file:') and p.endswith('/kilo-compaction.mjs'))]
+    if plugin not in plugins:
+        plugins.append(plugin)
     settings.setdefault('permission',dict(bash='ask',edit='ask',external_directory='ask'))
     print('Kilo configuration',path,'model',settings['model'],'endpoint',provider['options']['baseURL'])
     if dry_run:

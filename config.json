@@ -1,4 +1,5 @@
 {
+  "memory_days": 30,
   "default_model": "qwen4-lora",
   "tools": {"web":true,"domains":[],"host_python":false,"max_calls":6,"mcp":{}},
   "models": {

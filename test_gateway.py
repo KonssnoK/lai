@@ -157,6 +157,8 @@ class GatewayTests(TestCase):
         data=json.loads(first)
         self.assertIn('existing',data['mcp'])
         self.assertEqual(data['model'],'lai/small')
+        self.assertEqual(data['compaction']['threshold_percent'],70)
+        self.assertEqual(data['plugin'],[(self.state/'kilo-compaction.mjs').as_uri()])
         token=(self.state/'state/provider.key').read_text()
         self.assertNotIn(token,first)
         kilo.configure(folder,self.state,engine.CFG)
