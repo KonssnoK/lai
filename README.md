@@ -4,6 +4,25 @@ Delegate repository work from Codex or Claude Code to local models. LAI runs one
 
 [GitHub manual](docs/GITHUB.md) · [Agent manual](docs/AGENTS.md) · [Model choices and benchmark results](MODELS.md)
 
+## Local dashboard
+
+Open [LAI on port 18741](http://127.0.0.1:18741). After a reboot, start it from the LAI checkout.
+
+```powershell
+.\lai.cmd dashboard
+# From another terminal, to shut it down
+.\lai.cmd dashboard --stop
+```
+
+Use `--port 18742` on either command for a one-off port change, or set dashboard_port in local.json. The server binds to IPv4 loopback only. No external scripts, fonts, proxy or cloud account are required. Keep the service on a trusted machine. Other local processes can reach it. Refresh the browser after restarting the server to renew the request token.
+
+* **Overview** samples CPU, RAM, GPU and VRAM every three seconds. The chart keeps 60 readings. Throughput uses completed work in the preceding five minutes.
+* **Tasks** searches execution history. Select a row to inspect the timeline, validation results, logs and artifacts. Use New task to choose a project, role, model, context or approved workflow. Cancellation is cooperative. Retry creates a fresh worktree.
+* **Benchmarks** compares recorded warm and cold throughput, inference speeds and matched cloud usage. Synthetic runs are shown separately.
+* **Settings** selects the default model for future jobs and changes concurrency and context limits while the queue is empty. The next job loads the requested model on demand. Saving writes just the displayed keys to state/dashboard-settings.json, overriding those keys in local.json and config.json. Profiles use the existing shared profile control.
+
+The dashboard joins the existing worker or starts one if needed. If an older worker is detected, restart existing LAI clients before using new features. Stop the dashboard and close idle MCP clients before running the exclusive inference benchmark.
+
 ## Try it on an installed machine
 
 Open a new Codex or Claude Code session with the LAI integration enabled. Try this prompt.

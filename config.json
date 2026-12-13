@@ -16,6 +16,7 @@
     }
   },
   "port": 18186,
+  "dashboard_port": 18741,
   "threads": 12,
   "slots": 2,
   "queue_limit": 32,

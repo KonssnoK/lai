@@ -1,0 +1,236 @@
+"""Loopback-only LAI console using the same queue and actions as MCP."""
+import argparse
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess as sp
+import sys
+import threading
+import time
+from urllib.parse import urlsplit
+import httpx
+
+from filelock import FileLock, Timeout
+
+import bench_report
+import lai
+from engine import CFG, ROOT, S, tuning, validate_tuning
+
+WEB=ROOT/'web'
+ASSETS={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),
+        '/style.css':('style.css','text/css')}
+
+
+def comparisons():
+    base=S/'repo-bench'
+    path=base/'results.jsonl'
+    if not path.exists():
+        return []
+    rows=[]
+    for line in path.read_text('utf8').splitlines()[-80:]:
+        try:
+            row=json.loads(line)
+            if 'error' not in row and re.fullmatch('[a-f0-9]{32}',row['run']):
+                rows.extend(bench_report.report([row],base))
+        except (ValueError,TypeError,KeyError,OSError,ZeroDivisionError):
+            continue
+    return rows[::-1]
+
+
+def snapshot():
+    data=lai.metrics()
+    data['now']=time.time()
+    data['options']=lai.options()
+    data['settings']=tuning()
+    data['models']={k:{'file':m['file'],'installed':(ROOT/'models'/m['file']).is_file()}
+                    for k,m in CFG['models'].items()}
+    keys=('id','project','role','model','workflow','status','summary','created','start',
+          'seconds','tokens','device','context','escalation')
+    data['tasks']=[{k:t.get(k) for k in keys} for t in reversed(lai.tasks())]
+    return data
+
+
+def action(name,params):
+    if name=='submit':
+        if not params.get('goal','').strip():
+            raise ValueError('Enter a goal')
+        if params.get('workflow') and 'settings' not in (lai.read(S/'engine.json') or {}):
+            raise ValueError('Restart the older worker before submitting a workflow')
+        return lai.submit(**params)
+    if name=='cancel':
+        return lai.cancel(**params)
+    if name=='retry':
+        return lai.retry(**params)
+    if name=='profile':
+        return lai.profile(**params)
+    if name=='settings':
+        values=validate_tuning(params)
+        with FileLock(S/'queue.lock',timeout=3):
+            if any(t['status'] in ('queued','running') for t in lai.tasks()):
+                raise ValueError('Wait for the queue to drain before changing limits.')
+            lai.write(S/'dashboard-settings.json',values)
+            CFG.update(values)
+        return values
+    if name=='task':
+        uid=params['task_id']
+        t=lai.result(uid)
+        t['goal']=lai.read(lai.folder(uid)/'task.json')['goal']
+        return t
+    if name=='detail':
+        return lai.detail(**params)
+    raise ValueError('Unknown action')
+
+
+def artifact(uid,index):
+    parent=lai.folder(uid)
+    path=Path(lai.result(uid)['artifacts'][index])
+    if (path.parent!=parent or path.is_symlink() or parent.is_symlink() or
+            not re.fullmatch(r'change\.patch|output-[0-7]\.png',path.name) or
+            path.resolve().parent!=parent.resolve() or path.stat().st_size>64*1024**2):
+        raise ValueError('Invalid artifact')
+    return path
+
+
+class Console(ThreadingHTTPServer):
+    daemon_threads=True
+
+    def __init__(self,port):
+        super().__init__(('127.0.0.1',port),Handler)
+        self.token=secrets.token_urlsafe(32)
+        self.history=deque(maxlen=60)
+        self.data=None
+        self.stop_event=threading.Event()
+
+    def sample(self):
+        while not self.stop_event.is_set():
+            try:
+                data=snapshot()
+                self.history.append(dict(at=data['now'],**data['hardware'],
+                                         rate=data['throughput']['validated_per_minute']))
+                data['history']=list(self.history)
+                self.data=data
+            except Exception:
+                self.data=None
+            self.stop_event.wait(3)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def send(self,body,mime='application/json',code=200,filename=None):
+        if not isinstance(body,bytes):
+            body=json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header('Content-Type',mime)
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Length',str(len(body)))
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        if filename:
+            self.send_header('Content-Disposition',f'attachment; filename="{filename}"')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def authorized(self):
+        host=self.headers.get('Host')
+        if host not in (f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}'):
+            return False
+        return (self.headers.get('Origin','http://'+host)=='http://'+host and
+                self.headers.get('Sec-Fetch-Site','none') in ('same-origin','none'))
+
+    def do_GET(self):
+        if not self.authorized():
+            return self.send({},code=403)
+        path=urlsplit(self.path).path
+        if path in ASSETS:
+            name,mime=ASSETS[path]
+            try:
+                body=(WEB/name).read_bytes()
+            except FileNotFoundError:
+                return self.send({},code=404)
+            if path=='/':
+                body=body.replace(b'__SESSION__',self.server.token.encode())
+            return self.send(body,mime+'; charset=utf-8')
+        if path=='/api/state':
+            return self.send(self.server.data or {},code=200 if self.server.data else 503)
+        if path=='/api/benchmarks':
+            return self.send(comparisons())
+        match=re.fullmatch(r'/artifact/([0-9a-f]{32})/([0-7])',path)
+        if match:
+            try:
+                p=artifact(match[1],int(match[2]))
+                return self.send(p.read_bytes(),'application/octet-stream',filename=p.name)
+            except (OSError,ValueError,IndexError):
+                pass
+        self.send({},code=404)
+
+    def do_POST(self):
+        if not self.authorized() or self.headers.get('X-LAI')!=self.server.token or self.headers.get_content_type()!='application/json':
+            return self.send({},code=403)
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=32768:
+                raise ValueError('Invalid request length')
+            params=json.loads(self.rfile.read(n))
+            if not isinstance(params,dict) or not self.path.startswith('/api/'):
+                raise ValueError('Invalid request')
+            if self.path=='/api/stop':
+                self.send({'result':'stopping'})
+                self.server.shutdown()
+                return
+            self.send({'result':action(self.path[5:],params)})
+        except ValueError as exc:
+            self.send({'error':str(exc)[:180]},code=400)
+        except (TypeError,KeyError,AttributeError,OSError,Timeout):
+            self.send({'error':'Invalid request or unavailable file.'},code=400)
+
+
+def supervise(server):
+    """Contend only when there is no MCP or CLI worker."""
+    while not server.stop_event.is_set():
+        try:
+            with FileLock(S/'worker.lock',timeout=0):
+                pass
+            with (S/'worker.log').open('ab') as log:
+                proc=sp.Popen([sys.executable,ROOT/'lai.py','worker','auto'],cwd=ROOT,
+                              stdin=sp.DEVNULL,stdout=log,stderr=log)
+            while proc.poll() is None and not server.stop_event.wait(2):
+                pass
+        except Timeout:
+            pass
+        server.stop_event.wait(4)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--port',type=int,default=CFG.get('dashboard_port',18741))
+    parser.add_argument('--stop',action='store_true')
+    args=parser.parse_args(sys.argv[2:])
+    if args.stop:
+        with httpx.Client(base_url=f'http://127.0.0.1:{args.port}',trust_env=False) as client:
+            page=client.get('/').raise_for_status().text
+            token=re.search(r'<meta name="session" content="([\w-]{43})">',page)
+            if not token or '<title>LAI · Local agents</title>' not in page:
+                raise SystemExit('No LAI dashboard detected on this port')
+            client.post('/api/stop',json={},headers={'X-LAI':token[1]}).raise_for_status()
+            print('Dashboard stopping')
+        return
+    with Console(args.port) as server:
+        marker=S/f'{os.getpid()}.client'
+        marker.touch()
+        try:
+            threading.Thread(target=server.sample,daemon=True).start()
+            threading.Thread(target=supervise,args=(server,),daemon=True).start()
+            print(f'LAI dashboard http://127.0.0.1:{server.server_port}',flush=True)
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.stop_event.set()
+            marker.unlink(missing_ok=True)

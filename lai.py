@@ -15,7 +15,15 @@ from filelock import FileLock, Timeout
 from mcp.server.fastmcp import FastMCP
 
 from agent import execute, clean, git, SECRET
-from engine import CFG, S, ROOT, Engine, allocation, hardware, comfy, context_for
+from engine import CFG, S, ROOT, Engine, allocation, hardware, comfy, context_for, tuning, validate_tuning
+
+
+def refresh_settings():
+    if S!=ROOT/'state':
+        return
+    settings=read(S/'dashboard-settings.json')
+    if settings:
+        CFG.update(validate_tuning(settings))
 
 mcp = FastMCP('lai')
 
@@ -54,6 +62,7 @@ def tasks():
 @mcp.tool()
 def options() -> dict:
     """List authorized projects, roles and models."""
+    refresh_settings()
     return {**{k:list(CFG[k]) for k in ('projects','models','roles')},
             'workflows':{p:list(spec.get('workflows',{})) for p,spec in CFG['projects'].items()},
             'limits':{k:CFG.get(k) for k in ('context','role_context','max_context','context_pool','slots','queue_limit')}}
@@ -63,6 +72,7 @@ def options() -> dict:
 def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None,
            context:int|None=None,workflow:str|None=None) -> str:
     """Queue a task. Optional context reserves tokens. For a fixed approved ComfyUI graph use role creative and workflow."""
+    refresh_settings()
     model = model or CFG['default_model']
     if project not in CFG['projects'] or role not in CFG['roles'] or model not in CFG['models']:
         raise ValueError('Unknown option')
@@ -202,7 +212,7 @@ def run(t):
 
 def worker():
     engine = Engine()
-    with FileLock(S/'worker.lock',timeout=0),ThreadPoolExecutor(CFG['slots']) as pool:
+    with FileLock(S/'worker.lock',timeout=0),ThreadPoolExecutor(max(8,CFG['slots'])) as pool:
         for t in tasks():
             if t['status']=='running':
                 fail(t,RuntimeError('Worker interrupted'))
@@ -216,12 +226,18 @@ def worker():
                 ) and not any(t['status']=='queued' for t in tasks()):
                     break
                 busy = {f:v for f,v in busy.items() if not f.done()}
+                if not busy:
+                    before=tuning()
+                    refresh_settings()
+                    if any(before[k]!=CFG[k] for k in ('slots','context_pool','max_context')):
+                        engine.stop()
                 mode = read(S/'profile.json','auto')
                 if not busy and engine.key and (time.time()-last>300 or
                     (engine.key[1]=='gpu' and (mode=='creative' or
                      (mode=='auto' and comfy() is not None) or (mode=='mixed' and comfy())))):
                     engine.stop()
                 write(S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),
+                                          settings=tuning(),
                                           reserved_context=sum(busy.values()),pool=CFG['context_pool']))
                 for t in tasks():
                     if t['status']!='queued':
@@ -285,7 +301,10 @@ def demo():
 
 if __name__=='__main__':
     cmd = sys.argv[1] if len(sys.argv)>1 else 'mcp'
-    if cmd=='worker':
+    if cmd=='dashboard':
+        from dashboard import main
+        main()
+    elif cmd=='worker':
         try:
             worker()
         except Timeout:

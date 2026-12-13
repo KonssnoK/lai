@@ -16,6 +16,26 @@ CFG = json.loads((ROOT/'config.json').read_text(encoding='utf-8-sig'))
 if (ROOT/'local.json').exists():
     CFG.update(json.loads((ROOT/'local.json').read_text(encoding='utf-8-sig')))
 
+TUNING = ('slots','context','context_pool','max_context','queue_limit','default_model')
+
+
+def tuning():
+    return {key:CFG[key] for key in TUNING}
+
+
+def validate_tuning(values):
+    if set(values)!=set(TUNING) or values['default_model'] not in CFG['models']:
+        raise ValueError('Unknown settings or model')
+    for key,low,high in [('slots',1,8),('queue_limit',1,128),('context',1024,131072),
+                         ('context_pool',1024,131072),('max_context',1024,131072)]:
+        if type(values[key]) is not int or not low<=values[key]<=high:
+            raise ValueError(f'{key} must be between {low} and {high}')
+    if max([values['context'],*CFG.get('role_context',{}).values()])>values['max_context'] or values['max_context']>values['context_pool']:
+        raise ValueError('Role and default contexts must fit the maximum, and the maximum must fit the pool.')
+    if values['queue_limit']<values['slots']:
+        raise ValueError('Queue limit must cover every slot.')
+    return values
+
 
 def project_root(project):
     return (ROOT / Path(os.path.expandvars(project['path'])).expanduser()).resolve()
