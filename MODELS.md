@@ -9,6 +9,14 @@ Windows 11 build 26300, Ryzen 9 9950X3D, 16 physical cores, RTX 5080 with 16303 
 
 Different harnesses, task revisions, contexts and thinking budgets preclude a direct ranking. Terminal results are proxies for agentic use. The local suite checks JSON tool requests and observed edits. There is no matched native function-calling score across all four candidates. [OpenCode](https://opencode.ai/docs/build/plugins/server) supports session permission hooks. The prototype instead uses the MCP SDK with a narrow action loop, allowing only registered paths and preconfigured validation commands. No arbitrary shell, recursive delegation or cloud fallback is exposed.
 
+## Optional OpenUncensored adapter
+
+With the Qwen4 UD-Q4_K_M shards installed, run `.\.venv\Scripts\python.exe install.py qwen4-lora`. This checks the pinned [PEFT adapter](https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-LoRA/tree/9ee1c4d4a1857b24a48693361224671d3b54e30c) and converts it to GGUF locally. Budget about 277 MB for the source and converted files together. The converter targets this specific rank-two adapter and the qwen4exp architecture. Its expert ordering follows [PEFT 0.22 ParamWrapper](https://github.com/huggingface/peft/blob/v0.22.0/src/peft/tuners/lora/layer.py#L2455-L2456).
+
+Restart older workers after updating LAI. Select `qwen4-lora` in **Ask model** or choose `qwen4-lora-vision` for image review tasks with the existing Qwen4 projector. Both apply the adapter at scale 1. Select `qwen4` or `qwen4-vision` to return to stock behavior. Changing models reloads the server after active jobs drain.
+
+On CPU the adapter changed token probabilities for a fixed poetry prompt. The quantized base may behave differently from the publisher's BF16 model. Content-specific behavior and GPU performance are untested.
+
 ## Vision checks
 
 One CPU run per model with 24 threads, one 16K slot and an F16 projector. [vision_bench.py](vision_bench.py) tests shape recognition, a 4× crop, a changed quadrant and an identical pair. Throughput includes image processing and short JSON responses. It excludes server startup, agent tools and Docker.
@@ -17,6 +25,7 @@ One CPU run per model with 24 threads, one 16K slot and an F16 projector. [visio
 |---|---:|---:|---:|---:|
 | vision | 4/4 | 3.14 s | 6.10 s | 39.34 |
 | qwen4-vision | 4/4 | 11.38 s | 10.74 s | 22.35 |
+| qwen4-lora-vision | 4/4 | 7.80 s | 11.31 s | 21.21 |
 
 These simple synthetic cases establish basic image handling. They cannot rank fine-detail review quality. The 13000 MiB GPU estimate for qwen4-vision is a conservative scheduling setting. GPU memory use remains unmeasured. See the [vision manual](docs/ART.md) for setup.
 

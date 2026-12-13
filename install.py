@@ -35,6 +35,9 @@ def download(url, path, digest):
 
 
 def install(name):
+    if name=='qwen4-lora':
+        import qwen4_lora
+        return qwen4_lora.install(ROOT,download)
     if name == 'engine':
         releases = metadata('https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10')
         release = next(r for r in releases if re.fullmatch(r'b\d+', r['tag_name']) and r['assets'])

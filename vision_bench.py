@@ -67,8 +67,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('models',nargs='*',default=['vision','qwen4-vision'])
     models=parser.parse_args().models
-    if any(m not in ('vision','qwen4-vision') for m in models):
-        parser.error('Choose vision or qwen4-vision')
+    if any(m not in ('vision','qwen4-vision','qwen4-lora-vision') for m in models):
+        parser.error('Choose vision, qwen4-vision or qwen4-lora-vision')
     folder=engine.S/'vision-bench'/uuid.uuid4().hex
     folder.mkdir(parents=True)
     print(folder,flush=True)

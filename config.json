@@ -1,6 +1,19 @@
 {
   "default_model": "qwen4",
   "models": {
+    "qwen4-lora": {
+      "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "lora": "Qwen4-35B-A3B-Uncensored-LoRA/adapter.gguf",
+      "gpu_mb": 11800,
+      "moe": true
+    },
+    "qwen4-lora-vision": {
+      "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "lora": "Qwen4-35B-A3B-Uncensored-LoRA/adapter.gguf",
+      "mmproj": "Qwen4-35B-A3B-mmproj-F16.gguf",
+      "gpu_mb": 13300,
+      "moe": true
+    },
     "vision": {"file":"Qwen3.5-4B-Q4_K_M.gguf","mmproj":"Qwen3.5-4B-mmproj-F16.gguf","gpu_mb":6500},
     "qwen4-vision": {
       "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",

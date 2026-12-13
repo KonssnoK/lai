@@ -182,6 +182,11 @@ class Engine:
         size = sum(p.stat().st_size for p in model.parent.glob(model.name.split('-00001-of')[0]+'*'))
         if projector:
             size+=projector.stat().st_size
+        adapter=ROOT/'models'/spec['lora'] if spec.get('lora') else None
+        if adapter:
+            if not adapter.is_file():
+                raise RuntimeError('LoRA adapter missing')
+            size+=adapter.stat().st_size
         if hardware()['ram_free_mb'] < (size >> 20) + 6144:
             raise RuntimeError('Free more RAM before loading model')
         exe = next((ROOT/'runtime/bin').rglob('llama-server.exe')).resolve()
@@ -193,6 +198,8 @@ class Engine:
                 '-ngl', spec.get('layers',99) if mode=='gpu' else 0,
                 '-ctk',CFG['kv'],'-ctv',CFG['kv'],'-fa','on','--jinja','--metrics',
                 '--offline','--no-webui']
+        if adapter:
+            args+=['--lora',adapter]
         if projector:
             args+=['--mmproj',projector,'--image-max-tokens',2048]
             if mode=='cpu':
