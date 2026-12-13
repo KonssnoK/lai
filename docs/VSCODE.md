@@ -45,6 +45,12 @@ For your own project replace demo with the registered project name. Use parallel
 
 Kilo can use its native editor and shell tools on the open VS Code workspace. [Kilo permissions](https://kilo.ai/docs/customize/agent-permissions) govern these actions. LAI's gateway returns tool calls to the requesting client and never executes them. LAI's separate [workspace and approval rules](TOOLS.md) govern registered project jobs submitted to MCP. For isolated patches, choose worktree. For uncommitted changes, choose read_only or workspace_write. Review pending requests in **Tools**. No MCP operation can grant a dashboard approval.
 
+## Reduce repeated shell approvals
+
+The LAI Kilo plugin asks the model to use **Read** for files and directory listings, **Glob** to find paths, and **Grep** to search contents. It encourages short reads to save context. Reload the VS Code window after updating the plugin. The next request in an existing chat gets the guidance.
+
+This is model guidance. Kilo still enforces the active permission rules. A **Shell** request for Get-Content, Get-ChildItem or Select-String can require approval even for a workspace file. If that happens, ask the agent to use the native tools for ordinary inspection. Keep separate approval checks for commands, edits and external paths. Never use another tool to bypass a denied operation.
+
 ## What the installer changes
 
 The installer adds a global 70% compaction threshold when unset and a short handoff prompt for LAI sessions. Reload VS Code after installation. See [memory and context](MEMORY.md) for recovery, limits and rollback. Kilo may display a successful `/compact` summary directly in the chat.

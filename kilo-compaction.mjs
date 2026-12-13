@@ -3,7 +3,18 @@ import { realpathSync } from 'node:fs';
 
 // Keep raw paths and session IDs out of HTTP headers.
 const digest = value => createHash('sha256').update(value).digest('hex');
+const workspaceTools = [
+  'Use native workspace tools for inspection. Use glob to find paths, grep to search contents,',
+  'and read for files or directory listings. Prefer small ranges with offset and limit.',
+  'Avoid shell commands like Get-Content, Get-ChildItem and Select-String for these tasks.',
+  'Reserve shell for operations native tools cannot perform, such as running tests.',
+  'Respect permissions. Never switch tools to bypass a denial.'
+].join(' ');
 export const LaiCompaction = async ({client, directory, worktree}) => ({
+  'experimental.chat.system.transform': async (input, output) => {
+    if (input.model?.providerID !== 'lai' || output.system.includes(workspaceTools)) return;
+    output.system.push(workspaceTools);
+  },
   'chat.headers': async (input, output) => {
     if (input.model?.providerID !== 'lai' || !input.sessionID) return;
     output.headers['X-LAI-Kilo'] = '1';
