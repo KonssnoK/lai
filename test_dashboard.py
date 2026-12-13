@@ -106,6 +106,45 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(lai.result(retry)['direct'])
         self.assertEqual(lai.result(retry)['model'],'small')
 
+    def test_follow_up_isolation_and_context(self):
+        lai.write(self.state/'engine.json',dict(direct=True))
+        def finish(uid,text):
+            task=lai.read(lai.folder(uid)/'task.json')
+            task.update(start=lai.time.time())
+            with patch.object(lai,'infer',return_value=(text,dict(total_tokens=80,completion_tokens=10),{})) as infer:
+                lai.run(task)
+            return infer.call_args.args
+        first=self.call('prompt',goal='Remember blue',model='qwen4',reasoning_effort='low')
+        self.assertEqual(finish(first,'OK')[3],'low')
+        second=self.call('prompt',goal='Which color?',model='qwen4',parent_id=first,reasoning_effort='high')
+        args=finish(second,'blue')
+        self.assertEqual([m['content'] for m in args[0]],['Remember blue','OK','Which color?'])
+        self.assertEqual(args[3],'high')
+        self.assertEqual(self.call('task',task_id=second)['history'],args[0][:-1])
+        branch=self.call('prompt',goal='Branch',parent_id=first)
+        self.assertEqual(len(finish(branch,'x'*1200)[0]),3)
+        fresh=self.call('prompt',goal='New')
+        self.assertEqual(len(finish(fresh,'Hello')[0]),1)
+        for parent in (branch,'../bad',self.call('submit',project='demo',goal='task')):
+            response=self.client.post('/api/prompt',json=dict(goal='continue',context=1024,parent_id=parent))
+            self.assertEqual(response.status_code,400)
+
+    def test_effort_per_model(self):
+        self.assertEqual(lai.options()['reasoning_effort']['qwen4'],['off','low','high','xhigh'])
+        with self.assertRaises(ValueError):
+            lai.submit('demo','test',model='qwen4',reasoning_effort='medium')
+        with self.assertRaises(ValueError):
+            lai.submit('demo','test',role='creative',workflow='diagnostic',reasoning_effort='low')
+        ids=lai.parallel([dict(project='demo',goal='first',model='qwen4'),
+                          dict(project='demo',goal='second',model='small',reasoning_effort='on')],
+                         reasoning_effort='low')
+        self.assertEqual([lai.result(uid)['reasoning_effort'] for uid in ids],['low','on'])
+        task=lai.read(lai.folder(ids[0])/'task.json')
+        task.update(status='cancelled')
+        lai.save(task)
+        self.assertEqual(lai.result(lai.retry(ids[0]))['reasoning_effort'],'low')
+        self.assertEqual(lai.result(lai.retry(ids[0],reasoning_effort='high'))['reasoning_effort'],'high')
+
     def test_preview(self):
         from PIL import Image
         from io import BytesIO

@@ -14,7 +14,7 @@ The fixture is intentionally broken at HEAD. Independent review tasks on that fi
 
 | Tool | Purpose |
 | --- | --- |
-| options | List projects, roles, models, vision support, mount aliases, workflows and parameter definitions. |
+| options | List projects, roles, models, reasoning effort choices by model, vision support, mount aliases, workflows and parameter definitions. |
 | submit | Queue project and goal with optional role, model, context, inputs, shared brief, workflow, parameters and expected_summary. Returns a task ID. |
 | parallel | Submit up to eight jobs. For one project pass shared (brief text) and inputs (read-only names) once. Each job takes its own snapshots at execution time and uses its own token budget. Earlier jobs may queue if a later entry is invalid. |
 | result | Get status and concise evidence by task_id. Set wait_seconds from 0 to 60 to reduce polling. |
@@ -57,6 +57,18 @@ In the project configuration add a commands map to authorize diagnostics. Each e
 ```
 
 Ask the agent to run focused, fix the failure, then finish. The agent can invoke run by name, read slices with an offset, and replace a unique substring. Commands run in fresh disposable containers against the current snapshot. Their outputs go into the local task trace. They cannot substitute for the mandatory final checks. All roles with project access can use its approved commands.
+
+## Reasoning effort
+
+Reconnect existing MCP clients after updating LAI. Call `options()` and check `reasoning_effort` for the selected model. For example, submit a task with these arguments.
+
+```json
+{"project":"demo","model":"qwen4","role":"debugger","reasoning_effort":"low","goal":"Fix addition in calc.py without changing tests."}
+```
+
+The default is `off`. Qwen4 profiles accept `off`, `low`, `high` and `xhigh`. Qwen3.8 accepts `off`, `low`, `medium` and `xhigh`. Qwen3.5 profiles use `off` or `on`. Coder and fixed workflows accept only `off`. Unsupported values are rejected. Set a common value on `parallel` or override it in each job. `retry` inherits the previous setting unless explicitly changed.
+
+Effort is a template instruction. Actual token use varies. Higher settings can leave less room for the answer or tool action under the existing limits. Reduce effort if a task runs out of output tokens. The dashboard also offers these controls for new jobs, chat turns and retries. Follow-ups include previous questions and final answers only.
 
 ## ComfyUI
 

@@ -38,7 +38,8 @@
 <form id="promptForm" class="pad">
 <div class="grid two"><label>Model<select name="model" required></select></label><label>Context tokens<input type="number" name="context" min="1024"></label></div>
 <label>Prompt<textarea required rows="7" maxlength="4000" name="goal" placeholder="Ask a question or paste text here. Leave out secrets."></textarea></label>
-<small>One reply per prompt. No project, files or tools. Prompts and replies stay in local task history.</small>
+<label>Reasoning effort<select name="reasoning_effort"></select></label>
+<small>Start a new chat. Continue from any reply in Tasks. Messages stay in local history. No project files or tools.</small>
 <button class="primary">Send prompt →</button></form></dialog>
 <dialog id="create"><div class="heading"><h2>New task</h2><button class="close" aria-label="Close">×</button></div>
 <form id="job" class="pad"><div class="grid two"><label>Project<select name="project"></select></label><label>Role<select name="role"></select></label></div>
@@ -47,7 +48,13 @@
 <label id="slotLabel" hidden>Workflow parameters (JSON)<input name="parameters" placeholder="{}"><small id="slotHint"></small></label>
 <label id="mountLabel" hidden>Read-only inputs (one per line)<textarea name="inputs" rows="2"></textarea></label>
 <div class="grid two" id="inferenceFields"><label>Model<select name="model"></select></label><label>Context tokens<input type="number" name="context" min="1024"></label></div>
+<label id="effortLabel">Reasoning effort<select name="reasoning_effort"></select></label>
 <button class="primary">Queue task →</button></form></dialog>
-<dialog id="inspect"><div class="heading"><h2>Task details</h2><button class="close" aria-label="Close">×</button></div><div class="pad"><div id="detail"></div><div id="tools" class="actions"></div><div id="files"></div><pre id="log" hidden></pre><button id="more" hidden>Load more</button></div></dialog>
+<dialog id="inspect"><div class="heading"><h2 id="detailTitle">Task details</h2><button class="close" aria-label="Close">×</button></div><div class="pad"><div id="detail"></div><div id="tools" class="actions"></div><div id="files"></div><pre id="log" hidden></pre><button id="more" hidden>Load more</button></div>
+<form id="follow" class="pad" hidden>
+<label>Follow-up<textarea name="goal" rows="3" maxlength="4000" required placeholder="Continue this conversation…"></textarea></label>
+<div class="grid two"><label>Reasoning effort<select name="reasoning_effort"></select></label><label>Context tokens<input name="context" type="number" min="1024" required></label></div>
+<div class="actions"><button class="primary">Send follow-up →</button><button type="button" id="fresh">New chat</button></div>
+</form></dialog>
 <div id="toast" role="status" hidden></div>
 </body></html>

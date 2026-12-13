@@ -10,7 +10,7 @@ import os
 import psutil
 import creative
 import assets
-from engine import refresh_catalog, device_choice, training_busy, infer
+from engine import refresh_catalog, device_choice, training_busy, infer, efforts
 from cloud_usage import aggregate
 
 from filelock import FileLock, Timeout
@@ -73,6 +73,7 @@ def options() -> dict:
                           for p,spec in CFG['projects'].items()},
             'mounts':{p:list(spec.get('mounts',{})) for p,spec in CFG['projects'].items()},
             'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],
+            'reasoning_effort':{m:efforts(m) for m in CFG['models']},
             'role_steps':CFG.get('role_steps',{}),'max_steps':CFG['max_steps'],
             'limits':{k:CFG.get(k) for k in ('context','role_context','max_context','context_pool','slots','queue_limit')}}
 
@@ -80,8 +81,8 @@ def options() -> dict:
 @mcp.tool()
 def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None,
            context:int|None=None,workflow:str|None=None,inputs:list[str]|None=None,
-           parameters:dict|None=None,shared:str='') -> str:
-    """Queue an agent with @mount/file inputs or a creative workflow with declared parameters. See options()."""
+           parameters:dict|None=None,shared:str='',reasoning_effort:str='off') -> str:
+    """Queue an agent with optional inputs and model-specific reasoning_effort. See options(). Workflows require off."""
     refresh_settings()
     model = model or CFG['default_model']
     if project not in CFG['projects'] or role not in CFG['roles'] or model not in CFG['models']:
@@ -111,11 +112,37 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
             Path(n).suffix.lower() in assets.IMAGE for n in set(inputs))>6:
         raise ValueError('Vision supports up to six views')
     context = context_for(role,context) if not workflow else 0
-    return enqueue(project,goal,role,model,context,inputs=inputs,parameters=parameters,
+    return enqueue(project,goal,role,model,context,reasoning_effort=reasoning_effort,inputs=inputs,parameters=parameters,
                    shared=shared,workflow=workflow,expected_summary=expected_summary)
 
 
-def prompt(goal,model='',context=None):
+def history(parent_id):
+    """Rebuild only the selected branch from completed local prompts."""
+    messages=[]
+    seen=set()
+    while parent_id is not None:
+        path=folder(parent_id)
+        task=read(path/'task.json')
+        if (parent_id in seen or not task or not task.get('direct') or task['status']!='passed'):
+            raise ValueError('Choose a completed prompt to continue')
+        reply=read(path/'answer.json')
+        if not isinstance(reply,str):
+            raise ValueError('Missing reply in conversation')
+        seen.add(parent_id)
+        messages.extend([dict(role='assistant',content=reply),dict(role='user',content=task['goal'])])
+        parent_id=task.get('parent_id')
+    return messages[::-1]
+
+
+def conversation(goal,parent_id,context):
+    messages=history(parent_id)+[dict(role='user',content=goal)]
+    budget=min(context,CFG['max_tokens'])-128-sum(len(m['content'].encode())+32 for m in messages)
+    if budget<128:
+        raise ValueError('Conversation full. Increase context or start a new chat.')
+    return messages,min(4096,budget)
+
+
+def prompt(goal,model='',context=None,reasoning_effort='off',parent_id=None):
     """Queue one plain-text question without granting project tools."""
     refresh_settings()
     model=model or CFG['default_model']
@@ -124,12 +151,15 @@ def prompt(goal,model='',context=None):
     if not isinstance(goal,str) or not goal.strip() or len(goal)>4000 or SECRET.search(goal):
         raise ValueError('Enter a non-sensitive prompt of up to 4000 characters')
     context=context_for('prompt',context)
-    if len(goal.encode())+256>context:
-        raise ValueError('Increase context or shorten the prompt')
-    return enqueue('Local',goal,'prompt',model,context,direct=True,workflow=None)
+    messages,_=conversation(goal,parent_id,context)
+    return enqueue('Local',goal,'prompt',model,context,direct=True,workflow=None,
+                   parent_id=parent_id,turn=(len(messages)+1)//2,reasoning_effort=reasoning_effort)
 
 
-def enqueue(project,goal,role,model,context,**extra):
+def enqueue(project,goal,role,model,context,reasoning_effort,**extra):
+    allowed=['off'] if extra.get('workflow') else efforts(model)
+    if reasoning_effort not in allowed:
+        raise ValueError('Supported reasoning effort: '+', '.join(allowed))
     with FileLock(S/'queue.lock'):
         if sum(t['status'] in ('queued','running') for t in tasks())>=CFG['queue_limit']:
             raise ValueError('Queue full')
@@ -137,18 +167,18 @@ def enqueue(project,goal,role,model,context,**extra):
         folder(uid).mkdir()
         save(dict(id=uid,project=project,role=role,model=model,goal=goal,created=time.time(),
                   status='queued',context=context,tokens=0,summary='',modified=[],validation=[],artifacts=[],
-                  issues=[],confidence='unverified',escalation=None,**extra))
+                  issues=[],confidence='unverified',escalation=None,reasoning_effort=reasoning_effort,**extra))
     return uid
 
 
 @mcp.tool()
-def parallel(jobs:list[dict],shared:str='',inputs:list[str]|None=None) -> list[str]:
-    """Queue up to eight jobs with an optional common brief and read-only input names."""
+def parallel(jobs:list[dict],shared:str='',inputs:list[str]|None=None,reasoning_effort:str='off') -> list[str]:
+    """Queue up to eight jobs with shared inputs and optional reasoning_effort. Individual jobs can override it."""
     if len(jobs)>8:
         raise ValueError('Batch too large')
     if (shared or inputs) and len({j['project'] for j in jobs})>1:
         raise ValueError('Shared context requires one project')
-    return [submit(**{**job,'shared':(shared+'\n'+job.get('shared','')).strip(),
+    return [submit(**{'reasoning_effort':reasoning_effort,**job,'shared':(shared+'\n'+job.get('shared','')).strip(),
                        'inputs':(inputs or [])+(job.get('inputs') or [])}) for job in jobs]
 
 
@@ -185,15 +215,16 @@ def cancel(task_id:str) -> str:
 
 
 @mcp.tool()
-def retry(task_id:str,model:str='') -> str:
+def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
     """Retry a failed task in a fresh worktree, optionally with a different local model."""
     t = read(folder(task_id)/'task.json')
     if t['status'] not in ('escalated','cancelled'):
         raise ValueError('Not retryable')
+    effort=t.get('reasoning_effort','off') if reasoning_effort is None else reasoning_effort
     if t.get('direct'):
-        return prompt(t['goal'],model or t['model'],t['context'])
+        return prompt(t['goal'],model or t['model'],t['context'],effort,t.get('parent_id'))
     return submit(t['project'],t['goal'],t['role'],model or t['model'],t.get('expected_summary'),
-                  t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''))
+                  t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort)
 
 
 @mcp.tool()
@@ -256,17 +287,15 @@ def answer(t):
     path=folder(t['id'])
     if (path/'cancel').exists():
         raise InterruptedError()
-    budget=min(t['context'],CFG['max_tokens'])-len(t['goal'].encode())-128
-    if budget<128:
-        raise ValueError('Insufficient prompt budget')
-    text,usage,timing=infer([dict(role='user',content=t['goal'])],min(4096,budget),CFG['timeout'],plain=True)
+    messages,budget=conversation(t['goal'],t.get('parent_id'),t['context'])
+    text,usage,timing=infer(messages,budget,CFG['timeout'],t.get('reasoning_effort','off'),plain=True)
     t.update(tokens=usage['total_tokens'],generated_tokens=usage['completion_tokens'],timings=timing)
     if (path/'cancel').exists():
         raise InterruptedError()
     if not text or not text.strip():
         raise RuntimeError('Model returned an empty answer')
     write(path/'answer.json',clean(text))
-    t.update(status='passed',summary='Response ready',truncated=timing.get('finish_reason')=='length')
+    t.update(status='passed',summary=f"Turn {t.get('turn',1)} · Response ready",truncated=timing.get('finish_reason')=='length')
 
 
 def run(t):

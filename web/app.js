@@ -109,6 +109,9 @@ function renderSettings(){
   $('models').innerHTML=table(['Model','Weights'],Object.entries(data.models).map(([id,m])=>'<tr><td><strong>'+model(id)+'</strong><small>'+esc(id)+'</small></td><td>'+badge(m.installed?'installed':'missing')+'</td></tr>'));
   $('roles').innerHTML=data.options.roles.map(role=>line(cap(role),num(data.options.limits.role_context[role]||cfg.context))).join('');
 }
+function setEffort(field,key,value='off'){
+  options(field,data.options.reasoning_effort?.[key]||['off'],value,v=>v==='xhigh'?'Extra high':cap(v));
+}
 function syncForm(){
   const flows=data.options.workflows[job.project.value]||[];
   $('workflowLabel').hidden=job.role.value!=='creative'||!flows.length;
@@ -134,8 +137,21 @@ async function inspect(id,refresh=false){
     if(!$('inspect').open)$('inspect').showModal();
   }
   const elapsed=t.seconds??(data.now-(t.start||data.now)),wait=(t.start||data.now)-t.created;
+  $('detailTitle').textContent=t.direct?'Chat · Turn '+(t.turn||1):'Task details';
+  const follow=$('follow');
+  follow.hidden=!t.direct||!t.answer||!!t.missing_history;
+  if(!follow.hidden){
+    follow.reset();
+    follow.dataset.parent=id;
+    follow.dataset.model=t.model;
+    setEffort(follow.elements.reasoning_effort,t.model,t.reasoning_effort);
+    follow.elements.context.value=t.context;
+    follow.elements.context.max=data.settings.max_context;
+  }
   $('detail').innerHTML='<div class="line"><strong>'+esc(cap(t.role))+' · '+esc(t.project)+'</strong>'+badge(t.status)+'</div><small>'+esc(id)+'</small><p class="break">'+esc(t.goal)+'</p><div class="rule"></div>'+
-    line('Model',t.workflow?esc(t.workflow):model(t.model))+line('Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',num(t.tokens))+
+    (t.history?.length?'<details><summary>Earlier messages ('+t.history.length+')</summary>'+t.history.map(m=>'<h3>'+(m.role==='user'?'You':'Model')+'</h3><p class="break">'+esc(m.content)+'</p>').join('')+'</details>':'')+
+    (t.missing_history?'<small>Earlier messages unavailable. Start a new chat.</small>':'')+
+    line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line('Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',num(t.tokens))+
     (active(t)||t.start?'<div class="timebar"><i style="width:'+fill(100*wait/(wait+elapsed||1))+'%"></i><b style="flex:1"></b></div><small>Queued '+sec(wait)+' · Execution '+sec(elapsed)+'</small>':'')+
     '<div class="rule"></div><h3>'+(t.direct?'Reply':'Result')+'</h3><p id="reply" class="break">'+esc(t.answer||t.summary||t.escalation||cap(t.status))+'</p>'+
     (t.truncated?'<small>Reply reached the output limit.</small>':'')+
@@ -150,10 +166,19 @@ async function inspect(id,refresh=false){
     $('tools').innerHTML=(active(t)?'<button id="cancel" class="warn">Cancel task</button>':['escalated','cancelled'].includes(t.status)?'<select aria-label="Retry model" id="retryModel"></select><button id="retry">Retry</button>':'')+
       (t.direct?(t.answer?'<button id="copyReply">Copy reply</button>':''):'<button id="trace">View log</button>')+
       (t.artifacts.some(x=>x.endsWith('.patch'))?'<button id="patch">View patch</button>':'');
-    if($('retryModel'))options($('retryModel'),data.options.models,t.model,x=>labels[x]||x);
+    if($('retryModel')){
+      const picker=$('retryModel');
+      options(picker,data.options.models,t.model,x=>labels[x]||x);
+      if(!t.workflow){
+        picker.insertAdjacentHTML('afterend','<select id="retryEffort" aria-label="Retry reasoning effort"></select>');
+        picker.onchange=()=>setEffort($('retryEffort'),picker.value,t.reasoning_effort);
+        picker.onchange();
+      }
+    }
     $('files').innerHTML=t.artifacts.map((path,i)=>'<a download href="/artifact/'+id+'/'+i+'">'+
       (path.endsWith('.png')?'<img loading="lazy" alt="Output preview" src="/preview/'+id+'/'+i+'"><br>':'')+
       '↓ Download '+esc(path.split(/[\\/]/).at(-1))+'</a>').join('');
+    $('inspect').scrollTop=0;
   }
 }
 async function excerpt(kind,append=false){
@@ -213,6 +238,8 @@ $('ask').onclick=()=>{
   const models=data.options.models.filter(key=>data.models[key].installed);
   if(!models.length)return toast('Install a local model first');
   options(fields.model,models,fields.model.value||data.settings.default_model,key=>labels[key]||key);
+  fields.model.onchange=()=>setEffort(fields.reasoning_effort,fields.model.value);
+  fields.model.onchange();
   fields.context.max=Math.min(data.settings.context_pool,data.settings.max_context);
   fields.context.placeholder=num(data.settings.context);
   $('question').showModal();fields.goal.focus();
@@ -227,11 +254,24 @@ $('promptForm').onsubmit=e=>{
     $('question').close();location.hash='tasks';await inspect(id);
   },e.submitter);
 };
+$('fresh').onclick=()=>{$('inspect').close();$('ask').click()};
+$('follow').onsubmit=e=>{
+  e.preventDefault();
+  const form=e.target,parent=form.dataset.parent;
+  perform(async()=>{
+    const args=Object.fromEntries(new FormData(form));
+    const id=await request('prompt',{...args,context:Number(args.context),model:form.dataset.model,parent_id:parent});
+    if(selected===parent&&$('inspect').open)await inspect(id);
+  },e.submitter);
+};
+job.model.onchange=()=>setEffort(job.reasoning_effort,job.model.value);
 job.project.onchange=job.role.onchange=syncForm;
 job.workflow.onchange=()=>{
   const project=job.project.value,flow=job.workflow.value;
   const mounts=data.options.mounts?.[project]||[],slots=data.options.parameters?.[project]?.[flow]||{};
   $('inferenceFields').hidden=!!flow;
+  $('effortLabel').hidden=!!flow;
+  setEffort(job.reasoning_effort,flow?'':job.model.value);
   $('mountLabel').hidden=!!flow||!mounts.length;
   job.inputs.placeholder=mounts.map(m=>'@'+m+'/file').join('\n');
   $('slotLabel').hidden=!Object.keys(slots).length;
@@ -270,7 +310,7 @@ document.addEventListener('click',e=>{
   if(id==='more')perform(()=>excerpt(logKind,true),e.target);
   if(id==='copyReply')perform(async()=>{await navigator.clipboard.writeText($('reply').textContent);toast('Reply copied')},e.target);
   if(id==='cancel')perform(async()=>{await request('cancel',{task_id:selected});toast('Cancellation requested')},e.target);
-  if(id==='retry')perform(async()=>inspect(await request('retry',{task_id:selected,model:$('retryModel').value})),e.target);
+  if(id==='retry')perform(async()=>inspect(await request('retry',{task_id:selected,model:$('retryModel').value,reasoning_effort:$('retryEffort')?.value||'off'})),e.target);
 });
 window.onhashchange=navigate;
 navigate();poll();

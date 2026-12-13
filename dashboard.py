@@ -86,6 +86,10 @@ def action(name,params):
         t['goal']=lai.read(lai.folder(uid)/'task.json')['goal']
         if t.get('direct') and t['status']=='passed':
             t['answer']=lai.read(lai.folder(uid)/'answer.json')
+            try:
+                t['history']=lai.history(t.get('parent_id'))
+            except ValueError:
+                t['missing_history']=True
         return t
     if name=='detail':
         return lai.detail(**params)

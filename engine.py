@@ -229,10 +229,24 @@ class Engine:
         raise RuntimeError('Server startup failed. Inspect state/server.log locally')
 
 
-def infer(messages, limit, timeout, *, plain=False):
+def efforts(model):
+    filename=CFG['models'][model]['file']
+    if filename.startswith('Qwen4-35B-A3B-'):
+        return ['off','low','high','xhigh']
+    if filename.startswith('Qwen3.8-27B-'):
+        return ['off','low','medium','xhigh']
+    if filename.startswith('Qwen3.5-4B-'):
+        return ['off','on']
+    return ['off']
+
+
+def infer(messages, limit, timeout, reasoning_effort='off', *, plain=False):
+    template={'enable_thinking':reasoning_effort!='off'}
+    if reasoning_effort not in ('off','on'):
+        template['reasoning_effort']=reasoning_effort
     response = HTTP.post(API+'/v1/chat/completions',json=dict(
         messages=messages, temperature=0, seed=42, max_tokens=limit, cache_prompt=True,
-        chat_template_kwargs={'enable_thinking':False},
+        chat_template_kwargs=template,
         **({} if plain else {'response_format':{'type':'json_object'}})),
         headers={'Authorization':'Bearer '+KEY},timeout=timeout)
     response.raise_for_status()
@@ -240,4 +254,8 @@ def infer(messages, limit, timeout, *, plain=False):
     timing=data.get('timings',{})
     if plain:
         timing['finish_reason']=data['choices'][0].get('finish_reason')
-    return data['choices'][0]['message']['content'],data['usage'],timing
+    choice=data['choices'][0]
+    content=choice['message'].get('content')
+    if reasoning_effort!='off' and (not content or '<think>' in content or '</think>' in content):
+        raise RuntimeError('No separate final answer. Reduce reasoning effort or increase context.')
+    return content,data['usage'],timing

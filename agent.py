@@ -176,7 +176,7 @@ def execute(task,folder,save):
         limit = min(left-prompt,task.get('context',CFG['context'])-prompt,2048)
         if limit < 128:
             raise RuntimeError('Context or token budget reached')
-        raw,usage,timing = infer(messages,limit,remaining())
+        raw,usage,timing = infer(messages,limit,remaining(),task.get('reasoning_effort','off'))
         task['tokens'] += usage['total_tokens']
         task['generated_tokens']=task.get('generated_tokens',0)+usage.get('completion_tokens',0)
         task['timings'] = timing
