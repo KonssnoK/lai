@@ -28,6 +28,7 @@ class Tests(TestCase):
             response.iter_lines.return_value=['data: '+json.dumps(e) for e in events]+['data: [DONE]']
             text,usage,timing=engine.infer([],32,30,'low',agent.token_progress(task,Path(d),snapshots.append),plain=True)
             self.assertEqual(text,'OK')
+            self.assertEqual(snapshots[0].pop('live')['predicted_n'],1)
             self.assertEqual(snapshots[0],dict(tokens=21,generated_tokens=5))
             self.assertEqual(task['tokens'],12)
             self.assertEqual(usage['total_tokens'],11)
@@ -48,6 +49,18 @@ class Tests(TestCase):
             data=cloud_usage.aggregate(Path(d))
             self.assertEqual(data['baseline_throughput']['validated_per_minute'],15)
             self.assertEqual(data['hybrid_throughput']['output_tokens_per_second'],5)
+
+    def test_live_prompt_decode_and_expiry(self):
+        prefill=engine.prompt_timing(dict(total=24000,cache=1000,processed=1600,time_ms=4000))
+        self.assertEqual(prefill['prompt_per_second'],150)
+        self.assertEqual(prefill['prompt_n'],600)
+        rows=[dict(status='running',live=dict(prefill,at=90)),
+              dict(status='running',live=dict(at=99,prompt_per_second=320,predicted_n=10,predicted_per_second=12)),
+              dict(status='passed',live=dict(prefill,at=90)),
+              dict(status='running',approval={'kind':'edit'},live=dict(prefill,at=90))]
+        self.assertEqual(lai.live_rates(rows,100),dict(active=2,prompt_per_second=150,predicted_per_second=12))
+        self.assertIsNone(lai.live_rates(rows,150)['predicted_per_second'])
+        self.assertIsNone(lai.live_rates(rows,150)['prompt_per_second'])
 
     def test_cloud_acceptance(self):
         self.assertTrue(paired.valid('def add(a,b): return a + b'))

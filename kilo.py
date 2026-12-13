@@ -19,6 +19,17 @@ def load_config(text):
     return json.loads(plain)
 
 
+def profile(name,context):
+    image=bool(gateway.vision_model(name))
+    efforts=lai.efforts(name)
+    return dict(name='Qwen4 35B OpenUncensored' if name=='qwen4-lora' else name,
+                tool_call=True,reasoning=len(efforts)>1,attachment=image,
+                modalities=dict(input=['text','image'] if image else ['text'],output=['text']),
+                variants={level:dict(reasoningEffort='none' if level=='off' else level)
+                          for level in efforts} if len(efforts)>1 else {},
+                limit=dict(context=context,output=min(8192,context//4)))
+
+
 def configure(folder,root,config,replace=False,dry_run=False):
     candidates=[folder/name for name in ('kilo.jsonc','kilo.json') if (folder/name).exists()]
     if len(candidates)>1:
@@ -29,14 +40,12 @@ def configure(folder,root,config,replace=False,dry_run=False):
     key=root/'state/provider.key'
     model=config['default_model']
     if model not in gateway.models():
-        raise ValueError('Install a default LAI text model before configuring Kilo')
+        raise ValueError('Install a default LAI model before configuring Kilo')
     context=min(config['context_pool'],config['max_context'])
     provider=dict(name='LAI',npm='@ai-sdk/openai-compatible',
                   options=dict(baseURL=f'http://127.0.0.1:{gateway.port()}/v1',
                                apiKey='{file:'+key.as_posix()+'}'),
-                  models={n:dict(name='Qwen4 35B OpenUncensored' if n=='qwen4-lora' else n,
-                                 tool_call=True,limit=dict(context=context,output=min(8192,context//4)))
-                          for n in gateway.models()})
+                  models={n:profile(n,context) for n in gateway.models()})
     mcp=dict(type='local',command=[str(root/'.venv/Scripts/python.exe'),str(root/'lai.py'),'mcp'],
              enabled=True,timeout=90000)
     for section,value in [('provider',provider),('mcp',mcp)]:

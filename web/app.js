@@ -46,11 +46,14 @@ function chart(points,ink,id,scale=100){
 const icons=['M4 5h16v13H4z M8 21h8 M12 18v3 M8 9l3 3-3 3 M13 15h3','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 6-6','M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4','M2 12h5l3-9 4 18 3-9h5'];
 function overview(){
   const m=data,h=m.hardware, cfg=m.settings, engine=m.engine||{}, current=engine.loaded;
+  const live=m.throughput.live||{},speeds=m.history.map(x=>x.token_rate||0);
+  const currentRate=(live.prompt_per_second||0)+(live.predicted_per_second||0);
   const stats=[
     ['Active agents',m.active.length+' <span>/ '+cfg.slots+'</span>',m.queued.length+' queued'],
     ['Tasks passed',num(m.passed),m.escalated+' escalated · '+(m.pass_rate==null?'—':num(m.pass_rate*100,1)+'% passed')],
     ['Local tokens',num(m.local_tokens),'Across '+m.tasks.length+' tasks'],
-    ['Throughput',num(m.throughput.validated_per_minute,2)+' <span>/ min</span>','Validated · last 5 min']
+    ['Live throughput',currentRate?num(currentRate,1)+' <span>tok/s</span>':live.active?'Pending':'Idle',
+      num(m.throughput.validated_per_minute,2)+' passed/min · last 5 min']
   ];
   $('kpis').innerHTML=stats.map(([a,b,c],i)=>'<article class="card" style="--color:var(--'+inks[i]+')"><div class="metric"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[i]+'"/></svg>'+a+'</div><div class="big">'+b+'</div><small>'+c+'</small></article>').join('');
   const plots=[['CPU','cpu'],['GPU','gpu_percent'],['RAM','ram'],['VRAM','gpu']];
@@ -71,13 +74,23 @@ function overview(){
     '<div class="rule"></div>'+line('Context reserved',num(tokens)+' / '+num(cfg.context_pool))+meter(100*tokens/cfg.context_pool)+
     Object.entries(m.lanes||{}).map(([name,v])=>line(cap(name)+' ETA',v.eta_seconds==null?'No history':sec(v.eta_seconds))).join('')+
     line('Last prompt',num(m.latest_timings.prompt_per_second,1)+' tok/s')+line('Last generation',num(m.latest_timings.predicted_per_second,1)+' tok/s');
-  const speeds=m.history.map(x=>x.rate);
-  $('speed').innerHTML='<div><small>Validated per minute</small><div class="number">'+num(speeds.at(-1),2)+'</div></div>'+chart(speeds,'mint','speedPlot',Math.max(1,...speeds))+'<div>'+line('Local tokens/s',num(m.throughput.local_tokens_per_second,2))+line('Generated/s',num(m.throughput.generated_per_second,2))+'</div>';
+  const rate=n=>n>0?num(n,1)+' tok/s':'—';
+  const state=live.prompt_per_second||live.predicted_per_second?'Live':live.active?'Awaiting sample':'Idle';
+  $('speed').innerHTML='<div><small>'+state+'</small>'+line('Prompt',rate(live.prompt_per_second))+line('Generation',rate(live.predicted_per_second))+'</div>'+
+    chart(speeds,'mint','speedPlot',Math.max(1,...speeds))+'<div><small>Completed · 5 min average</small>'+
+    line('All tokens/s',num(m.throughput.local_tokens_per_second,2))+line('Generated/s',num(m.throughput.generated_per_second,2))+'</div>';
 }
 const active=t=>['running','queued'].includes(t.status);
 const duration=t=>sec(t.seconds??(active(t)?(t.now??data.now)-(t.start??t.created):null));
 const phase=t=>data.pending?.includes(t.id)?'approval':t.status==='queued'&&t.loading_at?'loading':t.status;
-const tokenCount=t=>active(t)&&!t.tokens?'Pending':num(t.tokens);
+const tokenCount=t=>t.status==='running'&&t.live?.prompt_total?
+  num(t.live.prompt_n+t.live.cache_n)+' / '+num(t.live.prompt_total)+' prompt':active(t)&&!t.tokens?'Pending':num(t.tokens);
+function liveTiming(t){
+  if(t.status!=='running'||!t.live||data.now-t.live.at>45)return '';
+  const decoding=t.live.predicted_n>0;
+  const speed=decoding?t.live.predicted_per_second:t.live.prompt_per_second;
+  return line(decoding?'Generating':'Processing prompt',speed>0?num(speed,1)+' tok/s':'Measuring');
+}
 function timing(t){
   const end=t.start??t.ended??(active(t)?t.now:null);
   if(!Number.isFinite(end)||!Number.isFinite(t.created))return '';
@@ -277,7 +290,7 @@ async function inspect(id,refresh=false){
     (t.render_plan?line('Render plan','Ready to submit by task ID'):'')+
     (t.picks||[]).map(p=>line('Recorded pick',esc(p.choice))).join('')+
     (t.reviews||[]).filter(r=>r.installed).map(r=>line('Installed files',num(r.installed.length))+line('Command exits',esc(r.exits.join(', ')))).join('')+
-    timing(t)+
+    liveTiming(t)+timing(t)+
     (t.approval?'<button data-review="">Review pending actions</button>':'')+
     (t.reviews||[]).map(r=>line(r.kind,esc(r.outcome)+' · '+when(r.time))).join('')+
     '<div class="rule"></div><h3>'+(t.direct?'Reply':'Result')+'</h3><p id="reply" class="break">'+esc(t.answer||t.partial||t.queue_reason||t.summary||t.escalation||cap(t.status))+'</p>'+

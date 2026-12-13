@@ -241,6 +241,17 @@ def efforts(model):
     return ['off']
 
 
+def prompt_timing(progress):
+    """Convert llama.cpp prefill counters to the same units as decode timings."""
+    cache=progress.get('cache',0)
+    processed=max(0,progress['processed']-cache)
+    elapsed=progress.get('time_ms',0)
+    timing=dict(prompt_n=processed,cache_n=cache,predicted_n=0,prompt_total=progress['total'])
+    if elapsed>0 and processed:
+        timing['prompt_per_second']=1000*processed/elapsed
+    return timing
+
+
 def stream_reply(request,timeout,progress,preview=None):
     deadline=time.monotonic()+timeout
     content=[]
@@ -249,7 +260,7 @@ def stream_reply(request,timeout,progress,preview=None):
     timing={}
     next_update=0
     with HTTP.stream('POST',API+'/v1/chat/completions',
-                     json=dict(request,stream=True,timings_per_token=True,stream_options={'include_usage':True}),
+                     json=dict(request,stream=True,return_progress=True,timings_per_token=True,stream_options={'include_usage':True}),
                      headers={'Authorization':'Bearer '+KEY},timeout=timeout) as response:
         response.raise_for_status()
         for line in response.iter_lines():
@@ -264,6 +275,9 @@ def stream_reply(request,timeout,progress,preview=None):
             part=json.loads(payload)
             if 'error' in part:
                 raise RuntimeError('Model generation failed')
+            if part.get('prompt_progress'):
+                progress(prompt_timing(part['prompt_progress']))
+                continue
             if part.get('choices'):
                 choice=part['choices'][0]
                 content.append(choice.get('delta',{}).get('content') or '')

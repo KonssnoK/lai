@@ -36,7 +36,7 @@ Kilo can use its native editor and shell tools on the open VS Code workspace. [K
 ## What the installer changes
 
 * The script updates the existing user configuration at ~/.config/kilo/kilo.jsonc or kilo.json, creating kilo.jsonc when needed. It saves a sibling backup before rewriting. Other provider and MCP entries are preserved. Rewriting normalizes JSON and removes comments. The backup keeps the original formatting.
-* It sets the primary model to lai/ followed by the current LAI default. It registers installed text profiles and their current context limits. The output cap is the smaller of 8192 tokens and one quarter of the context window. Vision profiles are available through LAI tasks.
+* It sets the primary model to lai/ followed by the current LAI default. It registers installed profiles, reasoning choices, supported input types and their current context limits. The output cap is the smaller of 8192 tokens and one quarter of the context window. Re-run setup with --replace after installing an image projector or changing the available models.
 * It adds permission prompts for shell, edits and external directories when no permission policy is already present. Review your actual Kilo permissions and any workspace overrides. The installer leaves existing policies intact.
 * It creates a random persistent bearer token in ignored state/provider.key. The global provider uses Kilo's trusted file reference. Keep this file and local backups private. The llama.cpp key is separate and ephemeral. Never commit either token.
 * The generated configuration contains absolute paths to this checkout and its venv so Kilo can work from other folders. After moving the checkout, adding models, changing context limits or changing the port, run the command below and reload VS Code. Review any existing LAI entries before replacing them.
@@ -45,17 +45,42 @@ Kilo can use its native editor and shell tools on the open VS Code workspace. [K
 .\.venv\Scripts\python.exe kilo.py --replace
 ~~~
 
+## Images and reasoning
+
+Kilo shows reasoning and attachment capabilities for supported models. With the Qwen4 projector installed, use the same lai/qwen4-lora selection for text and images. A request containing an image uses qwen4-lora-vision automatically. A text-only request uses the lighter text profile. You can also select the explicit vision profile to keep it loaded across text turns. Changing profiles can require a model reload. The dashboard shows the actual loaded profile.
+
+Use Kilo's variant picker to choose reasoning effort. Qwen4 supports off, low, high and xhigh. The reasoning capability flag means the model supports this choice. Without an explicit effort LAI uses off. Increasing effort consumes some of the output budget. Working with images means analysis and text responses. The gateway does not generate images.
+
+For manual configuration, Kilo uses `reasoningEffort` in the variant. The HTTP API uses `reasoning_effort`. After changing the global file, reload VS Code and start a fresh chat. If an attachment is missing, check that Kilo has permission to read that file. Check the actual model and effort on the dashboard under **Tasks → IDE requests**.
+
+An API client can send a user content array with a text part and an image_url part. For example, replace the placeholder with actual base64 bytes.
+
+~~~json
+{
+  "model": "qwen4-lora",
+  "reasoning_effort": "low",
+  "messages": [{"role":"user","content":[
+    {"type":"text","text":"Describe the chart."},
+    {"type":"image_url","image_url":{"url":"data:image/png;base64,BASE64_BYTES"}}
+  ]}]
+}
+~~~
+
+Use inline static PNG, JPEG or WebP data. Up to six images per request including history, 8 megapixels and 8192 pixels per side per image. The complete JSON body must fit in 8 MiB including base64 overhead. URLs and local file paths are rejected. The worker reserves up to 2048 extra context tokens per image. Crop large images before attaching them.
+
 ## Scheduling and retention
 
 The same worker and llama.cpp process serve the IDE and project agents. Requests using the same weights and device can overlap within slot and token limits. While the main model is generating it uses one slot. A tool call releases the slot while Kilo runs tools or waits for MCP. Each follow-up is a new request. IDE priority is 11, above the -10 to 10 range for project tasks. There is no preemption of an active request. After a normal reply the worker briefly holds the last slot for a follow-up when multiple slots are available. Adjust interactive_hold_seconds in local.json (default 15, zero disables the hold).
 
 The worker counts the formatted prompt, including tools, using llama.cpp and reserves space for the output and a small margin. With a 65,536-token pool, large IDE requests can temporarily reduce concurrency. Context full means you should compact the session, disable unused tools or reduce output length. Switching models or devices waits for active inference to drain. ComfyUI scheduling applies as usual.
 
+During streamed requests, the dashboard shows processed prompt tokens and then generation speed. The gateway forwards SSE comments as keepalives while reading the prompt. Non-streamed calls report final usage when complete. The last completed speeds and five-minute averages are separate from live speeds.
+
 LAI keeps provider request bodies and response chunks in memory. The queue retains metadata including model, session tag, timings, token counts, status and finish reason. Provider rows have no trace or saved reply. Resend failed requests from Kilo. The IDE, model server diagnostics and delegated MCP tasks have their own storage and logs. Treat those as private. Selecting a local model routes those completions locally. Other Kilo services and separately enabled tools may still use the network.
 
 ## API and verification
 
-The worker serves IPv4 loopback only. It starts the gateway when state/provider.key exists. Use an Authorization bearer header. The API accepts JSON requests with Content-Length up to 8 MiB. Browser-origin requests are rejected. Supported routes are GET /v1/models and POST /v1/chat/completions. This is a text-only subset of the OpenAI API. It supports non-streaming JSON, SSE, a single completion, function tools and tool replies, sampling settings, response_format and model-specific reasoning_effort. The default effort is off. Responses, embeddings and image URLs are unsupported. Native tool use depends on the selected model and template.
+The worker serves IPv4 loopback only. It starts the gateway when state/provider.key exists. Use an Authorization bearer header. The API accepts JSON requests with Content-Length up to 8 MiB. Browser-origin requests are rejected. Supported routes are GET /v1/models and POST /v1/chat/completions. This is a subset of the OpenAI API for chat with text and optional image inputs. It supports non-streaming JSON, SSE, a single completion, function tools and tool replies, sampling settings, response_format and model-specific reasoning_effort. The default effort is off. The Responses API, embeddings and remote image URLs are unsupported. Native tool use depends on the selected model and template.
 
 ~~~powershell
 $base = 'http://127.0.0.1:18742/v1'

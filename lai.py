@@ -363,6 +363,24 @@ def lane_estimates(rows,now):
     return lanes
 
 
+def live_rates(rows,now):
+    prefill=decode=0
+    active=0
+    for task in rows:
+        if task['status']!='running' or task.get('approval') or task.get('workflow'):
+            continue
+        active+=1
+        sample=task.get('live',{})
+        if not sample or now-sample['at']>45:
+            continue
+        if sample.get('predicted_n'):
+            decode+=sample.get('predicted_per_second') or 0
+        else:
+            prefill+=sample.get('prompt_per_second') or 0
+    return dict(active=active,prompt_per_second=round(prefill,2) or None,
+                predicted_per_second=round(decode,2) or None)
+
+
 @mcp.tool()
 def metrics() -> dict:
     """Queue, hardware, task throughput and actual local usage."""
@@ -374,7 +392,7 @@ def metrics() -> dict:
     server = read(S/'engine.json')
     now=time.time()
     recent=[t for t in done if 'start' in t and 0<=now-t['start']-t.get('seconds',0)<300]
-    throughput=dict(window_seconds=300,finished=len(recent),
+    throughput=dict(window_seconds=300,finished=len(recent),live=live_rates(rows,now),
                     validated_per_minute=sum(t['status']=='passed' for t in recent)/5,
                     local_tokens_per_second=round(sum(t['tokens'] for t in recent)/300,2),
                     generated_per_second=round(sum(t.get('generated_tokens',0) for t in recent)/300,2))
@@ -389,7 +407,8 @@ def metrics() -> dict:
                 failure_rate=1-passed/len(done) if done else None,
                 local_tokens=sum(t['tokens'] for t in rows),cloud_tokens=cloud,
                 estimated_saved=baseline*passed-cloud if baseline and cloud is not None else None,
-                latest_timings=next((t['timings'] for t in reversed(rows) if t.get('timings')),{}))
+                latest_timings=max((t for t in done if not t.get('workflow') and t.get('tokens')),
+                    key=lambda t:t.get('start',0)+t.get('seconds',0),default={}).get('timings',{}))
 
 
 def fail(t,error):

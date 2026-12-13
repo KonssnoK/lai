@@ -146,7 +146,7 @@ def token_progress(task,folder,save):
         generated=timing['predicted_n']
         prompt=timing.get('prompt_n',0)+timing.get('cache_n',0)
         # Publish a snapshot only. The final usage record updates the task once.
-        save(dict(task,tokens=task['tokens']+prompt+generated,
+        save(dict(task,live=dict(timing,at=time.time()),tokens=task['tokens']+prompt+generated,
                   generated_tokens=task.get('generated_tokens',0)+generated))
     return update
 

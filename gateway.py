@@ -1,5 +1,7 @@
 """Loopback Chat Completions adapter owned by the active LAI worker."""
 from contextlib import contextmanager
+import base64
+import io
 import hashlib
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
@@ -10,6 +12,7 @@ import threading
 import time
 
 import httpx
+from PIL import Image
 import engine
 from engine import CFG,ROOT
 
@@ -38,7 +41,36 @@ def interactive_hold():
 
 def models():
     return [name for name,spec in CFG['models'].items()
-            if not spec.get('mmproj') and all((ROOT/'models'/spec[k]).is_file() for k in ('file','lora') if k in spec)]
+            if all((ROOT/'models'/spec[k]).is_file() for k in ('file','lora','mmproj') if k in spec)]
+
+
+def vision_model(name):
+    base=CFG['models'][name]
+    return next((n for n in models() if CFG['models'][n].get('mmproj') and
+                 all(CFG['models'][n].get(k)==base.get(k) for k in ('file','lora'))),None)
+
+
+def check_image(part):
+    image=part.get('image_url')
+    if not isinstance(image,dict) or not isinstance(image.get('url'),str):
+        raise ValueError('Expected inline image')
+    prefix,_,payload=image['url'].partition(',')
+    fmt={'data:image/png;base64':'PNG','data:image/jpeg;base64':'JPEG','data:image/webp;base64':'WEBP'}.get(prefix)
+    if not fmt:
+        raise ValueError('Only inline PNG, JPEG or WebP images are supported')
+    try:
+        raw=base64.b64decode(payload,validate=True)
+        with Image.open(io.BytesIO(raw),formats=[fmt]) as im:
+            if im.width*im.height>8000000 or max(im.size)>8192 or getattr(im,'is_animated',False):
+                raise ValueError('Use a smaller static image')
+            im.verify()
+    except (OSError,Image.DecompressionBombError,SyntaxError) as exc:
+        raise ValueError('Invalid image') from exc
+
+
+def image_count(body):
+    return sum(s['type']=='image_url' for m in body['messages'] if isinstance(m.get('content'),list)
+               for s in m['content'])
 
 
 def validate(data):
@@ -46,7 +78,7 @@ def validate(data):
         raise ValueError('Expected JSON object')
     name=data.get('model',CFG['default_model'])
     if name not in models():
-        raise ValueError('Unknown or unavailable text model')
+        raise ValueError('Unknown or unavailable model')
     if type(data.get('stream',False)) is not bool or data.get('n',1)!=1:
         raise ValueError('Use one completion and a boolean stream flag')
     messages=data.get('messages')
@@ -57,9 +89,18 @@ def validate(data):
             raise ValueError('Invalid message')
         content=msg.get('content')
         if isinstance(content,list):
-            if not all(isinstance(s,dict) and s.get('type')=='text' and isinstance(s.get('text'),str) for s in content):
-                raise ValueError('Only text content is supported')
-            msg['content']='\n'.join(s['text'] for s in content)
+            parts=[]
+            for part in content:
+                if not isinstance(part,dict):
+                    raise ValueError('Invalid content')
+                if part.get('type')=='text' and isinstance(part.get('text'),str):
+                    parts.append(dict(type='text',text=part['text']))
+                elif part.get('type')=='image_url' and msg['role']=='user':
+                    check_image(part)
+                    parts.append(dict(type='image_url',image_url=dict(url=part['image_url']['url'])))
+                else:
+                    raise ValueError('Unsupported content')
+            msg['content']=parts if any(p['type']=='image_url' for p in parts) else '\n'.join(p['text'] for p in parts)
         elif not isinstance(content,str) and not (content is None and msg.get('tool_calls')):
             raise ValueError('Missing text or tool calls')
         if msg['role']=='developer':
@@ -68,7 +109,10 @@ def validate(data):
     if not isinstance(tools,list) or not all(isinstance(t,dict) and t.get('type')=='function' and
             isinstance(t.get('function'),dict) and isinstance(t['function'].get('name'),str) for t in tools):
         raise ValueError('Expected function tools')
-    effort=data.get('reasoning_effort') or 'off'
+    images=image_count(data)
+    if images and (images>6 or not vision_model(name)):
+        raise ValueError('Use an installed vision profile and up to six images')
+    effort=data.get('reasoning_effort') or data.get('reasoningEffort') or 'off'
     if effort=='none':
         effort='off'
     if effort not in engine.efforts(name):
@@ -84,7 +128,7 @@ def validate(data):
     body={k:data[k] for k in allowed if k in data and data[k] is not None}
     body.update(model=name,max_tokens=limit,chat_template_kwargs=template,cache_prompt=True)
     if body.get('stream'):
-        body.update(stream_options=dict(include_usage=True),timings_per_token=True)
+        body.update(stream_options=dict(include_usage=True),timings_per_token=True,return_progress=True)
     return body,effort
 
 
@@ -116,13 +160,20 @@ def reserve(task):
         raise InterruptedError()
     if exchange.reserved is None:
         body=exchange.body
-        formatted=engine.HTTP.post(engine.API+'/apply-template',json=body,headers=headers(),timeout=30)
+        images=image_count(body)
+        template=body
+        if images:
+            # Never tokenize base64. Reserve the projector's maximum per image.
+            messages=[dict(m,content='\n'.join(p.get('text','[image]') for p in m['content']))
+                      if isinstance(m.get('content'),list) else m for m in body['messages']]
+            template=dict(body,messages=messages)
+        formatted=engine.HTTP.post(engine.API+'/apply-template',json=template,headers=headers(),timeout=30)
         if formatted.status_code==400:
             raise ValueError('Model rejected the chat template or tools')
         prompt=formatted.raise_for_status().json()['prompt']
         tokens=engine.HTTP.post(engine.API+'/tokenize',headers=headers(),timeout=30,
               json=dict(content=prompt,add_special=True,parse_special=True)).raise_for_status().json()['tokens']
-        required=len(tokens)+body['max_tokens']+128
+        required=len(tokens)+body['max_tokens']+128+images*2048
         if required>min(CFG['max_context'],CFG['context_pool']):
             raise ValueError('Context full. Compact history or reduce output tokens.')
         exchange.reserved=max(1024,required)
@@ -159,16 +210,23 @@ def run(task,folder,save):
             part=json.loads(line)
             if 'error' in part:
                 raise RuntimeError('Generation failed')
-            part['model']=task['model']
+            part['model']=body['model']
+            if part.get('prompt_progress'):
+                timing=engine.prompt_timing(part['prompt_progress'])
+                save(dict(task,tokens=timing['cache_n']+timing['prompt_n'],live=dict(timing,at=time.time())))
+                exchange.send('heartbeat',None)
+                continue
             usage=part.get('usage') or {}
             timing=part.pop('timings',{}) or {}
+            if timing:
+                task['timings']=timing
             if usage:
                 task.update(tokens=usage['total_tokens'],generated_tokens=usage['completion_tokens'])
             elif 'predicted_n' in timing:
                 task.update(tokens=sum(timing.get(k,0) for k in ('cache_n','prompt_n','predicted_n')),
                             generated_tokens=timing['predicted_n'])
-            if time.monotonic()-last>1:
-                save(task)
+            if timing and time.monotonic()-last>1:
+                save(dict(task,live=dict(timing,at=time.time())))
                 last=time.monotonic()
             for choice in part.get('choices',[]):
                 if choice.get('finish_reason'):
@@ -249,7 +307,8 @@ class Handler(BaseHTTPRequestHandler):
             tag=json.dumps(next((m for m in body['messages'] if m['role']=='user'),body['messages'][0]),sort_keys=True)
         session=hashlib.blake2s(tag.encode(),key=self.server.key.encode()[:32],digest_size=6).hexdigest()
         try:
-            uid=lai.enqueue('IDE '+session,'OpenAI-compatible chat completion','ide',body['model'],1024,
+            model=vision_model(body['model']) if image_count(body) else body['model']
+            uid=lai.enqueue('IDE '+session,'OpenAI-compatible chat completion','ide',model,1024,
                             exchange=exchange,provider=True,session=session,priority=11,workflow=None,
                             reasoning_effort=effort)
         except ValueError:
@@ -289,7 +348,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header('Cache-Control','no-store')
                     self.end_headers()
                     started=True
-                self.wfile.write(b'data: '+json.dumps(value).encode()+b'\n\n')
+                if kind=='heartbeat':
+                    self.wfile.write(b': processing prompt\n\n')
+                else:
+                    self.wfile.write(b'data: '+json.dumps(value).encode()+b'\n\n')
         finally:
             exchange.closed.set()
             pending.pop(uid,None)

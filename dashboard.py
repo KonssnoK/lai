@@ -179,7 +179,7 @@ def snapshot():
                     for f in ('file','mmproj','lora') if f in m)}
                     for k,m in CFG['models'].items()}
     keys=('id','project','role','model','provider','session','workflow','status','summary','created','start',
-          'seconds','tokens','device','context','escalation','loading_at','load_seconds','queue_reason')
+          'seconds','tokens','device','context','escalation','loading_at','load_seconds','queue_reason','live')
     rows=lai.tasks()
     roots=lai.chat_index(rows)
     archived={root for root in set(roots.values()) if (lai.folder(root)/'archived').exists()}
@@ -295,7 +295,9 @@ class Console(ThreadingHTTPServer):
         while not self.stop_event.is_set():
             try:
                 data=snapshot()
+                live=data['throughput']['live']
                 self.history.append(dict(at=data['now'],**data['hardware'],
+                                         token_rate=(live['prompt_per_second'] or 0)+(live['predicted_per_second'] or 0),
                                          rate=data['throughput']['validated_per_minute']))
                 data['history']=list(self.history)
                 self.data=data

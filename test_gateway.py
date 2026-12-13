@@ -1,4 +1,7 @@
 import json
+import base64
+import io
+from PIL import Image
 from pathlib import Path
 import tempfile
 import threading
@@ -48,7 +51,10 @@ class GatewayTests(TestCase):
         usage=dict(total_tokens=610,completion_tokens=10,prompt_tokens=600)
         if body.get('stream'):
             frame=dict(choices=[dict(delta=dict(tool_calls=[dict(index=0,function=dict(name='lookup'))]),finish_reason='tool_calls')])
-            return httpx.Response(200,text=''.join('data: '+json.dumps(p)+'\n\n' for p in (frame,dict(usage=usage)))+'data: [DONE]\n\n')
+            self.assertTrue(body['return_progress'])
+            prefill=dict(prompt_progress=dict(total=600,cache=100,processed=350,time_ms=2000))
+            final=dict(usage=usage,timings=dict(prompt_per_second=125,predicted_per_second=19))
+            return httpx.Response(200,text=''.join('data: '+json.dumps(p)+'\n\n' for p in (prefill,frame,final))+'data: [DONE]\n\n')
         return httpx.Response(200,json=dict(choices=[dict(message=dict(content='blue'),finish_reason='stop')],usage=usage))
 
     def test_completion_and_native_stream(self):
@@ -72,10 +78,15 @@ class GatewayTests(TestCase):
                 self.assertEqual(response.status_code,200)
                 if streaming:
                     self.assertIn('tool_calls',response.text)
+                    self.assertIn(': processing prompt',response.text)
+                    self.assertNotIn('prompt_progress',response.text)
                     self.assertIn('[DONE]',response.text)
                 else:
                     self.assertEqual(response.json()['choices'][0]['message']['content'],'blue')
                 t=lai.tasks()[-1]
+                if streaming:
+                    self.assertEqual(t['timings']['predicted_per_second'],19)
+                    self.assertNotIn('live',t)
                 self.assertEqual((t['tokens'],t['context'],t['status']),(610,1240,'passed'))
                 self.assertNotIn('private-fixture',json.dumps(t))
                 self.assertFalse((lai.folder(t['id'])/'answer.json').exists())
@@ -108,6 +119,32 @@ class GatewayTests(TestCase):
                 httpx.Client(transport=httpx.MockTransport(self.upstream)) as client,\
                 patch.object(engine,'HTTP',client),self.assertRaisesRegex(ValueError,'Context full'):
             gateway.reserve(dict(id='trial'))
+
+    def test_vision_routing_and_reasoning(self):
+        image=io.BytesIO()
+        Image.new('RGB',(16,16),'blue').save(image,'PNG')
+        url='data:image/png;base64,'+base64.b64encode(image.getvalue()).decode()
+        content=[dict(type='image_url',image_url=dict(url=url)),dict(type='text',text='Color?')]
+        request=dict(model='qwen4-lora',messages=[dict(role='user',content=content)],reasoning_effort='high')
+        with patch.object(gateway,'models',return_value=['qwen4-lora','qwen4-lora-vision','coder']):
+            profile=kilo.profile('qwen4-lora',65536)
+            self.assertTrue(profile['reasoning'] and profile['attachment'])
+            self.assertEqual(profile['variants']['low'],dict(reasoningEffort='low'))
+            self.assertIn('image',profile['modalities']['input'])
+            self.assertFalse(kilo.profile('coder',65536)['attachment'])
+            self.assertEqual(gateway.vision_model('qwen4-lora'),'qwen4-lora-vision')
+            body,effort=gateway.validate(request)
+            self.assertEqual(body['chat_template_kwargs'],dict(enable_thinking=True,reasoning_effort='high'))
+            self.assertEqual(gateway.image_count(body),1)
+            with patch.dict(gateway.pending,trial=gateway.Exchange(body)),\
+                    httpx.Client(transport=httpx.MockTransport(self.upstream)) as client,patch.object(engine,'HTTP',client):
+                task=dict(id='trial')
+                gateway.reserve(task)
+                self.assertEqual(task['context'],600+4096+128+2048)
+            for bad in ['https://example.org/a.png','file:///a.png','data:image/png;base64,abcd']:
+                request['messages'][0]['content'][0]['image_url']['url']=bad
+                with self.assertRaises(ValueError):
+                    gateway.validate(request)
 
     def test_config_preserves_settings_and_key(self):
         folder=self.state/'config'
