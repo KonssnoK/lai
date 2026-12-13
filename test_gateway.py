@@ -1,5 +1,7 @@
 import json
 import base64
+import hashlib
+import os
 import io
 from PIL import Image
 from pathlib import Path
@@ -119,6 +121,57 @@ class GatewayTests(TestCase):
                 httpx.Client(transport=httpx.MockTransport(self.upstream)) as client,\
                 patch.object(engine,'HTTP',client),self.assertRaisesRegex(ValueError,'Context full'):
             gateway.reserve(dict(id='trial'))
+
+    def test_kilo_recounts_tool_excerpts_only_on_overflow(self):
+        body,_=gateway.validate(self.body)
+        body['messages'].append(dict(role='tool',tool_call_id='call1',content='a'*20000+'END'))
+        def measure(candidate):
+            return 5000+len(candidate['messages'][-1]['content']),dict(window=16384)
+        exchange=gateway.Exchange(body,kilo=True)
+        task=dict(id='trial')
+        with patch.dict(gateway.pending,trial=exchange),patch.object(gateway,'measure',side_effect=measure) as count:
+            gateway.reserve(task)
+            gateway.reserve(task)
+            self.assertEqual(count.call_count,2)
+        self.assertEqual(task['context_usage']['original_reserve'],25003)
+        self.assertEqual(task['context_usage']['tool_excerpts'],1)
+        self.assertEqual(len(body['messages'][-1]['content']),20003)
+        self.assertEqual(exchange.body['messages'][0],body['messages'][0])
+        tool=exchange.body['messages'][-1]
+        self.assertEqual(tool['tool_call_id'],'call1')
+        self.assertIn('LAI omitted',tool['content'])
+        self.assertTrue(tool['content'].endswith('END'))
+        self.assertLess(task['context'],16384)
+
+    def test_kilo_handoff_routes_only_final_text(self):
+        (self.state/'.git').mkdir()
+        spec=dict(path=str(self.state))
+        path=self.state.resolve().as_posix()
+        digest=hashlib.sha256((path.lower() if os.name=='nt' else path).encode()).hexdigest()
+        with patch.dict(engine.CFG,projects={'first':spec,'second':spec}):
+            self.assertIsNone(gateway.handoff_project(digest))
+        with patch.dict(engine.CFG,projects={'first':spec}):
+            self.assertIsNone(gateway.handoff_project('missing'))
+            spec['kilo_checkpoints']=False
+            self.assertIsNone(gateway.handoff_project(digest))
+            spec['kilo_checkpoints']=True
+            frames=[dict(delta=dict(reasoning_content='private')),
+                    dict(delta=dict(content='Check ')),dict(delta=dict(content='tests'),finish_reason='stop')]
+            payload=''.join('data: '+json.dumps(dict(choices=[f]))+'\n\n' for f in frames)
+            def upstream(request):
+                return httpx.Response(200,text=payload+'data: [DONE]\n\n')
+            uid='a'*32
+            task=dict(id=uid)
+            exchange=gateway.Exchange(dict(self.body,stream=True),kilo=True,handoff=digest)
+            with patch.dict(gateway.pending,{uid:exchange}),httpx.Client(transport=httpx.MockTransport(upstream)) as client,patch.object(engine,'HTTP',client):
+                gateway.run(task,self.state/uid,lai.save)
+            self.assertEqual(task['checkpoint_project'],'first')
+            self.assertNotIn('Check tests',json.dumps(task))
+            self.assertEqual(lai.recall('first')['results'][0]['text'],'Check tests')
+            for bad in ['password=hidden','', 'x'*1601]:
+                lai.memory.save_handoff(self.state,task,'first',bad)
+                self.assertTrue(task['checkpoint_skipped'])
+            self.assertEqual(lai.recall('first')['results'][0]['text'],'Check tests')
 
     def test_vision_routing_and_reasoning(self):
         image=io.BytesIO()

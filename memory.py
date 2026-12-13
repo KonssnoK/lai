@@ -1,6 +1,7 @@
 """Bounded, local project records. No IDE transcripts, executable instructions or global recall."""
 from contextlib import contextmanager, closing
 import hashlib
+import heapq
 import json
 from pathlib import Path
 import re
@@ -77,6 +78,19 @@ def compact(prior,budget):
     return pair+prior[start:]
 
 
+def save_handoff(state,task,project,text):
+    """Persist only a complete, bounded Kilo handoff, never its prompt or reasoning."""
+    from agent import SECRET
+    if not text.strip() or len(text)>1600 or SECRET.search(text):
+        task['checkpoint_skipped']=True
+        return
+    try:
+        remember(state,project,text,'checkpoint',task['id'])
+        task['checkpoint_project']=project
+    except (OSError,ValueError,KeyError,sqlite3.Error,RuntimeError,TypeError):
+        task['checkpoint_error']=True
+
+
 def try_checkpoint(state,t):
     try:
         checkpoint(state,t)
@@ -100,7 +114,7 @@ def checkpoint(state,t):
     remember(state,t['project'],clean(text)[:1600],'checkpoint',t['id'])
 
 
-def file_chunks(project):
+def file_chunks(project,stats):
     """Bounded live index. Re-check the allowlist on every request."""
     from agent import git, matches, SECRET
     from workspace import regular
@@ -108,7 +122,7 @@ def file_chunks(project):
     root=engine.project_root(spec)
     if Path(git(root,'rev-parse','--show-toplevel').strip()).resolve()!=root:
         raise ValueError('Expected registered Git root')
-    count=0
+    stats.update(bytes=0,chunks=0,limited=False)
     for name in git(root,'ls-files','-z','--cached','--others','--exclude-standard').split('\0'):
         if not name or not matches(name,spec.get('files',[])) or not regular(root,name):
             continue
@@ -116,16 +130,47 @@ def file_chunks(project):
         try:
             if not path.is_file() or path.stat().st_size>=512000:
                 continue
+            stats['bytes']+=path.stat().st_size
+            if stats['bytes']>16*1024**2:
+                stats['limited']=True
+                return
             text=path.read_text('utf8')
         except (UnicodeError,OSError):
             continue
         if '\0' in text or SECRET.search(text):
             continue
         for offset in range(0,len(text),640):
+            stats['chunks']+=1
             yield dict(kind='file',path=name,offset=offset,text=text[offset:offset+760])
-            count+=1
-            if count>=512:
-                return
+
+
+def terms(text):
+    return set(re.findall(r'[^\W_]+',text.lower()))
+
+
+def candidates(project,words,stats):
+    """Keep lexical hits and a stable sample across files for semantic retrieval."""
+    hits=[]
+    sample=[]
+    for i,r in enumerate(file_chunks(project,stats)):
+        text=r['text']
+        path=r['path']
+        score=len(words & terms(text))+.25*len(words & terms(path))
+        if score:
+            heapq.heappush(hits,(score,-i,r))
+            if len(hits)>192:
+                heapq.heappop(hits)
+        priority=hashlib.blake2s(f"{path}:{r['offset']}".encode(),digest_size=8).digest()
+        heapq.heappush(sample,(priority,-i,r))
+        if len(sample)>256:
+            heapq.heappop(sample)
+    chosen={i:r for _,i,r in sorted(hits,reverse=True)}
+    for _,i,r in sorted(sample,reverse=True):
+        if len(chosen)>=256:
+            break
+        chosen[i]=r
+    stats['ranked']=len(chosen)
+    return chosen.values()
 
 
 def search(state,project,query='',limit=5,files=False):
@@ -138,21 +183,20 @@ def search(state,project,query='',limit=5,files=False):
             'SELECT id,kind,updated,body FROM notes WHERE scope=? ORDER BY updated DESC',(key,))]
     if not query.strip():
         return dict(method='recent',results=rows[:limit])
+    words=terms(query)
+    stats={}
     if files:
         try:
-            rows.extend(file_chunks(project))
+            rows.extend(candidates(project,words,stats))
         except subprocess.SubprocessError as exc:
             raise ValueError('Unable to list files. Check Git access to the registered workspace.') from exc
     if not rows:
-        return dict(method='empty',results=[])
-    def terms(text):
-        return set(re.findall(r'[^\W_]+',text.lower()))
-    words=terms(query)
+        return dict(method='empty',results=[],scan=stats)
     docs=[r.get('path','')+' '+r['text'] for r in rows]
     lexical=[len(words & terms(d))/max(1,len(words)) for d in docs]
     import retrieval
     semantic=retrieval.similarity(query,docs)
     scores=[x+.55*y for x,y in zip(semantic,lexical)] if semantic is not None else lexical
     ranked=sorted(range(len(rows)),key=lambda i:-scores[i])
-    return dict(method='hybrid' if semantic is not None else 'keyword',
+    return dict(method='hybrid' if semantic is not None else 'keyword',scan=stats,
                 results=[rows[i] for i in ranked if scores[i]>=.28 or lexical[i]>0][:limit])

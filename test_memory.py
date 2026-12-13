@@ -68,6 +68,16 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(messages[-1]['content'],'continue')
         self.assertGreaterEqual(budget,128)
 
+    def test_file_beyond_old_chunk_limit(self):
+        (self.root/'first.py').write_text('a '*200000)
+        (self.root/'last.py').write_text('needle')
+        with patch('agent.git',side_effect=[str(self.root),'first.py\0last.py\0']),\
+                patch.object(retrieval,'similarity',return_value=None):
+            result=lai.recall('one','needle',files=True)
+        self.assertGreater(result['scan']['chunks'],512)
+        self.assertEqual(result['scan']['ranked'],256)
+        self.assertEqual(result['results'][0]['path'],'last.py')
+
     def test_accounting(self):
         body=dict(messages=[dict(role=r,content='private') for r in ['system','user','assistant','tool','user']],
                   tools=[dict(name='foo')],max_tokens=512)

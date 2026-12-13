@@ -1,5 +1,19 @@
-// Kilo owns the transcript. Only adjust handoff length for the LAI provider.
-export const LaiCompaction = async ({client}) => ({
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+
+// Keep raw paths and session IDs out of HTTP headers.
+const digest = value => createHash('sha256').update(value).digest('hex');
+export const LaiCompaction = async ({client, directory, worktree}) => ({
+  'chat.headers': async (input, output) => {
+    if (input.model?.providerID !== 'lai' || !input.sessionID) return;
+    output.headers['X-LAI-Kilo'] = '1';
+    output.headers['X-Kilo-Session-Id'] = digest(input.sessionID);
+    if ((input.agent?.name ?? input.agent) !== 'compaction') return;
+    try {
+      const root = realpathSync.native(worktree || directory).replaceAll('\\', '/');
+      output.headers['X-LAI-Handoff'] = digest(process.platform === 'win32' ? root.toLowerCase() : root);
+    } catch { /* An unresolved workspace cannot receive a checkpoint. */ }
+  },
   'experimental.session.compacting': async (input, output) => {
     const session = await client.session.get({path:{id:input.sessionID}}).catch(()=>null);
     if (session?.data?.model?.providerID !== 'lai') return;

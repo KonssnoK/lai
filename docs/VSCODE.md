@@ -90,7 +90,7 @@ The worker counts the formatted prompt, including tools, using llama.cpp and res
 
 During streamed requests, the dashboard shows processed prompt tokens and then generation speed. The gateway forwards SSE comments as keepalives while reading the prompt. Non-streamed calls report final usage when complete. The last completed speeds and five-minute averages are separate from live speeds.
 
-LAI keeps provider request bodies and response chunks in memory. The queue retains metadata including model, session tag, timings, token counts, status and finish reason. Provider rows have no trace or saved reply. Resend failed requests from Kilo. The IDE, model server diagnostics and delegated MCP tasks have their own storage and logs. Treat those as private. Selecting a local model routes those completions locally. Other Kilo services and separately enabled tools may still use the network.
+LAI keeps provider request bodies and response chunks in memory. The queue retains metadata including model, session tag, timings, token counts, status and finish reason. Provider rows have no trace or saved reply. The plugin marks Kilo compactions so LAI can save a short completed handoff in shared project memory. See [Kilo privacy and recovery](MEMORY.md#kilo-privacy-and-recovery) for exclusions, opt-out and deletion. Oversized Kilo requests can use marked tool excerpts. Resend failed requests from Kilo. The IDE, model server diagnostics and delegated MCP tasks have their own storage and logs. Treat those as private. Selecting a local model routes those completions locally. Other Kilo services and separately enabled tools may still use the network.
 
 ## API and verification
 

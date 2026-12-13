@@ -1,5 +1,6 @@
 """Optional offline MiniLM embeddings. Only explicit setup downloads weights."""
 from functools import lru_cache
+from collections import OrderedDict
 import hashlib
 from threading import Lock
 from engine import ROOT
@@ -9,6 +10,7 @@ REV='1110a243fdf4706b3f48f1d95db1a4f5529b4d41'
 FILES={'onnx/model_quint8_avx2.onnx':'b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21',
        'tokenizer.json':'cb202bfe2e3c98645018a6d12f182a434c9d3e02'}
 lock=Lock()
+vectors_by_digest=OrderedDict()
 
 
 def install():
@@ -43,17 +45,31 @@ def similarity(query,docs):
         import numpy as np
         with lock:
             tokenizer,session=encoder()
-            vectors=[]
             texts=[query,*docs]
-            for i in range(0,len(texts),16):
-                batch=tokenizer.encode_batch(texts[i:i+16])
+            keys=[hashlib.sha256(text.encode()).digest() for text in texts]
+            vectors={}
+            missing={}
+            for key,text in zip(keys,texts):
+                if key in vectors_by_digest:
+                    vectors[key]=vectors_by_digest[key]
+                    vectors_by_digest.move_to_end(key)
+                else:
+                    missing[key]=text
+            pending=list(missing)
+            for i in range(0,len(pending),16):
+                ids=pending[i:i+16]
+                batch=tokenizer.encode_batch([missing[k] for k in ids])
                 mask=np.array([b.attention_mask for b in batch],dtype=np.int64)
                 inputs=dict(input_ids=np.array([b.ids for b in batch],dtype=np.int64),
                             attention_mask=mask,token_type_ids=np.zeros_like(mask))
                 out=session.run(None,inputs)[0]
                 pooled=(out*mask[:,:,None]).sum(axis=1)
-                vectors.extend(pooled/np.maximum(np.linalg.norm(pooled,axis=1,keepdims=True),1e-8))
-            return np.array(vectors[1:])@vectors[0]
+                normalized=pooled/np.maximum(np.linalg.norm(pooled,axis=1,keepdims=True),1e-8)
+                for key,vector in zip(ids,normalized):
+                    vectors[key]=vectors_by_digest[key]=vector.copy()
+                    if len(vectors_by_digest)>1024:
+                        vectors_by_digest.popitem(last=False)
+            return np.array([vectors[k] for k in keys[1:]])@vectors[keys[0]]
     except Exception:
         return None  # The caller labels keyword-only results explicitly.
 

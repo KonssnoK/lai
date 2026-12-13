@@ -285,7 +285,9 @@ async function inspect(id,refresh=false){
     (t.missing_history?'<small>Earlier messages unavailable. Start a new chat.</small>':'')+
     line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':''))+
     (t.mode&&!t.workflow?line('Workspace access',esc(accessNames[t.mode])):'')+
-    (t.provider?line('IDE session',esc(t.session))+'<small>Message content stays with your IDE. Resend failed requests there.</small>':'')+
+    (t.provider?line('IDE session',esc(t.session))+'<small>Resend failed requests from your IDE.</small>':'')+
+    (t.checkpoint_project?line('Handoff saved',esc(t.checkpoint_project)+' · <a href="#memory">Memory</a>'):'')+
+    (t.checkpoint_skipped?'<small>Handoff skipped. It was empty, too long or potentially sensitive.</small>':'')+
     (t.context_usage?contextBreakdown(t.context_usage):'')+
     (t.compacted?'<small>Older context was compacted for inference.</small>':'')+
     (t.checkpoint_error?'<small>Project checkpoint could not be saved.</small>':'')+
@@ -338,6 +340,8 @@ function contextBreakdown(u){
   const reserved=u.text_tokens+u.image_reserve+u.output_reserve+u.margin;
   const names={instructions:'Instructions',tools:'Tool definitions',history:'Other history',latest_user:'Latest user message',tool_results:'Tool results'};
   return line('Context reserved',num(reserved)+' / '+num(u.window))+meter(100*reserved/u.window,reserved>u.window*.85?'orange':'blue')+
+    (u.tool_excerpts?line('Tool results shortened',num(u.tool_excerpts))+
+      '<small>Original reservation '+num(u.original_reserve)+' tokens. Full outputs remain in Kilo.</small>':'')+
     line('Formatted text',num(u.text_tokens))+line('Output allowance',num(u.output_reserve))+
     (u.image_reserve?line('Image allowance',num(u.image_reserve)):'')+line('Safety margin',num(u.margin))+
     '<details><summary>Estimated text tokens by source</summary>'+
@@ -352,7 +356,7 @@ async function findNotes(){
   try{
     const r=await request('recall',{project,query:$('noteQuery').value,limit:15,files:$('noteFiles').checked});
     if(version!==searchVersion)return;
-    $('noteMethod').textContent=cap(r.method);
+    $('noteMethod').textContent=cap(r.method)+(r.scan?.chunks!=null?' · '+num(r.scan.ranked)+' / '+num(r.scan.chunks)+' chunks ranked'+(r.scan.limited?' · scan limit reached':''):'');
     $('records').innerHTML=r.results.map(n=>'<div class="line"><strong>'+esc(n.path?n.path+' · '+n.offset:cap(n.kind))+'</strong>'+
       (n.id?'<small>'+when(n.updated)+'</small>':'')+'</div><p class="break">'+esc(n.text)+'</p>'+
       (n.id?'<button class="warn" data-note="'+esc(n.id)+'">Delete '+esc(n.kind)+'</button>':'')+'<div class="rule"></div>').join('')||empty('No matching records.');

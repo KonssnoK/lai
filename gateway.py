@@ -5,6 +5,7 @@ import io
 import hashlib
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
+import os
 import queue
 import secrets
 import select
@@ -133,8 +134,10 @@ def validate(data):
 
 
 class Exchange:
-    def __init__(self,body):
+    def __init__(self,body,kilo=False,handoff=None):
         self.body=body
+        self.kilo=kilo
+        self.handoff=handoff
         self.events=queue.Queue(256)
         self.closed=threading.Event()
         self.reserved=None
@@ -171,35 +174,79 @@ def context_usage(body,total):
                 output_reserve=body['max_tokens'],margin=128,window=min(CFG['max_context'],CFG['context_pool']))
 
 
+def measure(body):
+    images=image_count(body)
+    template=body
+    if images:
+        # Never tokenize base64. Reserve the projector's maximum per image.
+        messages=[dict(m,content='\n'.join(p.get('text','[image]') for p in m['content']))
+                  if isinstance(m.get('content'),list) else m for m in body['messages']]
+        template=dict(body,messages=messages)
+    formatted=engine.HTTP.post(engine.API+'/apply-template',json=template,headers=headers(),timeout=30)
+    if formatted.status_code==400:
+        raise ValueError('Model rejected the chat template or tools')
+    prompt=formatted.raise_for_status().json()['prompt']
+    tokens=engine.HTTP.post(engine.API+'/tokenize',headers=headers(),timeout=30,
+          json=dict(content=prompt,add_special=True,parse_special=True)).raise_for_status().json()['tokens']
+    usage=context_usage(template,len(tokens))
+    usage['image_reserve']=images*2048
+    return len(tokens)+body['max_tokens']+128+images*2048,usage
+
+
+def fit_kilo(body,required,usage):
+    """Retry oversized Kilo prompts with clearly marked tool excerpts only."""
+    original=required
+    for cap in (8192,1024):
+        messages=[]
+        count=0
+        for m in body['messages']:
+            text=m.get('content')
+            if m['role']=='tool' and isinstance(text,str) and len(text)>cap:
+                marker=f'\n[LAI omitted {len(text)-cap} characters. Read a smaller range to verify.]\n'
+                m=dict(m,content=text[:cap*3//4]+marker+text[-cap//4:])
+                count+=1
+            messages.append(m)
+        if not count:
+            continue
+        candidate=dict(body,messages=messages)
+        required,usage=measure(candidate)
+        usage.update(original_reserve=original,tool_excerpts=count)
+        if required<=usage['window']:
+            return candidate,required,usage
+    return body,required,usage
+
+
 def reserve(task):
     """Count the loaded model's formatted prompt, including tool definitions."""
     exchange=pending.get(task['id'])
     if not exchange:
         raise InterruptedError()
     if exchange.reserved is None:
-        body=exchange.body
-        images=image_count(body)
-        template=body
-        if images:
-            # Never tokenize base64. Reserve the projector's maximum per image.
-            messages=[dict(m,content='\n'.join(p.get('text','[image]') for p in m['content']))
-                      if isinstance(m.get('content'),list) else m for m in body['messages']]
-            template=dict(body,messages=messages)
-        formatted=engine.HTTP.post(engine.API+'/apply-template',json=template,headers=headers(),timeout=30)
-        if formatted.status_code==400:
-            raise ValueError('Model rejected the chat template or tools')
-        prompt=formatted.raise_for_status().json()['prompt']
-        tokens=engine.HTTP.post(engine.API+'/tokenize',headers=headers(),timeout=30,
-              json=dict(content=prompt,add_special=True,parse_special=True)).raise_for_status().json()['tokens']
-        required=len(tokens)+body['max_tokens']+128+images*2048
-        exchange.usage=context_usage(template,len(tokens))
-        exchange.usage['image_reserve']=images*2048
+        required,exchange.usage=measure(exchange.body)
+        if exchange.kilo and required>exchange.usage['window']:
+            exchange.body,required,exchange.usage=fit_kilo(exchange.body,required,exchange.usage)
         task['context_usage']=exchange.usage
         if required>min(CFG['max_context'],CFG['context_pool']):
             raise ValueError('Context full. Compact history or reduce output tokens.')
         exchange.reserved=max(1024,required)
     task['context']=exchange.reserved
     task['context_usage']=exchange.usage
+
+
+def handoff_project(digest):
+    if not digest:
+        return None
+    matches=[]
+    for name,spec in CFG['projects'].items():
+        try:
+            root=engine.project_root(spec)
+            path=root.as_posix().lower() if os.name=='nt' else root.as_posix()
+            if hashlib.sha256(path.encode()).hexdigest()==digest and (root/'.git').exists():
+                matches.append(name)
+        except (OSError,ValueError,RuntimeError,KeyError):
+            continue
+    if len(matches)==1 and CFG['projects'][matches[0]].get('kilo_checkpoints',True):
+        return matches[0]
 
 
 def run(task,folder,save):
@@ -210,6 +257,8 @@ def run(task,folder,save):
     body=exchange.body
     streamed=body.get('stream',False)
     finished=False
+    handoff=''
+    project=handoff_project(exchange.handoff)
     last=0
     deadline=time.monotonic()+CFG['timeout']
     with engine.HTTP.stream('POST',engine.API+'/v1/chat/completions',json=body,
@@ -251,12 +300,19 @@ def run(task,folder,save):
                 save(dict(task,live=dict(timing,at=time.time())))
                 last=time.monotonic()
             for choice in part.get('choices',[]):
+                if project:
+                    fragment=(choice.get('delta') or choice.get('message') or {}).get('content')
+                    if isinstance(fragment,str):
+                        handoff=(handoff+fragment)[:1601]
                 if choice.get('finish_reason'):
                     finished=True
                     task['finish_reason']=choice['finish_reason']
             exchange.send('chunk',part)
     if not finished:
         raise RuntimeError('Incomplete model response')
+    if project and task['finish_reason']=='stop' and not exchange.closed.is_set():
+        import memory
+        memory.save_handoff(folder.parent,task,project,handoff)
     # Keep one slot briefly for a follow-up. Delegate calls release it immediately.
     hold_until=0 if task['finish_reason']=='tool_calls' else time.monotonic()+CFG.get('interactive_hold_seconds',15)
     task.update(status='passed',summary='IDE · '+task['finish_reason'])
@@ -323,7 +379,8 @@ class Handler(BaseHTTPRequestHandler):
             body,effort=validate(data)
         except (ValueError,TypeError,RecursionError):
             return self.error(400,'Invalid model, messages, tools, reasoning effort or token limit')
-        exchange=Exchange(body)
+        kilo=self.headers.get('X-LAI-Kilo')=='1'
+        exchange=Exchange(body,kilo,self.headers.get('X-LAI-Handoff') if kilo else None)
         tag=self.headers.get('X-Session-Id') or self.headers.get('X-Kilo-Session-Id') or data.get('user')
         if not isinstance(tag,str) or not tag:
             tag=json.dumps(next((m for m in body['messages'] if m['role']=='user'),body['messages'][0]),sort_keys=True)
