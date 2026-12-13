@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
+from statistics import median
 from pathlib import Path
 import re
 import subprocess as sp
@@ -9,6 +10,7 @@ import uuid
 import os
 import psutil
 import creative
+import delivery
 import toolbox
 import workspace
 import assets
@@ -89,6 +91,7 @@ def options() -> dict:
     refresh_settings()
     return {**{k:list(CFG[k]) for k in ('projects','models','roles')},
             'tools':toolbox.catalog(),
+            'project_limits':{k:assets.limits(v) for k,v in CFG['projects'].items()},
             'workspace_modes':list(workspace.MODES),
             'project_tools':{p:toolbox.project_tools(spec) for p,spec in CFG['projects'].items()},
             'workflows':{p:list(spec.get('workflows',{})) for p,spec in CFG['projects'].items()},
@@ -104,8 +107,8 @@ def options() -> dict:
 @mcp.tool()
 def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None,
            context:int|None=None,workflow:str|None=None,inputs:list[str]|None=None,
-           parameters:dict|None=None,shared:str='',reasoning_effort:str='off',tools:list[str]|None=None,
-           mode:str='worktree') -> str:
+           parameters:dict|list[dict]|None=None,shared:str='',reasoning_effort:str='off',tools:list[str]|None=None,
+           mode:str='worktree',priority:int=0,plan_source:str|None=None) -> str:
     """Queue a registered project. Choose worktree (HEAD), read_only or workspace_write (live, approval required)."""
     refresh_settings()
     model = model or CFG['default_model']
@@ -117,7 +120,18 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
     if workflow is not None and (role!='creative' or not workflow or expected_summary is not None or
             workflow not in CFG['projects'][project].get('workflows',{})):
         raise ValueError('Workflow is not approved for this role and project')
+    if plan_source is not None:
+        source=read(folder(plan_source)/'task.json',{})
+        if (not workflow or source.get('project')!=project or not source.get('render_plan') or
+                source.get('status')!='passed'):
+            raise ValueError('Expected a passed render plan from this project')
+        parameters=read(folder(plan_source)/'render.json')
+        if not isinstance(parameters,list):
+            raise ValueError('Missing render plan')
     spec=CFG['projects'][project]
+    caps=assets.limits(spec)
+    if type(priority)!=int or not -10<=priority<=10:
+        raise ValueError('Priority must be -10 to 10')
     tools=toolbox.validate(tools,spec)
     workspace.validate(mode,tools)
     if workflow and mode!='worktree':
@@ -128,22 +142,22 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
         raise ValueError('Invalid shared brief')
     if inputs is None:
         inputs=[]
-    if not isinstance(inputs,list) or len(inputs)>32 or not all(isinstance(n,str) for n in inputs):
-        raise ValueError('Expected up to 32 input paths')
+    if not isinstance(inputs,list) or len(inputs)>caps['inputs'] or not all(isinstance(n,str) for n in inputs):
+        raise ValueError('Invalid inputs or project input limit exceeded')
     if workflow:
         if inputs or shared:
             raise ValueError('Use workflow parameters for inputs')
-        creative.graph(spec,workflow,parameters)
+        creative.passes(spec,workflow,parameters,creative.plan_sources(source,folder(plan_source)) if plan_source else None)
     elif parameters is not None:
         raise ValueError('Parameters require a workflow')
-    elif sum(assets.mounted(spec,n).stat().st_size for n in inputs)>assets.LIMIT:
+    elif sum(assets.mounted(spec,n).stat().st_size for n in inputs)>caps['input_mib']<<20:
         raise ValueError('Input budget exhausted')
     if CFG['models'][model].get('mmproj') and sum(
-            Path(n).suffix.lower() in assets.IMAGE for n in set(inputs))>6:
-        raise ValueError('Vision supports up to six views')
+            Path(n).suffix.lower() in assets.IMAGE for n in set(inputs))>caps['views']:
+        raise ValueError('Project view limit exceeded')
     context = context_for(role,context) if not workflow else 0
     return enqueue(project,goal,role,model,context,reasoning_effort=reasoning_effort,inputs=inputs,parameters=parameters,
-                   shared=shared,workflow=workflow,expected_summary=expected_summary,tools=tools,mode=mode)
+                   shared=shared,workflow=workflow,expected_summary=expected_summary,tools=tools,mode=mode,priority=priority,plan_source=plan_source)
 
 
 def history(parent_id):
@@ -291,7 +305,13 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
                       t['project'] if t.get('mode') else None,t.get('mode'),mcp_chat=t.get('mcp_chat',False))
     return submit(t['project'],t['goal'],t['role'],model or t['model'],t.get('expected_summary'),
                   t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
-                  t.get('mode','worktree'))
+                  t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'))
+
+
+@mcp.tool()
+def request_delivery(task_id:str,kind:str,index:int=0) -> str:
+    """Ask the dashboard owner to pick from a completed PNG by artifact index or approve install. No automatic decision."""
+    return delivery.request(task_id,kind,index)
 
 
 @mcp.tool()
@@ -310,6 +330,27 @@ def profile(mode:str) -> str:
         raise ValueError('Unknown profile')
     write(S/'profile.json',mode)
     return mode
+
+
+def order(rows):
+    return sorted(rows,key=lambda t:(-t.get('priority',0),t['created']))
+
+
+def lane_estimates(rows,now):
+    lanes={}
+    for name in ('render','inference'):
+        group=[t for t in rows if bool(t.get('workflow'))==(name=='render')]
+        samples=[t['seconds'] for t in group if t['status']=='passed' and t.get('seconds')][-20:]
+        pending=[t for t in group if t['status'] in ('running','queued')]
+        seconds=0
+        if pending:
+            seconds=None
+            if samples:
+                estimate=median(samples)
+                work=[max(1,estimate-(now-t['start'])) if t['status']=='running' else estimate for t in pending]
+                seconds=round(max(max(work),sum(work)/(1 if name=='render' else CFG['slots'])))
+        lanes[name]=dict(jobs=len(pending),eta_seconds=seconds,samples=len(samples))
+    return lanes
 
 
 @mcp.tool()
@@ -332,7 +373,7 @@ def metrics() -> dict:
     return dict(hardware=hardware(),engine=server,profile=read(S/'profile.json','auto'),throughput=throughput,
                 paired_usage=aggregate(S),synthetic_usage=aggregate(S/'paired'),
                 active=[(t['id'],t['role'],round(time.time()-t['start'])) for t in rows if t['status']=='running'],
-                queued=[t['id'] for t in rows if t['status']=='queued'],
+                lanes=lane_estimates(rows,now),queued=[t['id'] for t in order(rows) if t['status']=='queued'],
                 passed=passed,escalated=len(done)-passed,
                 pass_rate=passed/len(done) if done else None,
                 failure_rate=1-passed/len(done) if done else None,
@@ -453,7 +494,7 @@ def load_for_task(engine,t,key,reason):
 
 def worker():
     engine = Engine()
-    with FileLock(S/'worker.lock',timeout=0),ThreadPoolExecutor(max(8,CFG['slots'])) as pool:
+    with FileLock(S/'worker.lock',timeout=0),ThreadPoolExecutor(max(8,CFG['slots']+1)) as pool:
         for t in tasks():
             if t['status']=='running':
                 fail(t,RuntimeError('Worker interrupted'))
@@ -484,23 +525,25 @@ def worker():
                                           reserved_context=sum(busy.values()),pool=CFG['context_pool']))
                 revision=signal.stat().st_mtime_ns
                 blocked=None
-                for t in tasks():
+                for t in order(tasks()):
                     if t['status']!='queued':
                         continue
                     if (folder(t['id'])/'cancel').exists():
                         fail(t,InterruptedError())
                         save(t)
                         continue
-                    if blocked:
-                        waiting(t,'Waiting behind an earlier task')
-                        continue
-                    if len(busy)>=CFG['slots'] or 0 in busy.values():
-                        waiting(t,'Waiting for ComfyUI workflow' if 0 in busy.values() else 'All agent slots occupied')
+                    rendering=0 in busy.values()
+                    inferring=sum(bool(v) for v in busy.values())
+                    if not t.get('workflow') and (blocked or inferring>=CFG['slots']):
+                        waiting(t,blocked or 'All agent slots occupied')
                         continue
                     try:
                         if t.get('workflow'):
-                            if busy:
-                                blocked='Waiting for active agents to finish'
+                            if rendering:
+                                waiting(t,'Waiting for the render lane')
+                                continue
+                            if inferring and engine.key[1]=='gpu':
+                                blocked='Yielding GPU to ComfyUI after current requests'
                                 waiting(t,blocked)
                                 continue
                             if engine.key and engine.key[1]=='gpu':
@@ -514,21 +557,21 @@ def worker():
                             t.update(status='running',start=time.time(),device='comfyui',allocation_reason='Approved workflow, GPU training lock absent')
                             save(t)
                             busy[pool.submit(run,t)] = 0
-                            break
+                            continue
                         t['context'] = context_for(t['role'],t.get('context'))
                         if sum(busy.values())+t['context']>CFG['context_pool']:
                             blocked='Waiting for free context tokens'
                             waiting(t,blocked)
                             continue
                         if engine.key and engine.key[0]!=t['model']:
-                            if busy:
+                            if inferring:
                                 blocked='Waiting for active agents before switching models'
                                 waiting(t,blocked)
                                 continue
                             engine.stop()
-                        device,reason=device_choice(t['model'],mode,engine.key)
+                        device,reason=('cpu','GPU reserved for active render') if rendering else device_choice(t['model'],mode,engine.key)
                         key = (t['model'],device)
-                        if busy and engine.key!=key:
+                        if inferring and engine.key!=key:
                             blocked='Waiting for active agents before switching devices'
                             waiting(t,blocked)
                             continue

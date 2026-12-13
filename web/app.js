@@ -68,6 +68,7 @@ function overview(){
   $('engine').innerHTML=line('Model loaded',current?model(current[0]):badge('idle'))+
     line('Default model',model(cfg.default_model))+line('Device',esc(current?.[1]?.toUpperCase()||'Standby'))+
     '<div class="rule"></div>'+line('Context reserved',num(tokens)+' / '+num(cfg.context_pool))+meter(100*tokens/cfg.context_pool)+
+    Object.entries(m.lanes||{}).map(([name,v])=>line(cap(name)+' ETA',v.eta_seconds==null?'No history':sec(v.eta_seconds))).join('')+
     line('Last prompt',num(m.latest_timings.prompt_per_second,1)+' tok/s')+line('Last generation',num(m.latest_timings.predicted_per_second,1)+' tok/s');
   const speeds=m.history.map(x=>x.rate);
   $('speed').innerHTML='<div><small>Validated per minute</small><div class="number">'+num(speeds.at(-1),2)+'</div></div>'+chart(speeds,'mint','speedPlot',Math.max(1,...speeds))+'<div>'+line('Local tokens/s',num(m.throughput.local_tokens_per_second,2))+line('Generated/s',num(m.throughput.generated_per_second,2))+'</div>';
@@ -209,16 +210,21 @@ async function openReview(id){
     const warning=item.kind==='host_python'||item.kind.startsWith('mcp_')?
       'Runs on this PC with your account permissions. It can access files, credentials and the network.':
       ['web_search','fetch_page'].includes(item.kind)?'Sends the displayed request to an external service.':
+      item.kind==='install'?'Overwrites the listed game files and runs the displayed host commands with your account permissions.':
+      item.kind==='pick'?'Your selection will be recorded locally for the project owner.':
+      item.kind==='render_plan'?'Sends the listed passes to local ComfyUI.':
       item.kind==='live_edit'?'Writes these files directly to your working directory. Changes remain unstaged.':
       item.kind==='edit'?'Writes this file in a detached worktree.':'Executes in an offline Docker container.';
     $('approvalBody').innerHTML='<h3>'+esc(item.kind)+' · '+esc(item.project)+' · '+model(item.model)+'</h3>'+
       '<p class="break">'+esc(item.goal)+'</p><p class="warnText">'+esc(warning)+'</p>'+
+      (item.kind==='pick'?'<a target="_blank" rel="noopener" href="/artifact/'+item.task_id+'/'+args.index+'">Download full sheet</a><img style="display:block;max-width:100%" src="/preview/'+item.task_id+'/'+args.index+'"><label>Your pick<input id="pickChoice" maxlength="500"></label>':'')+
       '<pre>'+esc(details)+'</pre><small>Expires '+when(item.expires)+' · '+esc(item.task_id)+'</small>'+
       '<div class="actions"><button id="decline" class="warn">Deny</button><button id="approve" class="primary">Allow once</button></div>';
+    if(item.kind==='pick')$('approve').textContent='Record pick';
     for(const key of ['decline','approve'])$(key).onclick=()=>perform(async()=>{
       const allow=key==='approve';
-      if(allow&&(item.kind==='host_python'||item.kind.startsWith('mcp_'))&&!confirm('Run this exact command with your user permissions on the host?'))return;
-      const result=await request('review',{task_id:item.task_id,request_id:item.id,allow});
+      if(allow&&(item.kind==='install'||item.kind==='host_python'||item.kind.startsWith('mcp_'))&&!confirm('Run this exact command with your user permissions on the host?'))return;
+      const result=await request('review',{task_id:item.task_id,request_id:item.id,allow,choice:$('pickChoice')?.value});
       $('review').close();toast(result);
     },$(key));
   }
@@ -264,6 +270,11 @@ async function inspect(id,refresh=false){
     (t.missing_history?'<small>Earlier messages unavailable. Start a new chat.</small>':'')+
     line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':''))+
     (t.mode&&!t.workflow?line('Workspace access',esc(accessNames[t.mode])):'')+
+    line('Priority',num(t.priority||0))+
+    (t.pass_count?line('Render pass',t.pass_number+' / '+t.pass_count):'')+
+    (t.render_plan?line('Render plan','Ready to submit by task ID'):'')+
+    (t.picks||[]).map(p=>line('Recorded pick',esc(p.choice))).join('')+
+    (t.reviews||[]).filter(r=>r.installed).map(r=>line('Installed files',num(r.installed.length))+line('Command exits',esc(r.exits.join(', ')))).join('')+
     timing(t)+
     (t.approval?'<button data-review="">Review pending actions</button>':'')+
     (t.reviews||[]).map(r=>line(r.kind,esc(r.outcome)+' · '+when(r.time))).join('')+
@@ -289,9 +300,10 @@ async function inspect(id,refresh=false){
         picker.onchange();
       }
     }
-    $('files').innerHTML=t.artifacts.map((path,i)=>'<a download href="/artifact/'+id+'/'+i+'">'+
-      (path.endsWith('.png')?'<img loading="lazy" alt="Output preview" src="/preview/'+id+'/'+i+'"><br>':'')+
-      '↓ Download '+esc(path.split(/[\\/]/).at(-1))+'</a>').join('');
+    const deliver=t.status==='passed'&&t.artifact_info&&t.mode!=='read_only';
+    $('files').innerHTML=(deliver&&t.install_available?'<button data-deliver="install">Review install</button>':'')+t.artifacts.map((path,i)=>'<a download href="/artifact/'+id+'/'+i+'">'+
+      (path.endsWith('.png')?'<img loading="lazy" width="160" style="object-fit:contain" height="120" alt="Output preview" src="/preview/'+id+'/'+i+'"><br>':'')+
+      '↓ Download '+esc(path.split(/[\\/]/).at(-1))+'</a>'+(deliver&&path.endsWith('.png')?'<button data-deliver="pick" data-index="'+i+'">Request pick</button>':'')).join('');
     $('inspect').scrollTop=0;
   }
 }
@@ -309,6 +321,10 @@ async function render(){
   const e=data.engine;
   const msg=!e||e.stale?'Waiting for the worker heartbeat.':!e.settings?'Older worker detected. Restart existing LAI clients to activate context settings and workflows.':'';
   $('notice').textContent=msg;$('notice').hidden=!msg;
+  $('standalone').hidden=!data.standalone?.length;
+  $('standalone').textContent=(data.standalone||[]).map(j=>j.name+' running outside the queue · '+sec(data.now-j.start)).join(' / ');
+  $('visionReports').innerHTML=table(['Model','Suite','Correct','Time','Finished'],(data.vision_reports||[]).map(r=>
+    '<tr><td>'+model(r.model)+'</td><td>'+(r.detail?'Fine detail':'Basic')+'</td><td>'+num(r.correct)+' / '+num(r.total)+'</td><td>'+sec(r.seconds)+'</td><td>'+when(r.time)+'</td></tr>'));
   $('updated').textContent='Updated '+new Date(data.now*1000).toLocaleTimeString();
   const pending=data.pending||[];
   $('reviewBanner').hidden=!pending.length;
@@ -548,12 +564,14 @@ job.workflow.onchange=()=>{
   const mounts=data.options.mounts?.[project]||[],slots=data.options.parameters?.[project]?.[flow]||{};
   $('inferenceFields').hidden=!!flow;
   $('taskToolDetails').hidden=!!flow;
+  $('planLabel').hidden=!flow;
+  job.plan_source.value='';
   $('jobMode').hidden=!!flow||!data.options.workspace_modes;
   $('effortLabel').hidden=!!flow;
   setEffort(job.reasoning_effort,flow?'':job.model.value);
   $('mountLabel').hidden=!!flow||!mounts.length;
   job.inputs.placeholder=mounts.map(m=>'@'+m+'/file').join('\n');
-  $('slotLabel').hidden=!Object.keys(slots).length;
+  $('slotLabel').hidden=!flow;
   job.parameters.value='';
   $('slotHint').textContent=Object.entries(slots).map(([k,s])=>k+' ('+s.type+')').join(', ');
 };
@@ -562,6 +580,9 @@ $('job').onsubmit=e=>{
   perform(async()=>{
     const args=Object.fromEntries(new FormData(e.target));
     args.workflow=args.workflow||null;
+    args.priority=Number(args.priority);
+    if(!args.priority)delete args.priority;
+    if(!args.workflow||!args.plan_source)delete args.plan_source;
     if(args.workflow||!args.mode||args.mode==='worktree')delete args.mode;
     const tools=chosenTools('taskTools');
     if(!args.workflow&&tools.length)args.tools=tools;
@@ -588,6 +609,11 @@ document.addEventListener('click',e=>{
   const row=e.target.closest('tr[data-id]'),id=e.target.id;
   if(e.target.closest('a,input'))return;
   if(e.target.hasAttribute('data-review'))return perform(()=>openReview(e.target.dataset.review),e.target);
+  if(e.target.dataset.deliver)return perform(async()=>{
+    await request('delivery',{task_id:selected,kind:e.target.dataset.deliver,index:Number(e.target.dataset.index||0)});
+    const item=(await request('pending',{})).find(r=>r.task_id===selected);
+    if(item)await openReview(item.id);
+  },e.target);
   if(e.target.dataset.bulk)return perform(()=>batch(e.target),e.target);
   if(e.target.dataset.chatAction)return perform(()=>chatAction(e.target),e.target);
   if(e.target.dataset.details)return perform(()=>inspect(e.target.dataset.details));

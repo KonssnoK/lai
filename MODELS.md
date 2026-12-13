@@ -9,6 +9,19 @@ Windows 11 build 26300, Ryzen 9 9950X3D, 16 physical cores, RTX 5080 with 16303 
 
 Different harnesses, task revisions, contexts and thinking budgets preclude a direct ranking. Terminal results are proxies for agentic use. The local suite checks JSON tool requests and observed edits. There is no matched native function-calling score across all four candidates. [OpenCode](https://opencode.ai/docs/build/plugins/server) supports session permission hooks. The prototype instead uses the MCP SDK with a narrow action loop, allowing only registered paths and preconfigured validation commands. No arbitrary shell, recursive delegation or cloud fallback is exposed.
 
+## Fine-detail checks
+
+Qwen4 OpenUncensored vision on CPU, 24 threads, 2026-12-13. Each synthetic pair used 4x magnification. One changed case and one control per check. The model scored 6/8 in 54.93 seconds after a 7.91-second load (8.74 checks/minute).
+
+| Check | Correct | Observation |
+| --- | --- | --- |
+| 2 px fleck | 2/2 | Detected the mark |
+| Double eyelid line | 2/2 | One answer lacked usable confidence |
+| 5% longer line | 1/2 | Missed the increase at 0.99 confidence |
+| CIE76 difference above 3.5 | 1/2 | Missed the larger shift at 1.00 confidence |
+
+These are synthetic comparisons. Use deterministic size and colour measurements and retain human review. No labelled adult-art sample was included. See [benchmark manifests and calibration](docs/PIPELINES.md#measuring-visual-review).
+
 ## OpenUncensored adapter
 
 The default for new chats and tasks is Qwen4 35B OpenUncensored (`qwen4-lora`). Select `qwen4-lora-vision` explicitly for image review. Earlier coding benchmarks below used stock Qwen4.

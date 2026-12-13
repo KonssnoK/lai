@@ -7,6 +7,7 @@ import uuid
 from PIL import Image, ImageDraw
 
 import assets
+import vision_detail
 import engine
 
 
@@ -32,7 +33,7 @@ def cases(folder):
     yield 'control',prompt,[original,original],'none'
 
 
-def measure(model,folder):
+def measure(model,folder,detail=False,manifest=None):
     engine.S=folder/model
     engine.S.mkdir()
     server=engine.Engine()
@@ -41,8 +42,12 @@ def measure(model,folder):
         server.load(model,'cpu')
         load=time.perf_counter()-start
         rows=[]
-        for name,prompt,images,expected in cases(engine.S):
-            content=[dict(type='text',text=prompt+' Return JSON with one string field "answer".'),*images]
+        suite=vision_detail.cases(engine.S,manifest) if detail else cases(engine.S)
+        for name,prompt,images,expected in suite:
+            schema=' Return JSON with a short string "answer" and numeric "confidence" from 0 to 1.' if detail else ' Return JSON with one string field "answer".'
+            if detail and expected in ('yes','no'):
+                schema+=' Answer yes or no.'
+            content=[dict(type='text',text=prompt+schema),*images]
             start=time.perf_counter()
             raw,usage,_=engine.infer([dict(role='user',content=content)],64,180)
             seconds=time.perf_counter()-start
@@ -50,13 +55,20 @@ def measure(model,folder):
                 answer=json.loads(raw)['answer'].strip().lower()
             except (ValueError,TypeError,KeyError,AttributeError):
                 answer=None
-            rows.append(dict(case=name,answer=answer,expected=expected,correct=answer==expected,
+            confidence=None
+            if detail and answer:
+                value=json.loads(raw).get('confidence')
+                if type(value) in (float,int) and 0<=value<=1:
+                    confidence=value
+            rows.append(dict(confidence=confidence,case=name,answer=answer,expected=expected,correct=answer==expected,
                              seconds=round(seconds,3),generated=usage['completion_tokens']))
             print(model,rows[-1],flush=True)
         elapsed=sum(r['seconds'] for r in rows)
         result=dict(model=model,device='cpu',threads=engine.CFG['threads'],load_seconds=round(load,3),
                     correct=sum(r['correct'] for r in rows),total=len(rows),seconds=round(elapsed,3),
                     checks_per_minute=round(60*len(rows)/elapsed,2),cases=rows)
+        if detail:
+            result['calibration']=vision_detail.calibration(rows)
         (engine.S/'result.json').write_text(json.dumps(result,indent=2),encoding='utf8')
         print({k:v for k,v in result.items() if k!='cases'},flush=True)
     finally:
@@ -66,7 +78,10 @@ def measure(model,folder):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('models',nargs='*',default=['vision','qwen4-vision'])
-    models=parser.parse_args().models
+    parser.add_argument('--detail',action='store_true')
+    parser.add_argument('--manifest',type=engine.Path)
+    args=parser.parse_args()
+    models=args.models
     if any(m not in ('vision','qwen4-vision','qwen4-lora-vision') for m in models):
         parser.error('Choose vision, qwen4-vision or qwen4-lora-vision')
     folder=engine.S/'vision-bench'/uuid.uuid4().hex
@@ -75,7 +90,7 @@ def main():
     engine.CFG.update(port=18191,slots=1,context_pool=16384,max_context=16384)
     engine.API='http://127.0.0.1:18191'
     for model in models:
-        measure(model,folder)
+        measure(model,folder,args.detail or bool(args.manifest),args.manifest)
 
 
 if __name__=='__main__':

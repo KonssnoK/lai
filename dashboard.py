@@ -14,12 +14,14 @@ import threading
 import time
 from urllib.parse import urlsplit
 import httpx
+import psutil
 
 from filelock import FileLock, Timeout
 
 import bench_report
 import lai
 import permissions
+import delivery
 from engine import CFG, ROOT, S, tuning, validate_tuning
 
 WEB=ROOT/'web'
@@ -94,6 +96,8 @@ def bulk(operation,ids,scope,confirmation=None):
             path=lai.folder(uid)
             if path.resolve()!=S.resolve()/uid or path.is_symlink() or (path/'task.json').is_symlink():
                 raise ValueError('Unsafe task location')
+        if any(by_id[uid].get('installing') for uid in selected):
+            raise ValueError('Wait for installation to finish')
         active={uid for uid in selected if by_id[uid]['status'] in ('queued','running')}
         if operation=='stop':
             for uid in active:
@@ -131,8 +135,43 @@ def bulk(operation,ids,scope,confirmation=None):
         return dict(affected=ordered)
 
 
+def standalone():
+    jobs=[]
+    scripts={'vision_bench.py':'Vision benchmark','repo_bench.py':'Repository benchmark',
+             'bench.py':'Model benchmark','pool_smoke.py':'Pool smoke test','art_smoke.py':'Art smoke test'}
+    for proc in psutil.process_iter(['name']):
+        if proc.info['name']!='python.exe':
+            continue
+        try:
+            if Path(proc.exe()).parent==ROOT/'.venv/Scripts':
+                continue  # Windows venv launcher, not the Python child.
+            args=[s for s in proc.cmdline()[1:] if not s.startswith('-')]
+            if not args or Path(args[0]).name not in scripts:
+                continue
+            script=(Path(proc.cwd())/args[0]).resolve()
+            if script.parent==ROOT:
+                jobs.append(dict(name=scripts[script.name],start=proc.create_time()))
+        except (psutil.Error,OSError,ValueError):
+            continue
+    return jobs
+
+
+def vision_reports():
+    reports=[]
+    for p in (S/'vision-bench').glob('*/*/result.json'):
+        try:
+            row=lai.read(p)
+            reports.append(dict(model=row['model'],correct=row['correct'],total=row['total'],
+                                detail='calibration' in row,time=p.stat().st_mtime,seconds=row['seconds']))
+        except (OSError,ValueError,TypeError,KeyError):
+            continue
+    return sorted(reports,key=lambda r:-r['time'])[:10]
+
+
 def snapshot():
     data=lai.metrics()
+    data['standalone']=standalone()
+    data['vision_reports']=vision_reports()
     data['now']=time.time()
     data['options']=lai.options()
     data['settings']=tuning()
@@ -144,18 +183,23 @@ def snapshot():
     rows=lai.tasks()
     roots=lai.chat_index(rows)
     archived={root for root in set(roots.values()) if (lai.folder(root)/'archived').exists()}
-    data['pending']=[t['id'] for t in rows if t.get('approval') and t['status']=='running']
+    data['pending']=[t['id'] for t in rows if t.get('approval',{}).get('expires',0)>time.time() and t['status'] in ('passed','running')]
     data['tasks']=[dict({k:t.get(k) for k in keys},chat=roots.get(t['id']),
                         archived=roots.get(t['id']) in archived) for t in reversed(rows)]
     return data
 
 
 def action(name,params):
+    if name=='delivery':
+        return delivery.request(params['task_id'],params['kind'],params.get('index',0))
     if name=='review':
+        task=lai.read(lai.folder(params['task_id'])/'task.json',{})
+        if task.get('status')=='passed':
+            return delivery.decide(params['task_id'],params['request_id'],params['allow'],params.get('choice'))
         return permissions.decide(lai.folder(params['task_id']),params['request_id'],params['allow'])
     if name=='pending':
         return [dict(task_id=t['id'],project=t['project'],goal=t['goal'],model=t['model'],**t['approval'])
-                for t in lai.tasks() if t.get('approval') and t['status']=='running']
+                for t in lai.tasks() if t.get('approval',{}).get('expires',0)>time.time() and t['status'] in ('passed','running')]
     if name=='bulk':
         return bulk(**params)
     if name=='chats':
@@ -194,6 +238,7 @@ def action(name,params):
         if not record:
             raise ValueError('Unknown task')
         t=lai.summarize(record)
+        t['install_available']=bool(CFG['projects'].get(t['project'],{}).get('install'))
         t.update(goal=record['goal'],created=record['created'],start=record.get('start'),now=time.time())
         if t.get('direct'):
             if t['status']=='passed':
@@ -217,7 +262,7 @@ def artifact(uid,index):
     parent=lai.folder(uid)
     path=Path(lai.result(uid)['artifacts'][index])
     if (path.parent!=parent or path.is_symlink() or parent.is_symlink() or
-            not re.fullmatch(r'change\.patch|output-[0-7]\.png',path.name) or
+            not re.fullmatch(r'change\.patch|output-\d{1,4}\.png',path.name) or
             path.resolve().parent!=parent.resolve() or path.stat().st_size>64*1024**2):
         raise ValueError('Invalid artifact')
     return path
@@ -302,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(self.server.data or {},code=200 if self.server.data else 503)
         if path=='/api/benchmarks':
             return self.send(comparisons())
-        match=re.fullmatch(r'/(?:artifact|preview)/([0-9a-f]{32})/([0-8])',path)
+        match=re.fullmatch(r'/(?:artifact|preview)/([0-9a-f]{32})/(\d{1,4})',path)
         if match:
             try:
                 p=artifact(match[1],int(match[2]))

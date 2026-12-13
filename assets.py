@@ -3,6 +3,7 @@ import base64
 import fnmatch
 import hashlib
 import io
+import json
 from pathlib import Path
 import re
 import tarfile
@@ -14,6 +15,14 @@ from engine import project_root
 IMAGE={'.png','.jpg','.jpeg','.webp'}
 TEXT={'.py','.txt','.md','.json','.csv','.tsv','.rpy'}
 LIMIT=64*1024**2
+
+
+def limits(project):
+    defaults=dict(inputs=32,outputs=8,views=6,input_mib=64,output_mib=64)
+    values={**defaults,**project.get('limits',{})}
+    if values.keys()!=defaults.keys() or any(type(n)!=int or not 1<=n<=1024 for n in values.values()):
+        raise ValueError('Project limits must be known integer fields from 1 to 1024')
+    return values
 
 
 def relative(name):
@@ -50,7 +59,8 @@ def attach(project,folder,name):
     target=folder/'inputs'/name
     if not target.is_file():
         used=sum(f.stat().st_size for f in (folder/'inputs').rglob('*') if f.is_file())
-        if used+p.stat().st_size>LIMIT:
+        caps=limits(project)
+        if sum(1 for f in (folder/'inputs').rglob('*') if f.is_file())>=caps['inputs'] or used+p.stat().st_size>caps['input_mib']<<20:
             raise ValueError('Input budget exhausted')
         target.parent.mkdir(parents=True,exist_ok=True)
         with target.open('xb') as f:
@@ -95,17 +105,30 @@ def verdict(obj):
     return {k:obj[k] for k in ('pass','defects','confidence')}
 
 
-def unpack_images(blob,folder):
+def unpack_images(blob,folder,project=None):
     """Read only flat PNG files from the sandbox. Never extract archive paths."""
     outputs=[]
-    with tarfile.open(fileobj=io.BytesIO(blob),mode='r:') as archive:
+    caps=limits(project or {})
+    budget=caps['output_mib']<<20
+    stream=io.BytesIO(blob) if isinstance(blob,(bytes,bytearray)) else blob
+    with tarfile.open(fileobj=stream,mode='r:') as archive:
         for entry in archive:
             if entry.isdir() and entry.name in ('.','./'):
                 continue
             name=entry.name.removeprefix('./')
+            if name=='render.json' and project and project.get('workflows'):
+                if not entry.isfile() or entry.sparse or not 0<entry.size<=65536:
+                    raise ValueError('Invalid render manifest')
+                plan=json.loads(archive.extractfile(entry).read())
+                if not isinstance(plan,list):
+                    raise ValueError('Expected list of render passes')
+                with (folder/name).open('x',encoding='utf8') as f:
+                    json.dump(plan,f)
+                continue
             if (not entry.isfile() or not re.fullmatch(r'[\w-]{1,100}\.png',name)
-                    or len(outputs)>=8 or not 0<entry.size<=LIMIT or entry.sparse):
-                raise ValueError('Expected up to eight flat PNG files')
+                    or len(outputs)>=caps['outputs'] or not 0<entry.size<=min(budget,LIMIT) or entry.sparse):
+                raise ValueError('Invalid PNG archive or project limit exceeded')
+            budget-=entry.size
             relative(name)
             content=archive.extractfile(entry).read()
             with Image.open(io.BytesIO(content),formats=['PNG']) as im:

@@ -57,6 +57,25 @@ def check(folder,root,files,project,remaining):
         shutil.copyfile(src,dest)
     results = []
     export=project.get('export_png',False)
+    caps=assets.limits(project)
+    ceiling=(caps['output_mib']+4)<<20
+    mounts=[]
+    for alias,spec in project.get('code_mounts',{}).items():
+        src=project_root(spec)
+        if not re.fullmatch(r'[a-zA-Z0-9_-]+',alias) or not src.is_dir():
+            raise ValueError('Invalid code mount')
+        code=Path(tempfile.mkdtemp(dir=folder,prefix='code-'+alias+'-'))
+        size=0
+        for file in src.rglob('*.py'):
+            name=file.relative_to(src).as_posix()
+            if matches(name,spec['files']) and workspace.regular(src,name):
+                size+=file.stat().st_size
+                if size>assets.LIMIT:
+                    raise ValueError('Code mount exceeds 64 MiB')
+                dest=code/name
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(file,dest)
+        mounts.extend(['--mount',f'type=bind,src={code},dst=/code/{alias},readonly'])
     for command in project['checks']:
         if (not isinstance(command,list) or not command or
                 not all(isinstance(s,str) and not SECRET.search(s) for s in command)):
@@ -68,23 +87,30 @@ def check(folder,root,files,project,remaining):
                 '--mount',f'type=bind,src={stage},dst=/source,readonly','-w','/tmp',
                 '--entrypoint','sh',project['image'],'-c',
                 'cp -R /source/. . && exec "$@"','check',*command]
+        if mounts:
+            search=':'.join('/code/'+n for n in project['code_mounts'])
+            args[2:2]=[*mounts,'--env','PYTHONPATH='+search]
         if inputs.is_dir():
             args[2:2]=['--mount',f'type=bind,src={inputs},dst=/inputs,readonly']
         if export:
-            args[2:2]=['--tmpfs','/output:size=64m,mode=1777']
+            args[args.index('--memory=1g')]=f"--memory={1024+caps['output_mib']}m"
+            args[2:2]=['--tmpfs',f"/output:size={caps['output_mib']+8}m,mode=1777"]
             args[args.index('-c')+1]='cp -R /source/. . && "$@" >&2 && tar -C /output -cf - .'
         try:
-            with sp.Popen(args,stdout=sp.PIPE,stderr=sp.PIPE if export else sp.STDOUT) as proc:
+            with tempfile.TemporaryFile() as archive, sp.Popen(args,stdout=sp.PIPE,stderr=sp.PIPE if export else sp.STDOUT) as proc:
                 import threading
                 buf = bytearray()
-                archive=bytearray()
+                def collect():
+                    while data:=proc.stdout.read(65536):
+                        if archive.tell()<=ceiling:
+                            archive.write(data)
                 def drain(stream,dest,limit):
                     while data := stream.read(65536):
                         dest.extend(data[:max(0,limit-len(dest))])
                 reader = threading.Thread(target=drain,args=(proc.stderr if export else proc.stdout,buf,8192))
                 reader.start()
                 if export:
-                    collector=threading.Thread(target=drain,args=(proc.stdout,archive,assets.LIMIT+1048577))
+                    collector=threading.Thread(target=collect)
                     collector.start()
                 try:
                     code = proc.wait(timeout=min(project.get('command_timeout',90),remaining()))
@@ -95,12 +121,16 @@ def check(folder,root,files,project,remaining):
                 reader.join()
                 if export:
                     collector.join()
-            entry=dict(command=command,exit=code,output=clean(buf.decode(errors='replace'))[:2000])
-            if export and not code:
-                if len(archive)>assets.LIMIT+1048576:
-                    raise RuntimeError('Output budget exceeded')
-                directory=Path(tempfile.mkdtemp(dir=folder,prefix='render-'))
-                entry['images']=[str(p.relative_to(folder).as_posix()) for p in assets.unpack_images(archive,directory)]
+                entry=dict(command=command,exit=code,output=clean(buf.decode(errors='replace'))[:2000])
+                if export and not code:
+                    if archive.tell()>ceiling:
+                        raise RuntimeError('Output budget exceeded')
+                    archive.seek(0)
+                    directory=Path(tempfile.mkdtemp(dir=folder,prefix='render-'))
+                    entry['images']=[p.relative_to(folder).as_posix() for p in assets.unpack_images(archive,directory,project)]
+                    manifest=directory/'render.json'
+                    if manifest.is_file():
+                        entry['plan']=manifest.relative_to(folder).as_posix()
             results.append(entry)
             if code:
                 break
@@ -133,6 +163,7 @@ def execute(task,folder,save,history=None,parent=None):
 def _execute(task,folder,save,history,parent,root):
     project = CFG['projects'][task['project']]
     repo = project_root(project)
+    caps=assets.limits(project)
     chat=bool(task.get('direct'))
     mode=task.get('mode','worktree')
     live=mode!='worktree'
@@ -177,6 +208,7 @@ def _execute(task,folder,save,history,parent,root):
     attached={name:assets.attach(project,folder,name) for name in task.get('inputs',[])}
     images={}
     last_run_failed=False
+    plan=None
     viewed=[]
     required={n for n,p in attached.items() if p.suffix.lower() in assets.IMAGE}
     tools = 'list, read(path), search(text), check, finish(summary)'
@@ -190,7 +222,11 @@ def _execute(task,folder,save,history,parent,root):
     if commands:
         tools += ', run(name) approved commands: '+', '.join(commands)
     if project.get('export_png'):
-        tools += '. Write up to eight flat PNGs to /output during a command. Run again after editing'
+        tools += f". Write up to {caps['outputs']} flat PNGs to /output during a command. Run again after editing"
+    if project.get('workflows') and project.get('export_png'):
+        tools+=' Optionally write /output/render.json as a list of {workflow,parameters} passes for later dispatch. Registered workflows: '+str(list(project['workflows']))
+    if project.get('code_mounts'):
+        tools+=' Read-only Python imports on PYTHONPATH: '+str({n:s['files'] for n,s in project['code_mounts'].items()})
     if role=='creative':
         tools += ', comfy_queue'
     enabled=toolbox.validate(task.get('tools'),project)
@@ -214,7 +250,7 @@ def _execute(task,folder,save,history,parent,root):
     def checked(spec):
         review(task,folder,save,remaining,'docker',
                dict(image=spec['image'],commands=spec['checks'],network=False,
-                    inputs=sorted(attached),edits={n:(root/n).read_text('utf8') for n in sorted(changed)}),
+                    inputs=sorted(attached),code_mounts=spec.get('code_mounts',{}),edits={n:(root/n).read_text('utf8') for n in sorted(changed)}),
                policy.get('docker','ask'))
         remaining()
         return check(folder,root,files,spec,remaining)
@@ -223,7 +259,8 @@ def _execute(task,folder,save,history,parent,root):
     steps=project.get('role_steps',{}).get(role,CFG.get('role_steps',{}).get(role,CFG['max_steps']))
     for step in range(steps):
         task['steps']=step+1
-        left = CFG['max_tokens']-task['tokens']
+        budget=project.get('vision_max_tokens',CFG['max_tokens']) if vision else CFG['max_tokens']
+        left = budget-task['tokens']
         prompt = sum(len(m['content'].encode())+32 if isinstance(m['content'],str) else 2200 for m in messages)
         limit = min(left-prompt,task.get('context',CFG['context'])-prompt,2048)
         if limit < 128:
@@ -255,9 +292,14 @@ def _execute(task,folder,save,history,parent,root):
                     images.clear()
                 p=images.get(name) or attached[name]
                 if kind=='view' and vision:
-                    if len(viewed)>=6:
+                    if len(viewed)>=caps['views']:
                         raise RuntimeError('Image limit reached')
                     image=assets.view(p,action.get('box'),action.get('scale',1))
+                    frames=[m for m in messages if isinstance(m['content'],list)]
+                    while frames and (len(frames)>=6 or prompt+2600>task.get('context',CFG['context'])):
+                        frame=frames.pop(0)
+                        frame['content']=frame['content'][0]['text']+' (earlier view released)'
+                        prompt+=len(frame['content'].encode())+32-2200
                     messages.append(dict(role='user',content=[{'type':'text','text':'Review '+name},image]))
                     viewed.append(name)
                     log({'view':name})
@@ -283,6 +325,7 @@ def _execute(task,folder,save,history,parent,root):
                 if not isinstance(command,list) or not command or not all(isinstance(s,str) for s in command):
                     raise RuntimeError('Invalid configured command')
                 out = checked(dict(project,checks=[command]))[0]
+                plan=out.get('plan')
                 last_run_failed=bool(out['exit']) and project.get('export_png',False)
                 images={n:folder/n for n in out.get('images',[])}
                 checks=None
@@ -311,6 +354,7 @@ def _execute(task,folder,save,history,parent,root):
                 (root/name).write_text(value,encoding='utf8')
                 files.add(name)
                 changed.add(name)
+                plan=None
                 images.clear()
                 checks = None
                 result = 'Written. Finish when ready.'
@@ -335,7 +379,7 @@ def _execute(task,folder,save,history,parent,root):
                         result='Use view before providing a verdict. Remaining: '+', '.join(sorted(required.difference(viewed)))
                     elif vision and 'verdict' not in action:
                         result='Include a verdict object with pass, defects and confidence.'
-                    elif writable and not chat and not changed and not images:
+                    elif writable and not chat and not changed and not images and not plan:
                         result = 'No edits detected. Implement requested change first.'
                     else:
                         reply=clean(action['summary'])
@@ -358,7 +402,7 @@ def _execute(task,folder,save,history,parent,root):
                             task['artifacts'] = [str(patch)]
                             if not chat:
                                 git(repo,'apply','--check',patch)
-                        if len(images)>8 or sum(p.stat().st_size for p in images.values())>assets.LIMIT:
+                        if len(images)>caps['outputs'] or sum(p.stat().st_size for p in images.values())>caps['output_mib']<<20:
                             raise RuntimeError('Combined image budget exceeded')
                         for index,p in enumerate(images.values()):
                             dest=folder/f'output-{index}.png'
@@ -368,6 +412,9 @@ def _execute(task,folder,save,history,parent,root):
                         remaining()
                         if live and changed:
                             workspace.publish(task,folder,repo,root,before,changed,save,remaining)
+                        if plan:
+                            (folder/'render.json').write_bytes((folder/plan).read_bytes())
+                            task['render_plan']=True
                         if chat:
                             (folder/'answer.json').write_text(json.dumps(reply),encoding='utf8')
                         task.update(status='passed',confidence='checks passed; review scope' if checks else 'unverified')
