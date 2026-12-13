@@ -18,7 +18,7 @@
 <article><div class="heading"><h2>Throughput</h2><small>Last 5 minutes · completed tasks</small></div><div id="speed"></div></article>
 </section>
 <section id="chats" hidden>
-<article class="threads"><div class="heading"><h2>Conversations</h2><button id="newChat">＋ New</button></div><div id="chatList"></div></article>
+<article class="threads"><div class="heading"><h2>Conversations</h2><button id="newChat">＋ New</button></div><div id="chatsBulk" class="bulk"></div><div id="chatList"></div></article>
 <article class="conversation">
 <div class="heading"><strong id="chatTitle">New chat</strong><div id="chatActions" class="actions"></div></div>
 <div id="messages" role="log" aria-label="Conversation"></div>
@@ -30,7 +30,7 @@
 <button id="sendChat" class="primary">Send →</button></div>
 <small id="chatHint">Enter to send · Shift + Enter for a new line · Saved locally</small>
 </form></article></section>
-<section id="tasks" hidden><article><div class="heading filters"><input type="search" id="query" placeholder="Search task, role or model" aria-label="Search tasks"><select id="status" aria-label="Task status"><option value="">All statuses</option><option>running</option><option>queued</option><option>passed</option><option>escalated</option><option>cancelled</option></select><select id="taskScope" aria-label="Task view"><option value="all">All tasks</option><option value="chat">Chats</option><option value="archived">Archived chats</option></select><small id="count"></small></div><div id="queue"></div></article></section>
+<section id="tasks" hidden><article><div class="heading filters"><input type="search" id="query" placeholder="Search task, role or model" aria-label="Search tasks"><select id="status" aria-label="Task status"><option value="">All statuses</option><option>running</option><option>queued</option><option>passed</option><option>escalated</option><option>cancelled</option></select><select id="taskScope" aria-label="Task view"><option value="all">All tasks</option><option value="chat">Chats</option><option value="archived">Archived chats</option></select><small id="count"></small></div><div id="tasksBulk" class="bulk"></div><div id="queue"></div></article></section>
 <section id="benchmarks" hidden>
 <article><div class="heading"><h2>Repository throughput</h2><select id="rate" aria-label="Benchmark metric"><option value="warm_per_minute">Validated / min · warm</option><option value="cold_per_minute">Validated / min · cold</option><option value="generation_tps">Decode tokens / s</option><option value="prompt_tps">Prompt tokens / s</option><option value="output_tps">Batch output / s</option></select></div><div id="ranking"></div></article>
 <div id="cloud" class="grid two"></div><article><div class="heading"><h2>Benchmark history</h2><small>Latest first</small></div><div id="history"></div></article>

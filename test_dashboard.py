@@ -70,6 +70,54 @@ class DashboardTests(unittest.TestCase):
     def test_stop(self):
         self.assertEqual(self.call('stop'),'stopping')
 
+    def test_bulk_chats(self):
+        def finish(uid):
+            task=lai.read(lai.folder(uid)/'task.json')
+            task.update(status='passed')
+            lai.write(lai.folder(uid)/'answer.json','test')
+            lai.save(task)
+            return uid
+        root=finish(lai.prompt('first'))
+        child=finish(lai.prompt('second',parent_id=root))
+        other=finish(lai.prompt('another chat'))
+        args=dict(scope='chats',ids=[child,other])
+        self.assertEqual(len(self.call('bulk',operation='archive',**args)['affected']),3)
+        self.assertEqual(self.call('chats'),[])
+        self.call('bulk',operation='restore',**args)
+        self.assertEqual(len(self.call('chats')),2)
+        args['operation']='delete'
+        preview=self.call('bulk',**args)
+        self.assertEqual(preview['count'],3)
+        self.assertEqual(len(lai.tasks()),3)
+        branch=finish(lai.prompt('branch',parent_id=root))
+        args['confirmation']=preview['confirmation']
+        self.assertEqual(self.client.post('/api/bulk',json=args).status_code,400)
+        self.assertEqual(len(lai.tasks()),4)
+        args.pop('confirmation')
+        result=self.call('bulk',confirmation=self.call('bulk',**args)['confirmation'],**args)
+        self.assertEqual(set(result['affected']),{root,child,other,branch})
+        self.assertEqual(lai.tasks(),[])
+        self.assertFalse(lai.folder(child).exists())
+
+    def test_bulk_task_boundaries(self):
+        one,two=[lai.submit('demo',name) for name in ('one','two')]
+        args=dict(ids=[one,two],scope='tasks')
+        self.assertEqual(self.client.post('/api/bulk',json=dict(operation='delete',**args)).status_code,400)
+        self.assertEqual(len(self.call('bulk',operation='stop',**args)['affected']),2)
+        for task in lai.tasks():
+            self.assertTrue((lai.folder(task['id'])/'cancel').exists())
+            task.update(status='cancelled')
+            lai.save(task)
+        for ids in ([one,'../bad'],[],['x'*32]):
+            self.assertEqual(self.client.post('/api/bulk',json=dict(operation='delete',scope='tasks',ids=ids)).status_code,400)
+        self.assertEqual(len(lai.tasks()),2)
+        patchfile=lai.folder(one)/'change.patch'
+        patchfile.write_bytes(b'preserve')
+        args['operation']='delete'
+        self.call('bulk',confirmation=self.call('bulk',**args)['confirmation'],**args)
+        self.assertEqual(patchfile.read_bytes(),b'preserve')
+        self.assertEqual(lai.tasks(),[])
+
     def test_chat_archive_and_parallel_isolation(self):
         lai.write(self.state/'engine.json',dict(direct=True))
         one,two=[self.call('prompt',goal=goal) for goal in ['First','Second']]

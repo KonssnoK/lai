@@ -59,8 +59,17 @@ def save(task):
 
 
 def tasks():
-    return sorted((read(p) for p in S.glob('*/task.json') if re.fullmatch('[a-f0-9]{32}',p.parent.name)),
-                  key=lambda t:t['created'])
+    records=[]
+    for path in S.glob('*/task.json'):
+        if not re.fullmatch('[a-f0-9]{32}',path.parent.name):
+            continue
+        try:
+            row=read(path)
+        except FileNotFoundError:
+            continue  # Dashboard removed a finished record during the scan.
+        if row and row.get('id')==path.parent.name:
+            records.append(row)
+    return sorted(records,key=lambda t:t['created'])
 
 
 def chat_index(rows):

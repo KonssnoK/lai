@@ -86,17 +86,73 @@ function timing(t){
   return '<div class="timebar"><i style="width:'+fill(100*wait/total)+'%"></i><em style="width:'+fill(100*load/total)+'%"></em><b style="flex:1"></b></div><small>Queued '+sec(wait)+
     (t.loading_at?' · Model load '+sec(load):'')+' · Execution '+sec(work)+'</small>';
 }
+const picks={tasks:new Set(),chats:new Set()},visible={tasks:[],chats:[]};
+function checkbox(scope,id,title){
+  return '<input type="checkbox" aria-label="Select '+esc(title)+'" data-pick="'+scope+'" value="'+id+'" '+(picks[scope].has(id)?'checked':'')+'>';
+}
+function toolbar(scope,ids=visible[scope]){
+  visible[scope]=ids;
+  const chosen=picks[scope],allowed=new Set(ids);
+  for(const id of chosen)if(!allowed.has(id))chosen.delete(id);
+  const target=$(scope+'Bulk');
+  if(!ids.length){target.hidden=true;return}
+  target.hidden=false;
+  const actions=['stop',scope==='tasks'&&$('taskScope').value==='archived'?'restore':'archive','delete'];
+  const all=chosen.size===ids.length;
+  target.innerHTML='<label><input type="checkbox" data-all="'+scope+'" '+(all?'checked':'')+'> Select all ('+ids.length+')</label>'+
+    (chosen.size?'<small>'+chosen.size+' selected</small>'+actions.map(action=>
+      '<button data-bulk="'+scope+'" value="'+action+'" class="'+(action==='delete'?'warn':'')+'">'+cap(action)+'</button>').join(''):'');
+  target.querySelector('input').indeterminate=chosen.size>0&&!all;
+}
+document.addEventListener('change',e=>{
+  const input=e.target,scope=input.dataset.pick||input.dataset.all;
+  if(!scope)return;
+  if(input.dataset.all){
+    picks[scope]=new Set(input.checked?visible[scope]:[]);
+    document.querySelectorAll('[data-pick="'+scope+'"]').forEach(el=>el.checked=input.checked);
+  }else if(input.checked)picks[scope].add(input.value);
+  else picks[scope].delete(input.value);
+  toolbar(scope);
+});
+async function batch(button){
+  const scope=button.dataset.bulk,operation=button.value;
+  const args={operation,scope,ids:[...picks[scope]]};
+  let result=await request('bulk',args);
+  if(operation==='delete'){
+    const warning=scope==='chats'?'This includes all turns and branches of the selected conversations.':
+      'Only selected records are removed. Project worktrees, logs, patches and output files stay on disk.';
+    if(!confirm('Permanently delete '+result.count+' history records, including '+result.turns+' chat turns?\n\n'+warning+' This cannot be undone.'))return;
+    result=await request('bulk',{...args,confirmation:result.confirmation});
+  }
+  const changed=new Set(result.affected);
+  picks[scope].clear();
+  if(operation==='delete'){
+    data.tasks=data.tasks.filter(t=>!changed.has(t.id));
+    for(const id of changed){drafts.delete(id);delete chatTitles[id]}
+  }
+  if(operation==='archive'||operation==='restore'){
+    for(const t of data.tasks)if(changed.has(t.id))t.archived=operation==='archive';
+  }
+  if(changed.has(currentChat)&&['archive','delete'].includes(operation)){
+    $('chatNav').href='#chats/new';
+    if(operation==='delete'){currentChat=null;chatTask=null;$('messages').textContent='';fields.goal.value=''}
+    if(page==='chats')chatLink('new');
+  }
+  toast(({stop:'Stop requested',archive:'Archived',restore:'Restored',delete:'Deleted'})[operation]+' · '+changed.size+' records');
+  await render();
+}
 function taskTable(rows,short=false){
   if(!rows.length)return empty('No matching tasks');
-  return table(short?['Task','Model','Status','Duration']:['Task','Model','Created','Status','Tokens','Duration','Actions'],rows.map(t=>{
+  return table(short?['Task','Model','Status','Duration']:['','Task','Model','Created','Status','Tokens','Duration','Actions'],rows.map(t=>{
     const title=(!short&&chatTitles[t.id])||t.queue_reason||t.summary||t.escalation||t.project+' · '+t.id.slice(0,8);
-    return '<tr data-id="'+esc(t.id)+'" tabindex="0"><td><strong>'+esc(cap(t.role))+' <small> · '+esc(t.project)+'</small></strong><div class="clip"><small>'+esc(title)+'</small></div></td><td>'+(t.workflow?'ComfyUI':model(t.model))+'</td>'+(short?'':'<td>'+when(t.created)+'</td>')+'<td>'+badge(phase(t))+'</td>'+(short?'':'<td>'+tokenCount(t)+'</td>')+'<td>'+duration(t)+'</td>'+(short?'':'<td><div class="actions">'+(t.chat?(!t.archived?'<a href="#chats/'+t.id+'">Open</a>':'')+chatButtons(t):'')+'</div></td>')+'</tr>';
+    return '<tr data-id="'+esc(t.id)+'" tabindex="0">'+(short?'':'<td>'+checkbox('tasks',t.id,title)+'</td>')+'<td><strong>'+esc(cap(t.role))+' <small> · '+esc(t.project)+'</small></strong><div class="clip"><small>'+esc(title)+'</small></div></td><td>'+(t.workflow?'ComfyUI':model(t.model))+'</td>'+(short?'':'<td>'+when(t.created)+'</td>')+'<td>'+badge(phase(t))+'</td>'+(short?'':'<td>'+tokenCount(t)+'</td>')+'<td>'+duration(t)+'</td>'+(short?'':'<td><div class="actions">'+(t.chat?(!t.archived?'<a href="#chats/'+t.id+'">Open</a>':'')+chatButtons(t):'')+'</div></td>')+'</tr>';
   }));
 }
 function tasks(){
   const term=$('query').value.toLowerCase(),status=$('status').value;
   const scope=$('taskScope').value;
   const rows=data.tasks.filter(t=>(scope==='archived'?t.archived:!t.archived&&(scope==='all'||t.chat))&&(!status||t.status===status)&&[t.role,t.model,labels[t.model],t.project,t.summary,t.id,chatTitles[t.id]].join(' ').toLowerCase().includes(term));
+  toolbar('tasks',rows.map(t=>t.id));
   $('count').textContent=rows.length+' tasks';$('queue').innerHTML=taskTable(rows);
 }
 function drawBench(){
@@ -197,7 +253,7 @@ async function excerpt(kind,append=false){
 }
 async function render(){
   if(!data)return;
-  $('profile').value=data.profile;
+  if(document.activeElement!==$('profile')&&!$('profile').disabled)$('profile').value=data.profile;
   const e=data.engine;
   const msg=!e||e.stale?'Waiting for the worker heartbeat.':!e.settings?'Older worker detected. Restart existing LAI clients to activate context settings and workflows.':'';
   $('notice').textContent=msg;$('notice').hidden=!msg;
@@ -290,9 +346,10 @@ async function renderChats(){
   if(id!=='new'&&!t?.direct)return chatLink('new');
   const archived=data.tasks.find(row=>row.id===id)?.archived;
   if(archived)return chatLink('new');
-  $('chatList').innerHTML=list.map(c=>'<a href="#chats/'+c.id+'" class="thread'+(id===c.id?' chosen':'')+'">'+
+  toolbar('chats',list.map(c=>c.id));
+  $('chatList').innerHTML=list.map(c=>'<div class="selectThread">'+checkbox('chats',c.id,c.title)+'<a href="#chats/'+c.id+'" class="thread'+(id===c.id?' chosen':'')+'">'+
     '<strong>'+esc(c.title||'Chat')+'</strong><small>'+model(c.model)+' · '+when(c.created)+'</small>'+
-    '<span>'+badge(c.status)+' <small>Turn '+c.turn+'</small></span></a>').join('')||empty('No conversations yet');
+    '<span>'+badge(c.status)+' <small>Turn '+c.turn+'</small></span></a></div>').join('')||empty('No conversations yet');
   if(change){
     rememberDraft();
     currentChat=id;
@@ -318,6 +375,7 @@ async function renderChats(){
   const messages=t?(t.history||[]).map(m=>message(m.role,m.content)).join('')+
     message('user',t.goal)+message('assistant',t.answer||t.partial||t.queue_reason||t.escalation||cap(phase(t)))+
     '<small>'+badge(phase(t))+' · '+tokenCount(t)+' tokens · '+duration(t)+(t.truncated?' · Output limit reached':'')+'</small>'+
+    (t.device?'<small class="device">'+esc(t.device.toUpperCase())+' · '+esc(t.allocation_reason||'')+'</small>':'')+
     (t.answer?'<button class="copyChat" type="button" id="copyChat">Copy reply</button>':''):
     '<div class="welcome"><h2>What would you like to ask?</h2><p>Each chat has its own history. Switch tabs while the model works.</p></div>';
   if(box.innerHTML!==messages)box.innerHTML=messages;
@@ -413,7 +471,8 @@ $('rate').onchange=drawBench;
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.id)e.target.click()});
 document.addEventListener('click',e=>{
   const row=e.target.closest('tr[data-id]'),id=e.target.id;
-  if(e.target.closest('a'))return;
+  if(e.target.closest('a,input'))return;
+  if(e.target.dataset.bulk)return perform(()=>batch(e.target),e.target);
   if(e.target.dataset.chatAction)return perform(()=>chatAction(e.target),e.target);
   if(e.target.dataset.details)return perform(()=>inspect(e.target.dataset.details));
   if(id==='copyChat')return perform(async()=>{await navigator.clipboard.writeText(chatTask.answer);toast('Reply copied')},e.target);

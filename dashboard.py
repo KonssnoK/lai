@@ -1,5 +1,6 @@
 """Loopback-only LAI console using the same queue and actions as MCP."""
 import argparse
+import hashlib
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -70,6 +71,65 @@ def archive_chat(task_id,archived):
     return root
 
 
+def bulk(operation,ids,scope,confirmation=None):
+    """Validate the entire selection under the queue lock before changing any record."""
+    if (operation not in ('stop','delete','archive','restore') or scope not in ('tasks','chats')
+            or not isinstance(ids,list) or not 1<=len(ids)<=800
+            or not all(isinstance(uid,str) for uid in ids)):
+        raise ValueError('Choose an action and between 1 and 800 items')
+    with FileLock(S/'queue.lock',timeout=3):
+        rows=lai.tasks()
+        by_id={row['id']:row for row in rows}
+        roots=lai.chat_index(rows)
+        selected=set(ids)
+        if not selected<=by_id.keys():
+            raise ValueError('Selection has changed. Refresh and try again.')
+        if scope=='chats' or operation in ('archive','restore'):
+            if not selected<=roots.keys():
+                raise ValueError('Select chats only')
+            families={roots[k] for k in selected}
+            selected={k for k,root in roots.items() if root in families}
+        for uid in selected:
+            path=lai.folder(uid)
+            if path.resolve()!=S.resolve()/uid or path.is_symlink() or (path/'task.json').is_symlink():
+                raise ValueError('Unsafe task location')
+        active={uid for uid in selected if by_id[uid]['status'] in ('queued','running')}
+        if operation=='stop':
+            for uid in active:
+                lai.cancel(uid)
+            return dict(affected=sorted(active))
+        if active:
+            raise ValueError('Stop running or queued items first, then wait for cancellation.')
+        if operation in ('archive','restore'):
+            for root in families:
+                marker=lai.folder(root)/'archived'
+                if operation=='archive':
+                    marker.touch()
+                else:
+                    marker.unlink(missing_ok=True)
+            return dict(affected=sorted(selected))
+        if any(t.get('parent_id') in selected and t['id'] not in selected for t in rows):
+            raise ValueError('Select the later turns too, or delete the entire conversation from Chats.')
+        ordered=[t['id'] for t in reversed(rows) if t['id'] in selected]
+        digest=hashlib.sha256(''.join(ordered).encode()).hexdigest()
+        if confirmation is None:
+            return dict(confirmation=digest,count=len(ordered),turns=len(selected & roots.keys()))
+        if confirmation!=digest:
+            raise ValueError('Conversation changed. Review the selection again.')
+        for uid in ordered:
+            path=lai.folder(uid)
+            # Never recursively remove a project worktree, output or mounted path.
+            if uid in roots:
+                for name in ('answer.json','partial.json','archived','cancel'):
+                    (path/name).unlink(missing_ok=True)
+            (path/'task.json').unlink()
+            try:
+                path.rmdir()
+            except OSError:
+                pass  # Keep any other files, including project artifacts.
+        return dict(affected=ordered)
+
+
 def snapshot():
     data=lai.metrics()
     data['now']=time.time()
@@ -89,6 +149,8 @@ def snapshot():
 
 
 def action(name,params):
+    if name=='bulk':
+        return bulk(**params)
     if name=='chats':
         return chat_list(lai.tasks())
     if name=='chat_titles':
