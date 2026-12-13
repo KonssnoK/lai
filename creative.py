@@ -3,6 +3,11 @@ import re
 import time
 import uuid
 import zlib
+from copy import deepcopy
+import math
+import assets
+from agent import SECRET
+from engine import training_busy
 
 from engine import CFG, HTTP
 
@@ -31,6 +36,58 @@ def png_size(blob):
     raise RuntimeError('Invalid PNG structure')
 
 
+def graph(project,workflow,values,upload=False):
+    spec=project['workflows'][workflow]
+    slots=spec.get('parameters',{})
+    result=deepcopy(spec['graph'])
+    if values is None:
+        values={}
+    if not isinstance(values,dict) or values.keys()-slots.keys():
+        raise ValueError('Unknown workflow parameters')
+    images=[]
+    for key,slot in slots.items():
+        if key not in values:
+            if slot.get('required'):
+                raise ValueError('Missing parameter '+key)
+            continue
+        value=values[key]
+        kind=slot['type']
+        node=result[str(slot['node'])]['inputs']
+        field=slot['input']
+        if isinstance(node[field],(list,dict)):
+            raise ValueError('Cannot change graph connections')
+        if kind=='image':
+            if not isinstance(value,str):
+                raise ValueError('Image path required')
+            path=assets.mounted(project,value)
+            if path.suffix.lower() not in assets.IMAGE:
+                raise ValueError('Expected an image')
+            images.append((node,field,path))
+            continue
+        if kind in ('int','float'):
+            valid=(type(value) in ((int,) if kind=='int' else (int,float))
+                   and slot['min']<=value<=slot['max'] and math.isfinite(value))
+        elif kind in ('str','enum'):
+            valid=(isinstance(value,str) and not SECRET.search(value)
+                   and len(value)<=slot.get('max_length',2000)
+                   and (kind!='enum' or value in slot['choices']))
+        else:
+            valid=False
+        if not valid:
+            raise ValueError('Invalid parameter '+key)
+        node[field]=value
+    if upload:
+        for node,field,path in images:
+            name='lai-'+uuid.uuid4().hex+'.png'
+            blob=assets.image_bytes(path,alpha=True)
+            reply=HTTP.post(URL+'/upload/image',files={'image':(name,blob,'image/png')},
+                            data={'type':'input','overwrite':'false'}).raise_for_status().json()
+            if reply.get('name')!=name or reply.get('subfolder') or reply.get('type')!='input':
+                raise RuntimeError('Unexpected ComfyUI upload destination')
+            node[field]=name
+    return result
+
+
 def execute(task, folder, save):
     spec = CFG['projects'][task['project']]['workflows'][task['workflow']]
     deadline = time.monotonic()+CFG['timeout']
@@ -42,7 +99,11 @@ def execute(task, folder, save):
             raise TimeoutError()
 
     guard()
-    response=HTTP.post(URL+'/prompt',json={'prompt':spec['graph'],'client_id':uuid.uuid4().hex})
+    payload=graph(CFG['projects'][task['project']],task['workflow'],task.get('parameters'),upload=True)
+    guard()
+    if training_busy():
+        raise RuntimeError('GPU training lock')
+    response=HTTP.post(URL+'/prompt',json={'prompt':payload,'client_id':uuid.uuid4().hex})
     response.raise_for_status()
     pid=str(uuid.UUID(response.json()['prompt_id']))
     task['prompt_id']=pid

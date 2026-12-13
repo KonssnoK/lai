@@ -34,14 +34,35 @@ def main():
         parser.error('Create .venv in the LAI checkout first.')
     clients = ['codex','claude'] if args.client=='both' else [args.client]
     for client in clients:
-        for command in commands(client,ROOT,args.replace,args.compat):
-            if args.dry_run:
+        steps=list(commands(client,ROOT,args.replace,args.compat))
+        if args.dry_run:
+            for command in steps:
                 print(subprocess.list2cmdline(command))
+            continue
+        exe=shutil.which(steps[-1][0])
+        if not exe:
+            parser.error(f'{steps[-1][0]} missing from PATH')
+
+        def run(command):
+            return subprocess.run([exe,*command[1:]],cwd=ROOT,capture_output=True,
+                                  text=True,encoding='utf8',errors='replace')
+
+        current=run(steps[-1])
+        if current.returncode==0 and not args.replace:
+            output=current.stdout.replace('\\','/').lower()
+            if all(p.replace('\\','/').lower() in output for p in steps[-2][-2:]):
+                print(f'{client}: lai already registered')
                 continue
-            exe = shutil.which(command[0])
-            if not exe:
-                parser.error(f'{command[0]} missing from PATH')
-            subprocess.run([exe,*command[1:]],check=True,cwd=ROOT)
+            parser.error(f'{client}: lai already exists. Review the entry and use --replace to change it.')
+        if args.replace and current.returncode:
+            steps=steps[1:]
+        for command in steps:
+            result=run(command)
+            if result.returncode:
+                if 'already exists' in (result.stdout+result.stderr).lower():
+                    parser.error(f'{client}: lai already exists. Review the entry and use --replace to change it.')
+                parser.error(f'{client}: MCP registration failed. Check {client} mcp get lai and CLI settings.')
+        print(f'{client}: lai registered')
 
 
 if __name__ == '__main__':

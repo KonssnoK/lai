@@ -1,0 +1,138 @@
+"""Read-only input snapshots, bounded vision requests and verified image deliverables."""
+import base64
+import fnmatch
+import hashlib
+import io
+from pathlib import Path
+import re
+import tarfile
+
+from PIL import Image
+
+from engine import project_root
+
+IMAGE={'.png','.jpg','.jpeg','.webp'}
+TEXT={'.py','.txt','.md','.json','.csv','.tsv','.rpy'}
+LIMIT=64*1024**2
+
+
+def relative(name):
+    if (not isinstance(name,str) or not re.fullmatch(r'[\w ./+-]{1,240}',name)
+            or any(not part or part.startswith('.') or part.endswith((' ','.')) or
+                   Path(part).is_reserved() for part in name.split('/'))):
+        raise ValueError('Unsafe input path')
+    return name
+
+
+def mounted(project,name):
+    from agent import SECRET, BLOCK
+    prefix,sep,rel=name.partition('/')
+    spec=project.get('mounts',{}).get(prefix[1:])
+    if not spec or not sep or not re.fullmatch(r'@[\w-]+',prefix):
+        raise ValueError('Unknown mount')
+    relative(rel)
+    root=project_root(spec)
+    p=root/rel
+    if BLOCK.search(rel) or not any(fnmatch.fnmatchcase(rel,g) for g in spec['files']):
+        raise ValueError('File is outside the input allowlist')
+    if not p.resolve().is_relative_to(root) or p.resolve()!=p or not p.is_file():
+        raise ValueError('Unavailable input')
+    suffix=p.suffix.lower()
+    if suffix not in IMAGE|TEXT or p.stat().st_size>(32*1024**2 if suffix in IMAGE else 512000):
+        raise ValueError('Unsupported input format or size')
+    if suffix in TEXT and SECRET.search(p.read_text('utf8')):
+        raise ValueError('Sensitive input')
+    return p
+
+
+def attach(project,folder,name):
+    p=mounted(project,name)
+    target=folder/'inputs'/name
+    if not target.is_file():
+        used=sum(f.stat().st_size for f in (folder/'inputs').rglob('*') if f.is_file())
+        if used+p.stat().st_size>LIMIT:
+            raise ValueError('Input budget exhausted')
+        target.parent.mkdir(parents=True,exist_ok=True)
+        with target.open('xb') as f:
+            f.write(p.read_bytes())
+    return target
+
+
+def image_bytes(path,box=None,scale=1,alpha=False):
+    if type(scale) is not int or not 1<=scale<=4:
+        raise ValueError('Scale must be 1 to 4')
+    with Image.open(path,formats=['PNG','JPEG','WEBP']) as source:
+        if source.width*source.height>32000000:
+            raise ValueError('Source exceeds 32 megapixels')
+        if box is None:
+            box=[0,0,source.width,source.height]
+        if (not isinstance(box,list) or len(box)!=4 or any(type(i) is not int for i in box)
+                or not 0<=box[0]<box[2]<=source.width or not 0<=box[1]<box[3]<=source.height):
+            raise ValueError('Invalid crop coordinates')
+        w,h=(box[2]-box[0])*scale,(box[3]-box[1])*scale
+        if w*h>8000000 or max(w,h)>8192:
+            raise ValueError('Use a smaller crop')
+        frame=source.crop(box).convert('RGBA' if alpha else 'RGB')
+        if scale!=1:
+            frame=frame.resize((w,h),Image.Resampling.NEAREST)
+        frame.info.clear()
+        buf=io.BytesIO()
+        frame.save(buf,'PNG')
+        return buf.getvalue()
+
+
+def view(path,box=None,scale=1):
+    data=base64.b64encode(image_bytes(path,box,scale)).decode('ascii')
+    return {'type':'image_url','image_url':{'url':'data:image/png;base64,'+data}}
+
+
+def verdict(obj):
+    if (not isinstance(obj,dict) or type(obj.get('pass')) is not bool
+            or not isinstance(obj.get('defects'),list) or len(obj['defects'])>20
+            or any(not isinstance(s,str) or len(s)>250 for s in obj['defects'])
+            or type(obj.get('confidence')) not in (int,float) or not 0<=obj['confidence']<=1):
+        raise ValueError('Expected pass boolean, defects array and confidence in [0,1]')
+    return {k:obj[k] for k in ('pass','defects','confidence')}
+
+
+def unpack_images(blob,folder):
+    """Read only flat PNG files from the sandbox. Never extract archive paths."""
+    outputs=[]
+    with tarfile.open(fileobj=io.BytesIO(blob),mode='r:') as archive:
+        for entry in archive:
+            if entry.isdir() and entry.name in ('.','./'):
+                continue
+            name=entry.name.removeprefix('./')
+            if (not entry.isfile() or not re.fullmatch(r'[\w-]{1,100}\.png',name)
+                    or len(outputs)>=8 or not 0<entry.size<=LIMIT or entry.sparse):
+                raise ValueError('Expected up to eight flat PNG files')
+            relative(name)
+            content=archive.extractfile(entry).read()
+            with Image.open(io.BytesIO(content),formats=['PNG']) as im:
+                if im.width*im.height>32000000:
+                    raise ValueError('Output too large')
+                im.verify()
+            target=folder/name
+            with target.open('xb') as f:
+                f.write(content)
+            outputs.append(target)
+    return outputs
+
+
+def publish(task,folder,project):
+    outputs=[Path(p) for p in task['artifacts']]
+    target=None
+    if project.get('output_dir') and any(p.suffix=='.png' for p in outputs):
+        target=project_root({'path':project['output_dir']})/folder.name
+        target.mkdir(parents=True,exist_ok=False)
+    details=[]
+    for p in outputs:
+        name=task.get('image_names',{}).get(p.name,p.name)
+        info=dict(name=name,bytes=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())
+        if target and p.suffix=='.png':
+            dest=target/relative(name)
+            with dest.open('xb') as f:
+                f.write(p.read_bytes())
+            info['export']=str(dest)
+        details.append(info)
+    task['artifact_info']=details

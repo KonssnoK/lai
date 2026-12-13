@@ -69,3 +69,18 @@ class DashboardTests(unittest.TestCase):
 
     def test_stop(self):
         self.assertEqual(self.call('stop'),'stopping')
+
+    def test_preview(self):
+        from PIL import Image
+        from io import BytesIO
+        uid=self.call('submit',project='demo',goal='preview')
+        path=lai.folder(uid)/'output-0.png'
+        Image.new('RGB',(480,480)).save(path)
+        task=lai.read(lai.folder(uid)/'task.json')
+        task['artifacts']=[str(path),str(Path.cwd()/'config.json')]
+        lai.save(task)
+        response=self.client.get(f'/preview/{uid}/0').raise_for_status()
+        self.assertEqual(response.headers['Content-Type'],'image/png')
+        with Image.open(BytesIO(response.content)) as preview:
+            self.assertEqual(preview.size,(140,140))
+        self.assertEqual(self.client.get(f'/preview/{uid}/1').status_code,404)

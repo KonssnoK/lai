@@ -12,9 +12,52 @@ import psutil
 ROOT = Path(__file__).resolve().parent
 S = ROOT / 'state'
 S.mkdir(exist_ok=True)
-CFG = json.loads((ROOT/'config.json').read_text(encoding='utf-8-sig'))
-if (ROOT/'local.json').exists():
-    CFG.update(json.loads((ROOT/'local.json').read_text(encoding='utf-8-sig')))
+def merge(base, overrides):
+    result=base.copy()
+    for key,value in overrides.items():
+        if isinstance(value,dict) and isinstance(result.get(key),dict):
+            value=merge(result[key],value)
+        result[key]=value
+    return result
+
+
+def load_config():
+    base=json.loads((ROOT/'config.json').read_text(encoding='utf-8-sig'))
+    path=ROOT/'local.json'
+    if path.exists():
+        local=json.loads(path.read_text(encoding='utf-8-sig'))
+        base=merge(base,local)
+    return base
+
+
+def revision():
+    return tuple(p.stat().st_mtime_ns if p.exists() else None
+                 for p in (ROOT/'config.json',ROOT/'local.json'))
+
+
+_revision=revision()
+CFG=load_config()
+
+
+def refresh_catalog():
+    global _revision
+    current=revision()
+    if current==_revision:
+        return False
+    try:
+        cfg=load_config()
+        if not all(isinstance(cfg.get(k),dict) for k in ('models','projects','roles')):
+            return False
+        if any(not isinstance(p,dict) or 'path' not in p for p in cfg['projects'].values()):
+            return False
+        if any(not isinstance(m,dict) or 'file' not in m for m in cfg['models'].values()):
+            return False
+    except (OSError,ValueError,TypeError,AttributeError):
+        return False
+    for key in ('projects','models','role_steps','gpu_locks','max_steps','timeout','threads'):
+        CFG[key]=cfg.get(key,[] if key=='gpu_locks' else {})
+    _revision=current
+    return True
 
 TUNING = ('slots','context','context_pool','max_context','queue_limit','default_model')
 
@@ -75,19 +118,44 @@ def comfy():
         return None
 
 
-def allocation(name, profile, current=None):
-    if profile == 'creative' or (profile == 'auto' and comfy() is not None):
-        return 'cpu'
-    if profile == 'mixed' and comfy():
-        return 'cpu'
+def training_busy():
+    return any(project_root({'path':path}).exists() for path in CFG.get('gpu_locks',[]))
+
+
+def device_choice(name, profile, current=None):
+    if profile=='creative':
+        return 'cpu','Creative profile'
+    if training_busy():
+        return 'cpu','GPU training lock'
+    queue=comfy()
+    if queue:
+        return 'cpu','ComfyUI busy'
+    free=hardware()['gpu_free_mb']
+    if queue is not None:
+        try:
+            jobs=HTTP.get('http://127.0.0.1:8188/queue',timeout=2).raise_for_status().json()
+            stats=HTTP.get('http://127.0.0.1:8188/system_stats',timeout=2).raise_for_status().json()
+            if jobs['queue_running'] or jobs['queue_pending']:
+                return 'cpu','ComfyUI queued or running'
+            device=stats['devices'][0]
+            free=min(free,int(device['vram_free'])>>20)
+        except (httpx.HTTPError,ValueError,KeyError,TypeError,IndexError):
+            return 'cpu','ComfyUI telemetry unavailable'
+        if profile=='auto':
+            return 'cpu','Auto reserves GPU for ComfyUI'
     required = CFG['models'][name]['gpu_mb'] + CFG['reserve_mb']
     if current == (name,'gpu'):
         required = CFG['reserve_mb']
-    if hardware()['gpu_free_mb'] >= required:
-        return 'gpu'
-    if profile == 'development':
-        raise RuntimeError('Insufficient free VRAM for development')
-    return 'cpu'
+    if free>=required:
+        return 'gpu',f'{free} MiB VRAM free'
+    return 'cpu',f'{free} MiB VRAM free, need {required}'
+
+
+def allocation(name, profile, current=None):
+    device,reason=device_choice(name,profile,current)
+    if profile=='development' and device!='gpu':
+        raise RuntimeError('GPU unavailable: '+reason)
+    return device
 
 
 class Engine:
@@ -108,7 +176,12 @@ class Engine:
         model = ROOT / 'models' / spec['file']
         if not model.is_file():
             raise RuntimeError('Model missing: '+model.name)
+        projector=ROOT/'models'/spec['mmproj'] if spec.get('mmproj') else None
+        if projector and not projector.is_file():
+            raise RuntimeError('Vision projector missing')
         size = sum(p.stat().st_size for p in model.parent.glob(model.name.split('-00001-of')[0]+'*'))
+        if projector:
+            size+=projector.stat().st_size
         if hardware()['ram_free_mb'] < (size >> 20) + 6144:
             raise RuntimeError('Free more RAM before loading model')
         exe = next((ROOT/'runtime/bin').rglob('llama-server.exe')).resolve()
@@ -120,6 +193,10 @@ class Engine:
                 '-ngl', spec.get('layers',99) if mode=='gpu' else 0,
                 '-ctk',CFG['kv'],'-ctv',CFG['kv'],'-fa','on','--jinja','--metrics',
                 '--offline','--no-webui']
+        if projector:
+            args+=['--mmproj',projector,'--image-max-tokens',2048]
+            if mode=='cpu':
+                args+=['--no-mmproj-offload']
         if mode=='cpu':
             args += ['--device','none','--no-kv-offload']
         elif spec.get('moe'):

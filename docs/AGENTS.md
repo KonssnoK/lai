@@ -14,9 +14,9 @@ The fixture is intentionally broken at HEAD. Independent review tasks on that fi
 
 | Tool | Purpose |
 | --- | --- |
-| options | List project, role and model names. |
-| submit | Queue project and goal with optional role, model, context, workflow and expected_summary. Returns a task ID. |
-| parallel | Submit up to eight jobs. The queue_limit default is 32 unfinished tasks. Earlier jobs may queue if a later entry is invalid. |
+| options | List projects, roles, models, vision support, mount aliases, workflows and parameter definitions. |
+| submit | Queue project and goal with optional role, model, context, inputs, shared brief, workflow, parameters and expected_summary. Returns a task ID. |
+| parallel | Submit up to eight jobs. For one project pass shared (brief text) and inputs (read-only names) once. Each job takes its own snapshots at execution time and uses its own token budget. Earlier jobs may queue if a later entry is invalid. |
 | result | Get status and concise evidence by task_id. Set wait_seconds from 0 to 60 to reduce polling. |
 | detail | Retrieve up to 3000 characters by task_id, kind (log or patch) and offset. Review sensitive material locally. |
 | cancel | Request cancellation at the next safe step. A running inference or command can take time to finish. |
@@ -60,7 +60,7 @@ Ask the agent to run focused, fix the failure, then finish. The agent can invoke
 
 ## ComfyUI
 
-Export a trusted workflow in API format. Add it under projects → your project → workflows in local.json. Each workflow entry has graph (the exported node object), output (a string node ID yielding PNG images) and optionally size (expected width and height). Review nodes and their inputs before enabling them. Only authorize graphs safe to run as the ComfyUI user, without credentials or publication steps. Avoid embedding private metadata. The graph is fixed. Neither goal text nor model output changes it.
+Export a trusted workflow in API format. Add it under projects → your project → workflows in local.json. Each workflow entry has graph (the exported node object), output (a string node ID yielding PNG images) and optionally size (expected width and height). Review nodes and their inputs before enabling them. Only authorize graphs safe to run as the ComfyUI user, without credentials or publication steps. Avoid embedding private metadata. The client can set only [declared parameters](ART.md). Goal text is never interpolated.
 
 Start ComfyUI on 127.0.0.1 port 8188. Submit this example to test the included preview graph.
 
@@ -73,7 +73,7 @@ The worker waits for other tasks and the ComfyUI queue to drain, releases GPU in
 ## Interpret results
 
 * queued means waiting for a worker, a free slot or another model to drain.
-* running means the task owns a slot. The default limits are 12 steps, 65536 cumulative tokens with conservative prompt budgeting and 480 seconds of execution. Model startup is separate.
+* running means the task owns a slot. Step limits use project role_steps first, then global role_steps (32 for automation and developer), then max_steps (12 by default). Defaults allow 65536 cumulative tokens and 480 seconds of execution. Model startup is separate. The compact result reports seconds and tokens_per_second including prompt tokens and time spent in tools.
 * passed means the configured checks succeeded. An optional expected_summary must also match exactly. For coding, inspect the patch and verify the tests cover the requested outcome. A passing compile check alone cannot establish semantic correctness.
 * escalated means intervention is needed. Inspect issues, validation and the relevant local trace before retrying. Repeated failed checks stop the task.
 * cancelled means work stopped. Check local files before removing a retained worktree.

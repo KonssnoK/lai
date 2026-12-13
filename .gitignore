@@ -5,4 +5,5 @@ state/
 __pycache__/
 *.log
 local.json
+local.json.bak*
 .env*

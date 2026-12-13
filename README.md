@@ -2,7 +2,7 @@
 
 Delegate repository work from Codex or Claude Code to local models. LAI runs one shared llama.cpp server and gives each task a detached Git worktree. The client receives a short result and the path to a patch. You review the patch before changing your project.
 
-[GitHub manual](docs/GITHUB.md) · [Agent manual](docs/AGENTS.md) · [Model choices and benchmark results](MODELS.md)
+[GitHub manual](docs/GITHUB.md) · [Agent manual](docs/AGENTS.md) · [Vision and image pipelines](docs/ART.md) · [Model choices and benchmark results](MODELS.md)
 
 ## Local dashboard
 
@@ -82,7 +82,7 @@ Review the preview before replacing the named lai entries. Restart clients after
 
 ## Register a project
 
-Only register trusted, local Git repositories with a committed HEAD. Copy config.json to local.json and edit projects. Keys in local.json replace complete top-level settings. Restart the worker after config changes. Example project entry for a pure-Python repository with no external dependencies
+Only register trusted, local Git repositories with a committed HEAD. Put just your overrides in local.json. Objects merge recursively, including projects and models. Lists and scalar values replace their defaults. Review inherited permissions, commands and workflows before reusing a project name. The dashboard and MCP refresh project and model definitions on discovery or submission. The worker reloads them once idle. Restart clients after software updates. The following example goes inside the projects object.
 
 ```json
 {
@@ -114,7 +114,7 @@ Apply reviewed changes separately. Concurrent patches are checked against the cu
 
 Each MCP adapter starts a worker contender. One file lock owns the queue and one llama-server. Projects share weights and separate chat histories. Model changes wait for active jobs. Cancelling is cooperative between steps. Restarted workers escalate interrupted tasks. Retry uses a new checkout. Run lai.py worker in a dedicated terminal for standalone CLI use. Keep the worker alive while tasks run.
 
-* development requests GPU inference. Close ComfyUI first.
+* development prefers GPU inference. Queued agents fall back to CPU when the GPU is busy, locked for training or short of VRAM. Task details show the reason.
 * creative keeps inference on CPU. The creative role can inspect the local ComfyUI queue or run [approved workflows](docs/AGENTS.md#comfyui) on port 8188.
 * auto uses CPU whenever that endpoint responds.
 * mixed checks queued ComfyUI work and a VRAM reserve before dispatch. Allocation changes wait for current calls. This cannot reserve memory against unrelated programs. Switch to creative and verify GPU memory before launching a large workflow.
@@ -139,7 +139,7 @@ The pool is allocated at server startup. Context reservations change without rel
 
 ## Trust boundaries
 
-Only use with trusted local clients and repositories. Git operations run as your account. Checkout filters, local Git configuration and Docker are trusted. Validation mounts a sanitized snapshot read-only, without network, credentials, Docker socket or repository metadata. Resource ceilings are per command. Model actions are restricted to text tools and approved Docker commands. Approved ComfyUI graphs run outside Docker with the privileges of ComfyUI. Do not put credentials in tasks, projects, graphs, logs, or approved images. Pattern screening is best effort. State includes full worktrees, prompts and debug data. Keep it private. localhost services are accessible to other local processes. Do not expose them to the LAN.
+Only use with trusted local clients and repositories. Git operations run as your account. Checkout filters, local Git configuration and Docker are trusted. Validation mounts a sanitized snapshot read-only, without network, credentials, Docker socket or repository metadata. Resource ceilings are per command. Agents can access allowlisted files, image views and approved Docker commands. Approved ComfyUI graphs run outside Docker with the privileges of ComfyUI. Do not put credentials in tasks, projects, graphs, logs, or approved images. Pattern screening is best effort. State includes full worktrees, input snapshots, prompts and debug data. Keep it private. localhost services are accessible to other local processes. Do not expose them to the LAN.
 
 ## Measurement
 

@@ -46,7 +46,8 @@ def snapshot():
     data['now']=time.time()
     data['options']=lai.options()
     data['settings']=tuning()
-    data['models']={k:{'file':m['file'],'installed':(ROOT/'models'/m['file']).is_file()}
+    data['models']={k:{'file':m['file'],'installed':all((ROOT/'models'/m[f]).is_file()
+                    for f in ('file','mmproj') if f in m)}
                     for k,m in CFG['models'].items()}
     keys=('id','project','role','model','workflow','status','summary','created','start',
           'seconds','tokens','device','context','escalation')
@@ -93,6 +94,19 @@ def artifact(uid,index):
             path.resolve().parent!=parent.resolve() or path.stat().st_size>64*1024**2):
         raise ValueError('Invalid artifact')
     return path
+
+
+def thumbnail(path):
+    from io import BytesIO
+    from PIL import Image
+    with Image.open(path,formats=['PNG']) as im:
+        if im.width*im.height>32000000:
+            raise ValueError('Image too large')
+        im.thumbnail((180,140))
+        im.info.clear()
+        buf=BytesIO()
+        im.save(buf,'PNG')
+        return buf.getvalue()
 
 
 class Console(ThreadingHTTPServer):
@@ -161,10 +175,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(self.server.data or {},code=200 if self.server.data else 503)
         if path=='/api/benchmarks':
             return self.send(comparisons())
-        match=re.fullmatch(r'/artifact/([0-9a-f]{32})/([0-7])',path)
+        match=re.fullmatch(r'/(?:artifact|preview)/([0-9a-f]{32})/([0-8])',path)
         if match:
             try:
                 p=artifact(match[1],int(match[2]))
+                if path.startswith('/preview/'):
+                    if p.suffix!='.png':
+                        raise ValueError('PNG required')
+                    return self.send(thumbnail(p),'image/png')
                 return self.send(p.read_bytes(),'application/octet-stream',filename=p.name)
             except (OSError,ValueError,IndexError):
                 pass

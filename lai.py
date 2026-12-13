@@ -9,21 +9,25 @@ import uuid
 import os
 import psutil
 import creative
+import assets
+from engine import refresh_catalog, device_choice, training_busy
 from cloud_usage import aggregate
 
 from filelock import FileLock, Timeout
 from mcp.server.fastmcp import FastMCP
 
 from agent import execute, clean, git, SECRET
-from engine import CFG, S, ROOT, Engine, allocation, hardware, comfy, context_for, tuning, validate_tuning
+from engine import CFG, S, ROOT, Engine, hardware, comfy, context_for, tuning, validate_tuning
 
 
 def refresh_settings():
     if S!=ROOT/'state':
         return
+    changed=refresh_catalog()
     settings=read(S/'dashboard-settings.json')
     if settings:
         CFG.update(validate_tuning(settings))
+    return changed
 
 mcp = FastMCP('lai')
 
@@ -65,13 +69,19 @@ def options() -> dict:
     refresh_settings()
     return {**{k:list(CFG[k]) for k in ('projects','models','roles')},
             'workflows':{p:list(spec.get('workflows',{})) for p,spec in CFG['projects'].items()},
+            'parameters':{p:{w:v.get('parameters',{}) for w,v in spec.get('workflows',{}).items()}
+                          for p,spec in CFG['projects'].items()},
+            'mounts':{p:list(spec.get('mounts',{})) for p,spec in CFG['projects'].items()},
+            'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],
+            'role_steps':CFG.get('role_steps',{}),'max_steps':CFG['max_steps'],
             'limits':{k:CFG.get(k) for k in ('context','role_context','max_context','context_pool','slots','queue_limit')}}
 
 
 @mcp.tool()
 def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None,
-           context:int|None=None,workflow:str|None=None) -> str:
-    """Queue a task. Optional context reserves tokens. For a fixed approved ComfyUI graph use role creative and workflow."""
+           context:int|None=None,workflow:str|None=None,inputs:list[str]|None=None,
+           parameters:dict|None=None,shared:str='') -> str:
+    """Queue an agent with @mount/file inputs or a creative workflow with declared parameters. See options()."""
     refresh_settings()
     model = model or CFG['default_model']
     if project not in CFG['projects'] or role not in CFG['roles'] or model not in CFG['models']:
@@ -82,6 +92,24 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
     if workflow is not None and (role!='creative' or not workflow or expected_summary is not None or
             workflow not in CFG['projects'][project].get('workflows',{})):
         raise ValueError('Workflow is not approved for this role and project')
+    spec=CFG['projects'][project]
+    if not isinstance(shared,str) or len(shared)>4000 or SECRET.search(shared):
+        raise ValueError('Invalid shared brief')
+    if inputs is None:
+        inputs=[]
+    if not isinstance(inputs,list) or len(inputs)>32 or not all(isinstance(n,str) for n in inputs):
+        raise ValueError('Expected up to 32 input paths')
+    if workflow:
+        if inputs or shared:
+            raise ValueError('Use workflow parameters for inputs')
+        creative.graph(spec,workflow,parameters)
+    elif parameters is not None:
+        raise ValueError('Parameters require a workflow')
+    elif sum(assets.mounted(spec,n).stat().st_size for n in inputs)>assets.LIMIT:
+        raise ValueError('Input budget exhausted')
+    if CFG['models'][model].get('mmproj') and sum(
+            Path(n).suffix.lower() in assets.IMAGE for n in set(inputs))>6:
+        raise ValueError('Vision supports up to six views')
     context = context_for(role,context) if not workflow else 0
     with FileLock(S/'queue.lock'):
         if sum(t['status'] in ('queued','running') for t in tasks())>=CFG['queue_limit']:
@@ -89,21 +117,27 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
         uid = uuid.uuid4().hex
         folder(uid).mkdir()
         save(dict(id=uid,project=project,role=role,model=model,goal=goal,created=time.time(),
+                  inputs=inputs,parameters=parameters,shared=shared,
                   status='queued',context=context,workflow=workflow,tokens=0,summary='',modified=[],validation=[],artifacts=[],
                   issues=[],confidence='unverified',escalation=None,expected_summary=expected_summary))
     return uid
 
 
 @mcp.tool()
-def parallel(jobs:list[dict]) -> list[str]:
-    """Queue up to eight jobs with submit arguments."""
+def parallel(jobs:list[dict],shared:str='',inputs:list[str]|None=None) -> list[str]:
+    """Queue up to eight jobs with an optional common brief and read-only input names."""
     if len(jobs)>8:
         raise ValueError('Batch too large')
-    return [submit(**job) for job in jobs]
+    if (shared or inputs) and len({j['project'] for j in jobs})>1:
+        raise ValueError('Shared context requires one project')
+    return [submit(**{**job,'shared':(shared+'\n'+job.get('shared','')).strip(),
+                       'inputs':(inputs or [])+(job.get('inputs') or [])}) for job in jobs]
 
 
 def summarize(task):
-    summary={k:v for k,v in task.items() if k not in ('goal','timings','created','start','expected_summary')}
+    summary={k:v for k,v in task.items() if k not in ('goal','timings','created','start','expected_summary','shared','inputs','parameters')}
+    if task.get('seconds'):
+        summary['tokens_per_second']=round(task.get('tokens',0)/task['seconds'],2)
     # Older task records can contain full checks, including inline code.
     summary['validation']=[dict(check=i,exit=c['exit']) if 'exit' in c else c
                            for i,c in enumerate(task['validation'],1)]
@@ -139,7 +173,7 @@ def retry(task_id:str,model:str='') -> str:
     if t['status'] not in ('escalated','cancelled'):
         raise ValueError('Not retryable')
     return submit(t['project'],t['goal'],t['role'],model or t['model'],t.get('expected_summary'),
-                  t.get('context'),t.get('workflow'))
+                  t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''))
 
 
 @mcp.tool()
@@ -204,6 +238,8 @@ def run(t):
             creative.execute(t,folder(t['id']),save)
         else:
             execute(t,folder(t['id']),save)
+        if t['status']=='passed':
+            assets.publish(t,folder(t['id']),CFG['projects'][t['project']])
     except Exception as error:
         fail(t,error)
     t['seconds']=round(time.time()-t['start'],3)
@@ -228,14 +264,14 @@ def worker():
                 busy = {f:v for f,v in busy.items() if not f.done()}
                 if not busy:
                     before=tuning()
-                    refresh_settings()
-                    if any(before[k]!=CFG[k] for k in ('slots','context_pool','max_context')):
+                    if refresh_settings() or any(before[k]!=CFG[k] for k in ('slots','context_pool','max_context')):
                         engine.stop()
                 mode = read(S/'profile.json','auto')
-                if not busy and engine.key and (time.time()-last>300 or
-                    (engine.key[1]=='gpu' and (mode=='creative' or
-                     (mode=='auto' and comfy() is not None) or (mode=='mixed' and comfy())))):
-                    engine.stop()
+                if not busy and engine.key:
+                    queue=comfy() if engine.key[1]=='gpu' else None
+                    if time.time()-last>300 or (engine.key[1]=='gpu' and (
+                            mode=='creative' or training_busy() or queue or (mode=='auto' and queue is not None))):
+                        engine.stop()
                 write(S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),
                                           settings=tuning(),
                                           reserved_context=sum(busy.values()),pool=CFG['context_pool']))
@@ -254,11 +290,11 @@ def worker():
                                 break
                             if engine.key and engine.key[1]=='gpu':
                                 engine.stop()
-                            if comfy():
+                            if training_busy() or comfy():
                                 if time.time()-t['created']>=CFG['timeout']:
-                                    raise RuntimeError('ComfyUI queue remained busy')
-                                break
-                            t.update(status='running',start=time.time(),device='comfyui')
+                                    raise RuntimeError('ComfyUI or training remained busy')
+                                continue
+                            t.update(status='running',start=time.time(),device='comfyui',allocation_reason='Approved workflow, GPU training lock absent')
                             save(t)
                             busy[pool.submit(run,t)] = 0
                             break
@@ -269,11 +305,12 @@ def worker():
                             if busy:
                                 break
                             engine.stop()
-                        key = (t['model'],allocation(t['model'],mode,engine.key))
+                        device,reason=device_choice(t['model'],mode,engine.key)
+                        key = (t['model'],device)
                         if busy and engine.key!=key:
                             break
                         engine.load(*key)
-                        t.update(status='running',start=time.time(),device=key[1])
+                        t.update(status='running',start=time.time(),device=key[1],allocation_reason=reason)
                         save(t)
                         busy[pool.submit(run,t)] = t['context']
                     except Exception as error:

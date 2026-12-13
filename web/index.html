@@ -38,6 +38,8 @@
 <form id="job" class="pad"><div class="grid two"><label>Project<select name="project"></select></label><label>Role<select name="role"></select></label></div>
 <label>Goal<textarea required rows="5" maxlength="4000" name="goal" placeholder="Describe the change and how to verify it. Leave out secrets."></textarea></label>
 <label id="workflowLabel" hidden>Approved ComfyUI workflow<select name="workflow"></select></label>
+<label id="slotLabel" hidden>Workflow parameters (JSON)<input name="parameters" placeholder="{}"><small id="slotHint"></small></label>
+<label id="mountLabel" hidden>Read-only inputs (one per line)<textarea name="inputs" rows="2"></textarea></label>
 <div class="grid two" id="inferenceFields"><label>Model<select name="model"></select></label><label>Context tokens<input type="number" name="context" min="1024"></label></div>
 <button class="primary">Queue task →</button></form></dialog>
 <dialog id="inspect"><div class="heading"><h2>Task details</h2><button class="close" aria-label="Close">×</button></div><div class="pad"><div id="detail"></div><div id="tools" class="actions"></div><div id="files"></div><pre id="log" hidden></pre><button id="more" hidden>Load more</button></div></dialog>

@@ -50,6 +50,12 @@ def install(name):
     model, quant = name.split(':')
     repo = 'unsloth/' + model + '-GGUF'
     info = metadata(f'https://huggingface.co/api/models/{repo}?blobs=true')
+    if quant=='mmproj':
+        key='mmproj-F16.gguf'
+        item=next(f for f in info['siblings'] if f['rfilename']==key)
+        download(f"https://huggingface.co/{repo}/resolve/{info['sha']}/{key}",
+                 ROOT/'models'/f'{model}-{key}', item['lfs']['sha256'])
+        return
     files = [f for f in info['siblings'] if re.fullmatch(
         f'({quant}/)?{model}-{quant}(-[0-9]+-of-[0-9]+)?[.]gguf', f['rfilename'], re.I)]
     if not files:

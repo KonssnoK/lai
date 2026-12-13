@@ -1,6 +1,7 @@
 {
   "default_model": "qwen4",
   "models": {
+    "vision": {"file":"Qwen3.5-4B-Q4_K_M.gguf","mmproj":"Qwen3.5-4B-mmproj-F16.gguf","gpu_mb":6500},
     "q38": {"file":"Qwen3.8-27B-UD-Q4_K_M.gguf","gpu_mb":11300,"layers":22},
     "coder": {"file":"Qwen3-Coder-Next-Q3_K_M.gguf","gpu_mb":11000,"moe":true,"cpu_layers":42},
     "q6": {"file":"Qwen3.5-4B-Q6_K.gguf","gpu_mb":5600},
@@ -28,6 +29,7 @@
   "reserve_mb": 2048,
   "timeout": 480,
   "max_steps": 12,
+  "role_steps": {"automation":32,"developer":32},
   "max_tokens": 65536,
   "roles": {
     "developer": "Implement the requested change with minimal edits.",
@@ -62,6 +64,7 @@
       "commands": {"inspect":["python","-m","unittest","-v"]},
       "workflows": {
         "diagnostic": {
+          "parameters":{"color":{"node":"1","input":"color","type":"int","min":0,"max":16777215}},
           "graph": {
             "1":{"class_type":"EmptyImage","inputs":{"width":64,"height":64,"batch_size":1,"color":4210752}},
             "2":{"class_type":"PreviewImage","inputs":{"images":["1",0]}}

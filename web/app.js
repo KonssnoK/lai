@@ -111,7 +111,8 @@ function syncForm(){
   const flows=data.options.workflows[job.project.value]||[];
   $('workflowLabel').hidden=job.role.value!=='creative'||!flows.length;
   options(job.workflow,['',...flows],'',v=>v||'No workflow · use agent');
-  $('inferenceFields').hidden=false;
+  job.inputs.value='';
+  job.workflow.onchange();
   job.context.max=Math.min(data.settings.context_pool,data.settings.max_context);
   job.context.placeholder=num(data.options.limits.role_context[job.role.value]||data.settings.context);
 }
@@ -136,6 +137,9 @@ async function inspect(id,refresh=false){
     (active(t)||t.start?'<div class="timebar"><i style="width:'+fill(100*wait/(wait+elapsed||1))+'%"></i><b style="flex:1"></b></div><small>Queued '+sec(wait)+' · Execution '+sec(elapsed)+'</small>':'')+
     '<div class="rule"></div><h3>Result</h3><p class="break">'+esc(t.summary||t.escalation||cap(t.status))+'</p>'+
     (t.summary&&t.escalation?'<p>'+esc(t.escalation)+'</p>':'')+
+    (t.allocation_reason?line('Device choice',esc(t.allocation_reason)):'')+
+    (t.tokens_per_second?line('Tokens / second',num(t.tokens_per_second,2)):'')+
+    (t.verdict?line('Visual review',(t.verdict.pass?'Pass':'Fail')+' · '+num(t.verdict.confidence*100)+'% confidence')+'<p class="break">'+esc(t.verdict.defects.join(' · '))+'</p>':'')+
     t.validation.map(c=>line(c.png||'Check '+c.check,esc(c.crc||'Exit '+c.exit))).join('')+
     (t.modified.length?'<p class="break">Modified · '+esc(t.modified.join(', '))+'</p>':'');
   if(!refresh||$('tools').dataset.state!==t.status){
@@ -143,7 +147,9 @@ async function inspect(id,refresh=false){
     $('tools').innerHTML=(active(t)?'<button id="cancel" class="warn">Cancel task</button>':['escalated','cancelled'].includes(t.status)?'<select aria-label="Retry model" id="retryModel"></select><button id="retry">Retry</button>':'')+
       '<button id="trace">View log</button>'+(t.artifacts.some(x=>x.endsWith('.patch'))?'<button id="patch">View patch</button>':'');
     if($('retryModel'))options($('retryModel'),data.options.models,t.model,x=>labels[x]||x);
-    $('files').innerHTML=t.artifacts.map((path,i)=>'<a download href="/artifact/'+id+'/'+i+'">↓ Download '+esc(path.split(/[\\/]/).at(-1))+'</a>').join('');
+    $('files').innerHTML=t.artifacts.map((path,i)=>'<a download href="/artifact/'+id+'/'+i+'">'+
+      (path.endsWith('.png')?'<img loading="lazy" alt="Output preview" src="/preview/'+id+'/'+i+'"><br>':'')+
+      '↓ Download '+esc(path.split(/[\\/]/).at(-1))+'</a>').join('');
   }
 }
 async function excerpt(kind,append=false){
@@ -198,12 +204,23 @@ $('profile').onchange=()=>perform(async()=>{
 },$('profile'));
 $('new').onclick=openForm;
 job.project.onchange=job.role.onchange=syncForm;
-job.workflow.onchange=()=>{$('inferenceFields').hidden=!!job.workflow.value};
+job.workflow.onchange=()=>{
+  const project=job.project.value,flow=job.workflow.value;
+  const mounts=data.options.mounts?.[project]||[],slots=data.options.parameters?.[project]?.[flow]||{};
+  $('inferenceFields').hidden=!!flow;
+  $('mountLabel').hidden=!!flow||!mounts.length;
+  job.inputs.placeholder=mounts.map(m=>'@'+m+'/file').join('\n');
+  $('slotLabel').hidden=!Object.keys(slots).length;
+  job.parameters.value='';
+  $('slotHint').textContent=Object.entries(slots).map(([k,s])=>k+' ('+s.type+')').join(', ');
+};
 $('job').onsubmit=e=>{
   e.preventDefault();
   perform(async()=>{
     const args=Object.fromEntries(new FormData(e.target));
     args.workflow=args.workflow||null;
+    args.inputs=args.workflow?[]:args.inputs.split('\n').map(s=>s.trim()).filter(Boolean);
+    args.parameters=args.workflow&&args.parameters?JSON.parse(args.parameters):null;
     args.context=!args.workflow&&args.context?Number(args.context):null;
     const id=await request('submit',args);
     $('create').close();location.hash='tasks';await inspect(id);

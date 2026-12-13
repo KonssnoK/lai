@@ -39,7 +39,7 @@ class Tests(TestCase):
             self.assertEqual(lai.result(uid)['context'],32768)
             with self.assertRaisesRegex(ValueError,'Queue full'):
                 lai.submit('demo','overflow')
-            for value in (0,-1,65536):
+            for value in (0,-1,engine.CFG['max_context']+1):
                 with self.assertRaisesRegex(ValueError,'Context'):
                     lai.submit('demo','invalid',context=value)
 
