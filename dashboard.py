@@ -41,6 +41,35 @@ def comparisons():
     return rows[::-1]
 
 
+def chat_list(rows):
+    roots=lai.chat_index(rows)
+    parents={t.get('parent_id') for t in rows if t.get('direct')}
+    titles={t['id']:' '.join(t['goal'].split())[:72] for t in rows if roots.get(t['id'])==t['id']}
+    return [dict(id=t['id'],title=titles[roots[t['id']]],model=t['model'],status=t['status'],
+                 turn=t.get('turn',1),created=t['created'])
+            for t in reversed(rows) if t['id'] in roots and t['id'] not in parents
+            and not (lai.folder(roots[t['id']])/'archived').exists()]
+
+
+def archive_chat(task_id,archived):
+    if type(archived) is not bool:
+        raise ValueError('Expected archive flag')
+    with FileLock(S/'queue.lock',timeout=3):
+        rows=lai.tasks()
+        roots=lai.chat_index(rows)
+        if task_id not in roots:
+            raise ValueError('Unknown chat')
+        root=roots[task_id]
+        marker=lai.folder(root)/'archived'
+        if archived:
+            if any(roots.get(t['id'])==root and t['status'] in ('queued','running') for t in rows):
+                raise ValueError('Stop active replies in this chat before archiving')
+            marker.touch()
+        else:
+            marker.unlink(missing_ok=True)
+    return root
+
+
 def snapshot():
     data=lai.metrics()
     data['now']=time.time()
@@ -51,11 +80,21 @@ def snapshot():
                     for k,m in CFG['models'].items()}
     keys=('id','project','role','model','workflow','status','summary','created','start',
           'seconds','tokens','device','context','escalation','loading_at','load_seconds','queue_reason')
-    data['tasks']=[{k:t.get(k) for k in keys} for t in reversed(lai.tasks())]
+    rows=lai.tasks()
+    roots=lai.chat_index(rows)
+    archived={root for root in set(roots.values()) if (lai.folder(root)/'archived').exists()}
+    data['tasks']=[dict({k:t.get(k) for k in keys},chat=roots.get(t['id']),
+                        archived=roots.get(t['id']) in archived) for t in reversed(rows)]
     return data
 
 
 def action(name,params):
+    if name=='chats':
+        return chat_list(lai.tasks())
+    if name=='chat_titles':
+        return {t['id']:' '.join(t['goal'].split())[:72] for t in lai.tasks() if t.get('direct')}
+    if name=='archive':
+        return archive_chat(**params)
     if name=='prompt':
         if not (lai.read(S/'engine.json') or {}).get('direct'):
             raise ValueError('Start the updated LAI worker before sending prompts')
@@ -87,8 +126,14 @@ def action(name,params):
             raise ValueError('Unknown task')
         t=lai.summarize(record)
         t.update(goal=record['goal'],created=record['created'],start=record.get('start'),now=time.time())
-        if t.get('direct') and t['status']=='passed':
-            t['answer']=lai.read(lai.folder(uid)/'answer.json')
+        if t.get('direct'):
+            if t['status']=='passed':
+                t['answer']=lai.read(lai.folder(uid)/'answer.json')
+            elif t['status']=='running':
+                try:
+                    t['partial']=lai.read(lai.folder(uid)/'partial.json')
+                except FileNotFoundError:
+                    pass  # The worker just finalized the answer.
             try:
                 t['history']=lai.history(t.get('parent_id'))
             except ValueError:

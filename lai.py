@@ -63,6 +63,15 @@ def tasks():
                   key=lambda t:t['created'])
 
 
+def chat_index(rows):
+    """Map prompt turns, including old records and branches, to their first turn."""
+    roots={}
+    for row in rows:
+        if row.get('direct'):
+            roots[row['id']]=roots.get(row.get('parent_id'),row['id'])
+    return roots
+
+
 @mcp.tool()
 def options() -> dict:
     """List authorized projects, roles and models."""
@@ -161,8 +170,13 @@ def enqueue(project,goal,role,model,context,reasoning_effort,**extra):
     if reasoning_effort not in allowed:
         raise ValueError('Supported reasoning effort: '+', '.join(allowed))
     with FileLock(S/'queue.lock'):
-        if sum(t['status'] in ('queued','running') for t in tasks())>=CFG['queue_limit']:
+        rows=tasks()
+        if sum(t['status'] in ('queued','running') for t in rows)>=CFG['queue_limit']:
             raise ValueError('Queue full')
+        if extra.get('parent_id'):
+            root=chat_index(rows)[extra['parent_id']]
+            if (folder(root)/'archived').exists():
+                raise ValueError('Restore this chat from Tasks before continuing')
         uid = uuid.uuid4().hex
         folder(uid).mkdir()
         save(dict(id=uid,project=project,role=role,model=model,goal=goal,created=time.time(),
@@ -291,8 +305,14 @@ def answer(t):
     if (path/'cancel').exists():
         raise InterruptedError()
     messages,budget=conversation(t['goal'],t.get('parent_id'),t['context'])
-    text,usage,timing=infer(messages,budget,CFG['timeout'],t.get('reasoning_effort','off'),
-                            token_progress(t,path,save),plain=True)
+    def preview(text):
+        if text and '<think>' not in text and '</think>' not in text:
+            write(path/'partial.json',clean(text))
+    try:
+        text,usage,timing=infer(messages,budget,CFG['timeout'],t.get('reasoning_effort','off'),
+                                token_progress(t,path,save),plain=True,preview=preview)
+    finally:
+        (path/'partial.json').unlink(missing_ok=True)
     t.update(tokens=usage['total_tokens'],generated_tokens=usage['completion_tokens'],timings=timing)
     if (path/'cancel').exists():
         raise InterruptedError()

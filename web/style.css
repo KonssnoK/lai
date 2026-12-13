@@ -43,5 +43,29 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:315px;overflow:auto;c
 #detail .break{white-space:pre-wrap}#reply{color:var(--ink);font-size:15px;line-height:1.6}
 .timebar em{background:var(--blue)}.loading{color:var(--blue);background:#152b44}
 :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+#chats{display:grid;grid-template-columns:minmax(230px,26%) minmax(0,1fr);gap:16px;height:max(570px,calc(100dvh - 220px))}
+.threads,.conversation{display:flex;flex-direction:column;min-height:0}
+#chatList,#messages{overflow:auto;overscroll-behavior:contain}
+#chatList{padding:8px}.thread{display:grid;gap:4px;padding:13px;border-radius:9px;color:var(--ink);border:1px solid transparent}
+.thread strong,.thread small,#chatTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.thread:hover{background:#1b222e}.thread.chosen{background:#182c30;border-color:#28504a}
+.thread span{display:flex;align-items:center;justify-content:space-between;margin-top:3px}
+.threads button,#chatActions button,#queue button,.copyChat{padding:5px 10px;font-size:12px}
+#chatActions{flex-shrink:0}#messages{flex:1;padding:20px clamp(14px,4vw,48px)}
+.welcome{text-align:center;margin:10vh auto}.message{margin:0 0 20px;overflow-wrap:anywhere}
+.message div{white-space:pre-wrap;line-height:1.65;font-size:15px;margin-top:5px}
+.message.user{width:fit-content;max-width:90%;margin-left:auto;background:#202936;padding:11px 17px;border-radius:14px 14px 3px 14px}
+.message.user small{color:var(--blue)}.message.assistant small{color:var(--mint)}
+.copyChat{margin-left:10px}#promptForm{border-top:1px solid var(--edge);gap:10px}
+#promptForm textarea{width:100%;min-height:65px;max-height:24vh}#promptForm .actions{align-items:flex-end}
+#promptForm label{font-size:12px;gap:4px}#promptForm input{width:105px}#promptForm label:first-child{flex:1;min-width:140px}
+#promptForm select,#promptForm input{padding:8px}#chatTitle{max-width:65%}
+@media(max-width:850px){
+  #chats{grid-template-columns:1fr;grid-template-rows:auto minmax(520px,75dvh);height:auto}
+  #chatList{display:flex;gap:6px}.thread{min-width:190px;max-width:220px;padding:8px}
+  #chatList .empty{padding:6px}#chatActions{gap:4px}#promptForm{padding:12px}
+  .bar nav{gap:10px;overflow:auto;white-space:nowrap}.bar nav a{font-size:12px}
+  .conversation .heading,.filters{flex-wrap:wrap}
+}
 @media(max-width:980px){.lower{grid-template-columns:1fr}.wrap{width:95%}.bar{gap:30px}nav{gap:17px}.card,.plot{padding-left:15px;padding-right:15px}.grid{gap:12px}.metric{font-size:12px}}
 @media(max-width:760px){.bar{flex-wrap:wrap;height:auto;gap:0;padding-top:12px}nav{width:100%;order:3;justify-content:space-between;height:48px;gap:0;font-size:13px}.wrap{width:92%}.intro{align-items:flex-start;flex-direction:column;margin:20px 0}.four{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}.plot:nth-child(2){border:0}.plot:nth-child(n+3){margin-top:18px}.card{padding:13px}.big{font-size:26px}.number{font-size:21px}.number span{font-size:12px}.heading{padding:14px}.actions{gap:7px}footer{flex-wrap:wrap}.metric svg{display:none}#speed{grid-template-columns:1fr 1fr;gap:10px}#speed svg{order:3;grid-column:span 2}th,td{padding:10px}.profile{padding-left:7px}.profile select{max-width:112px}.profile span{font-size:12px}}

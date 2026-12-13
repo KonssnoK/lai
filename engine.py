@@ -241,7 +241,7 @@ def efforts(model):
     return ['off']
 
 
-def stream_reply(request,timeout,progress):
+def stream_reply(request,timeout,progress,preview=None):
     deadline=time.monotonic()+timeout
     content=[]
     usage=None
@@ -272,6 +272,8 @@ def stream_reply(request,timeout,progress):
             timing=part.get('timings') or timing
             if now>=next_update and 'predicted_n' in timing:
                 progress(timing)
+                if preview:
+                    preview(''.join(content))
                 next_update=now+1
     if not usage or not finish:
         raise RuntimeError('Incomplete model response')
@@ -279,7 +281,7 @@ def stream_reply(request,timeout,progress):
                 usage=usage,timings=timing)
 
 
-def infer(messages, limit, timeout, reasoning_effort='off', progress=None, *, plain=False):
+def infer(messages, limit, timeout, reasoning_effort='off', progress=None, *, plain=False,preview=None):
     template={'enable_thinking':reasoning_effort!='off'}
     if reasoning_effort not in ('off','on'):
         template['reasoning_effort']=reasoning_effort
@@ -288,7 +290,7 @@ def infer(messages, limit, timeout, reasoning_effort='off', progress=None, *, pl
         chat_template_kwargs=template,
         **({} if plain else {'response_format':{'type':'json_object'}}))
     if progress:
-        data=stream_reply(request,timeout,progress)
+        data=stream_reply(request,timeout,progress,preview)
     else:
         response=HTTP.post(API+'/v1/chat/completions',json=request,
                            headers={'Authorization':'Bearer '+KEY},timeout=timeout)

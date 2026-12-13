@@ -70,6 +70,34 @@ class DashboardTests(unittest.TestCase):
     def test_stop(self):
         self.assertEqual(self.call('stop'),'stopping')
 
+    def test_chat_archive_and_parallel_isolation(self):
+        lai.write(self.state/'engine.json',dict(direct=True))
+        one,two=[self.call('prompt',goal=goal) for goal in ['First','Second']]
+        self.assertEqual(len(self.call('chats')),2)
+        task=lai.read(lai.folder(one)/'task.json')
+        task.update(status='running',start=lai.time.time())
+        lai.save(task)
+        lai.write(lai.folder(one)/'partial.json','Hello')
+        self.assertEqual(self.call('task',task_id=one)['partial'],'Hello')
+        self.assertNotIn('partial',self.call('task',task_id=two))
+        self.call('cancel',task_id=two)
+        self.assertFalse((lai.folder(one)/'cancel').exists())
+        task.update(status='passed')
+        lai.save(task)
+        lai.write(lai.folder(one)/'answer.json','Hello there')
+        child=self.call('prompt',goal='Follow up',parent_id=one)
+        self.assertEqual(self.client.post('/api/archive',json=dict(task_id=one,archived=True)).status_code,400)
+        task=lai.read(lai.folder(child)/'task.json')
+        task.update(status='cancelled')
+        lai.save(task)
+        self.assertEqual(self.call('archive',task_id=child,archived=True),one)
+        self.assertEqual([c['id'] for c in self.call('chats')],[two])
+        self.assertEqual(self.client.post('/api/prompt',json=dict(goal='hidden',parent_id=one)).status_code,400)
+        self.call('archive',task_id=one,archived=False)
+        self.assertEqual(self.call('chats')[0]['title'],'First')
+        self.assertEqual(self.call('task',task_id=child)['history'][1]['content'],'Hello there')
+        self.assertEqual(self.call('chat_titles')[child],'Follow up')
+
     def test_queue_and_load_timing(self):
         uid=self.call('submit',project='demo',goal='test timing',model='small')
         task=lai.tasks()[0]
