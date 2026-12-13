@@ -1,5 +1,6 @@
 """Exercise the vision agent and Docker image using a synthetic fixture only."""
 from pathlib import Path
+import argparse
 import tempfile
 import time
 from PIL import Image
@@ -9,6 +10,10 @@ import lai
 
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--model',default='vision',choices=[
+        key for key,spec in engine.CFG['models'].items() if spec.get('mmproj')])
+    model=parser.parse_args().model
     with tempfile.TemporaryDirectory(dir=engine.S) as tmp:
         root=Path(tmp)
         engine.S=lai.S=root
@@ -24,10 +29,10 @@ def main():
         agent.git(root/'repo','-c','user.email=test@example.invalid','-c','user.name=LAI','commit','--allow-empty','-m','fixture')
         uid=lai.submit('fixture','Use view on @test/sample.png with box [0,0,64,64] and scale 4. '
                        'Name its color in English in summary. Pass if uniform.',role='reviewer',
-                       model='vision',context=16384,inputs=['@test/sample.png'])
+                       model=model,context=16384,inputs=['@test/sample.png'])
         server=engine.Engine()
         try:
-            server.load('vision','cpu')
+            server.load(model,'cpu')
             task=lai.tasks()[0]
             task.update(status='running',start=time.time())
             lai.run(task)

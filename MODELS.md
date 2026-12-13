@@ -2,12 +2,23 @@
 
 Windows 11 build 26300, Ryzen 9 9950X3D, 16 physical cores, RTX 5080 with 16303 MiB and NVIDIA 610.88. Python 3.12.10, llama.cpp b13171 (88405c1af), Windows CUDA 13.5 bundle. The driver reports CUDA 13.3. On-device inference ran successfully. The [server reference](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) describes CPU MoE, cache, fit and slot controls.
 
-* [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) reports DeepSWE 61.8 and Terminalbench 4.1 score 21.2. [Upstream](https://github.com/QwenLM/Qwen4) documents llama.cpp support. The [Unsloth build](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) uses a dynamic quantization. Its two Q4 shards include more data than a 35B parameter name alone suggests. The server warned about unused block 40 tensors. No speculation or vision was tested.
+* [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) reports DeepSWE 61.8 and Terminalbench 4.1 score 21.2. [Upstream](https://github.com/QwenLM/Qwen4) documents llama.cpp support. The [Unsloth build](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) uses a dynamic quantization. Its two Q4 shards include more data than a 35B parameter name alone suggests. The server warned about unused block 40 tensors. Speculative decoding was not tested.
 * [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) reports 61.7 SWE-bench Pro, 73.0 Terminal Bench 2.1 and 79.5 IFBench. [GGUF files](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) exist. A dense candidate for harder tasks if the MoE fails.
 * [Qwen3-Coder-Next](https://huggingface.co/Qwen/Qwen3-Coder-Next) reports SWE-bench Pro 44.3, Verified 70.6 and Terminalbench 2 score 36.2. The [80B GGUF](https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF) at roughly 48 GB plus cache and system reserve can fit the machine with more free RAM. No demonstrated advantage on this fixture justifies keeping it resident.
 * [Qwen3.5-4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) is a control for low-latency tasks. Standard Q4_K_M, Q6_K and Q8_0 are roughly 2.74, 3.53 and 4.48 GB. Qwen4 UD-Q4_K_M differs from standard Q4_K_M. A larger Qwen4 UD-Q6_K_XL is about 51 GB and would need additional free RAM. Do not extrapolate quality from the small control.
 
 Different harnesses, task revisions, contexts and thinking budgets preclude a direct ranking. Terminal results are proxies for agentic use. The local suite checks JSON tool requests and observed edits. There is no matched native function-calling score across all four candidates. [OpenCode](https://opencode.ai/docs/build/plugins/server) supports session permission hooks. The prototype instead uses the MCP SDK with a narrow action loop, allowing only registered paths and preconfigured validation commands. No arbitrary shell, recursive delegation or cloud fallback is exposed.
+
+## Vision checks
+
+One CPU run per model with 24 threads, one 16K slot and an F16 projector. [vision_bench.py](vision_bench.py) tests shape recognition, a 4× crop, a changed quadrant and an identical pair. Throughput includes image processing and short JSON responses. It excludes server startup, agent tools and Docker.
+
+| Model ID | Correct | Startup | Four checks | Checks/min |
+|---|---:|---:|---:|---:|
+| vision | 4/4 | 3.14 s | 6.10 s | 39.34 |
+| qwen4-vision | 4/4 | 11.38 s | 10.74 s | 22.35 |
+
+These simple synthetic cases establish basic image handling. They cannot rank fine-detail review quality. The 13000 MiB GPU estimate for qwen4-vision is a conservative scheduling setting. GPU memory use remains unmeasured. See the [vision manual](docs/ART.md) for setup.
 
 ## Initial cold quick run
 

@@ -7,7 +7,8 @@ const when=t=>new Date(t*1000).toLocaleString(undefined,{month:'short',day:'nume
 const cap=x=>x.charAt(0).toUpperCase()+x.slice(1);
 const pageNames={overview:'Local agent activity and system performance',tasks:'Queue, execution history and outputs',benchmarks:'Validated work, inference speed and cloud usage',settings:'Shared inference and scheduling limits'};
 const inks=['mint','blue','violet','orange'];
-const labels={small:'Qwen3.5 4B · Q4',q6:'Qwen3.5 4B · Q6',q8:'Qwen3.5 4B · Q8',qwen4:'Qwen4 35B',q38:'Qwen3.8 27B',coder:'Coder Next 80B'};
+const labels={vision:'Qwen3.5 4B · Vision','qwen4-vision':'Qwen4 35B · Vision',
+  small:'Qwen3.5 4B · Q4',q6:'Qwen3.5 4B · Q6',q8:'Qwen3.5 4B · Q8',qwen4:'Qwen4 35B',q38:'Qwen3.8 27B',coder:'Coder Next 80B'};
 const model=x=>esc(labels[x]||x);
 const badge=x=>'<span class="badge '+esc(x)+'">'+esc(x)+'</span>';
 const line=(a,b)=>'<div class="line"><span>'+esc(a)+'</span><b>'+b+'</b></div>';

@@ -6,17 +6,20 @@ Call `options()` from the LAI MCP client first. Use an authorized project and mo
 
 ## Install from PowerShell
 
-Run from the checkout after the normal setup. The vision model shares its weights with `small` and adds a matching projector.
+Run from the checkout after the normal setup. Choose `vision` for Qwen3.5-4B or `qwen4-vision` for Qwen4-35B-A3B. They reuse the weights of `small` and `qwen4` respectively. Each requires its own projector. The following commands assume the Qwen4 UD-Q4_K_M shards are already installed.
 
 ```powershell
 $p = ".\.venv\Scripts\python.exe"
 & $p -m pip install -r requirements.txt
 & $p install.py Qwen3.5-4B:Q4_K_M Qwen3.5-4B:mmproj
+& $p install.py Qwen4-35B-A3B:mmproj
 Get-Content Dockerfile.art -Raw | docker build -t lai-art:1 -
 & $p art_smoke.py
+& $p art_smoke.py --model qwen4-vision
+& $p vision_bench.py
 ```
 
-The test uses CPU inference on port 18190, a synthetic image and Docker. It checks a color verdict and PNG export. For a separate non-generative preview on an idle ComfyUI instance run `& $p workflow_smoke.py`.
+The smoke tests use CPU inference on port 18190, a synthetic image and Docker. They check a color verdict and PNG export. The [vision benchmark](../MODELS.md#vision-checks) runs sequentially on port 18191 and stores reports under `state/vision-bench/`. Run it while LAI is idle to leave enough RAM for the separate server. For a non-generative preview on an idle ComfyUI instance run `& $p workflow_smoke.py`.
 
 ## Register a project
 
@@ -53,7 +56,7 @@ Use `@art/approved/run/a.png` in a task. The agent can attach additional known n
 Example MCP submit arguments
 
 ```json
-{"project":"studio","role":"reviewer","model":"vision","context":16384,
+{"project":"studio","role":"reviewer","model":"qwen4-vision","context":16384,
  "inputs":["@art/approved/run/a.png","@art/approved/reference.png"],
  "goal":"View both images. Check alignment against the reference. Inspect the first image again with box [10,10,90,90] at scale 4. Report visible defects."}
 ```

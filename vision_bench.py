@@ -1,0 +1,82 @@
+"""Run a small, CPU-only visual regression suite without using project data."""
+import argparse
+import json
+import time
+import uuid
+
+from PIL import Image, ImageDraw
+
+import assets
+import engine
+
+
+def cases(folder):
+    # Both versions share the same coordinates. Only the bottom-left mark changes.
+    paths=[]
+    for i,color in enumerate(('green','blue')):
+        frame=Image.new('RGB',(256,256),'white')
+        draw=ImageDraw.Draw(frame)
+        draw.rectangle((30,30,98,98),fill='red')
+        draw.ellipse((154,30,222,98),fill='blue')
+        draw.rectangle((30,154,98,222),fill=color)
+        draw.ellipse((154,154,222,222),fill='orange')
+        path=folder/f'{i}.png'
+        frame.save(path)
+        paths.append(path)
+    original,changed=map(assets.view,paths)
+    yield 'shape','What shape is the top right mark? circle or square',[original],'circle'
+    yield 'crop','What color is the central mark? red, blue, green or orange',[
+        assets.view(paths[0],[16,140,112,236],4)],'green'
+    prompt='Which quadrant changed color? Answer top-left, top-right, bottom-left, bottom-right or none.'
+    yield 'difference',prompt,[original,changed],'bottom-left'
+    yield 'control',prompt,[original,original],'none'
+
+
+def measure(model,folder):
+    engine.S=folder/model
+    engine.S.mkdir()
+    server=engine.Engine()
+    try:
+        start=time.perf_counter()
+        server.load(model,'cpu')
+        load=time.perf_counter()-start
+        rows=[]
+        for name,prompt,images,expected in cases(engine.S):
+            content=[dict(type='text',text=prompt+' Return JSON with one string field "answer".'),*images]
+            start=time.perf_counter()
+            raw,usage,_=engine.infer([dict(role='user',content=content)],64,180)
+            seconds=time.perf_counter()-start
+            try:
+                answer=json.loads(raw)['answer'].strip().lower()
+            except (ValueError,TypeError,KeyError,AttributeError):
+                answer=None
+            rows.append(dict(case=name,answer=answer,expected=expected,correct=answer==expected,
+                             seconds=round(seconds,3),generated=usage['completion_tokens']))
+            print(model,rows[-1],flush=True)
+        elapsed=sum(r['seconds'] for r in rows)
+        result=dict(model=model,device='cpu',threads=engine.CFG['threads'],load_seconds=round(load,3),
+                    correct=sum(r['correct'] for r in rows),total=len(rows),seconds=round(elapsed,3),
+                    checks_per_minute=round(60*len(rows)/elapsed,2),cases=rows)
+        (engine.S/'result.json').write_text(json.dumps(result,indent=2),encoding='utf8')
+        print({k:v for k,v in result.items() if k!='cases'},flush=True)
+    finally:
+        server.stop()
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('models',nargs='*',default=['vision','qwen4-vision'])
+    models=parser.parse_args().models
+    if any(m not in ('vision','qwen4-vision') for m in models):
+        parser.error('Choose vision or qwen4-vision')
+    folder=engine.S/'vision-bench'/uuid.uuid4().hex
+    folder.mkdir(parents=True)
+    print(folder,flush=True)
+    engine.CFG.update(port=18191,slots=1,context_pool=16384,max_context=16384)
+    engine.API='http://127.0.0.1:18191'
+    for model in models:
+        measure(model,folder)
+
+
+if __name__=='__main__':
+    main()
