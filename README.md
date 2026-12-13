@@ -1,0 +1,77 @@
+# LAI
+
+Local asynchronous coding workers for Windows 11. Use Python 3.12, Git, Docker Desktop in Linux container mode and a CUDA-capable NVIDIA driver. All paths below assume D:\src\LAI. Run from that directory in PowerShell.
+
+## Setup
+
+```powershell
+python -m venv .venv
+$p = "$PWD\.venv\Scripts\python.exe"
+& $p -m pip install -r requirements.txt
+docker pull python:3.12-alpine
+& $p install.py engine Qwen4-35B-A3B:UD-Q4_K_M Qwen3.5-4B:Q4_K_M
+& $p -m unittest -v
+& $p smoke.py qwen4
+codex.cmd mcp add lai -- $p "$PWD\lai.py"
+# Alternative client
+claude.cmd mcp add --scope user lai -- $p "$PWD\lai.py"
+```
+
+Open a new client session. Ask it to use lai options, submit a demo debugger task to fix add in calc.py, continue planning, then call result with wait_seconds 45. Request detail only on failure. Review the patch before applying it. No client receives full transcripts automatically. No model is downloaded at inference time. The installer selects a recent b-series build and verifies GitHub SHA-256 and Hugging Face LFS checksums. Keep the downloaded archives to reproduce the installed build.
+
+Codex CLI 0.121.0 rejects a pre-existing service_tier value of default on this host. Use `codex.cmd -c 'service_tier="fast"' mcp get lai` for a configuration check without changing the saved tier. Claude Code may require trusting the project before activating user-scoped integrations.
+
+## Register a project
+
+Only register trusted, local Git repositories with a committed HEAD. Copy config.json to local.json and edit projects. Keys in local.json replace complete top-level settings. Restart the worker after config changes. Example project entry for a pure-Python repository with no external dependencies
+
+```json
+{
+  "math": {
+    "path": "D:/src/math",
+    "instructions": "Preserve the public interface and follow STYLE.md.",
+    "files": ["src/*.py","tests/*.py","STYLE.md"],
+    "editable": ["src/*.py"],
+    "image": "python:3.12-alpine",
+    "checks": [["python","-m","compileall","-q","."],["python","-m","unittest","discover","-s","tests"]]
+  }
+}
+```
+
+Use a prebuilt local Linux image containing sh, cp, dependencies and linters. Put lint, tests and acceptance commands in checks. Every command starts with a fresh copy. Use immutable image digests for repeatability. Match paths with forward slashes. Python fnmatch * crosses directories. Allow only non-sensitive UTF-8 files under 512000 bytes. Keep tests outside editable paths. Only committed tracked files and authorized new files are accessible through the agent. Worktrees start at HEAD, excluding uncommitted changes. A passed task means configured commands exited zero. Ensure they test the requested behavior. Human review remains necessary, particularly for research or analysis.
+
+```powershell
+& $p lai.py metrics
+& $p lai.py profile creative
+& $p lai.py result TASK_ID
+git -C D:/src/math apply --check D:/src/LAI/state/TASK_ID/change.patch
+```
+
+Apply reviewed changes separately. Concurrent patches are checked against the current checkout individually. Recheck after each application. Worktrees and records persist under state. After review, use git worktree remove on the exact task tree from the project repository. Preserve wanted patches first. No remote, push, deletion, host shell or secrets tool is granted. Operations outside the allowlist require an operator decision outside MCP.
+
+## Scheduling
+
+Each MCP adapter starts a worker contender. One file lock owns the queue and one llama-server. Projects share weights and separate chat histories. Model changes wait for active jobs. Cancelling is cooperative between steps. Restarted workers escalate interrupted tasks. Retry uses a new checkout. Run lai.py worker in a dedicated terminal for standalone CLI use. Keep the worker alive while tasks run.
+
+* development requests GPU inference. Close ComfyUI first.
+* creative keeps inference on CPU. The creative role can inspect the local ComfyUI queue at port 8188.
+* auto uses CPU whenever that endpoint responds.
+* mixed checks queued ComfyUI work and a VRAM reserve before dispatch. Allocation changes wait for current calls. This cannot reserve memory against unrelated programs. Switch to creative and verify GPU memory before launching a large workflow.
+
+Tune gpu_mb for the actual model, KV cache, context and slot count. Context is per slot. The server allocates slots times context. moe keeps routed experts on CPU. Set cpu_layers to offload only a layer subset to CPU and layers to limit GPU layers. An idle server releases weights after five minutes.
+
+## Trust boundaries
+
+Only use with trusted local clients and repositories. Git operations run as your account. Checkout filters, local Git configuration and Docker are trusted. Validation mounts a sanitized snapshot read-only, without network, credentials, Docker socket or repository metadata. Resource ceilings are per command. Model actions are restricted to text tools and approved checks. Do not put credentials in tasks, projects, logs, or approved images. Pattern screening is best effort. State includes full worktrees, prompts and debug data. Keep it private. localhost services are accessible to other local processes. Do not expose them to the LAN.
+
+## Measurement
+
+Stop the worker before benchmarking. Results append to state/benchmark.jsonl. Compare identical workloads. Include loading time and failed cases. The quick suite measures structured responses, tool syntax and concurrent calls. Full runs add long-context retrieval and real worktree tasks. Run several repeats with fresh processes before selecting production settings.
+
+```powershell
+& $p bench.py --models qwen4,small --devices gpu,cpu
+& $p bench.py --quick --threads 8,12,16 --contexts 16384,32768,65536 --slots 1,2 --kv q8_0,f16
+& $p install.py Qwen3.5-4B:Q6_K Qwen3.5-4B:Q8_0
+```
+
+Add model aliases to models before benchmarking additional files. Metrics count reported local usage. To estimate savings supply baseline_cloud_tokens per successful equivalent task in local.json and cumulative measured orchestrator tokens as a number in state/cloud_tokens.json for the same cohort. Missing data stays null. An escalation is a request for intervention, not proof of actual cloud usage.
