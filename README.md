@@ -57,8 +57,9 @@ $p = "$PWD\.venv\Scripts\python.exe"
 & $p -m pip install -r requirements.txt
 docker pull python:3.12-alpine
 & $p install.py engine Qwen4-35B-A3B:UD-Q4_K_M Qwen3.5-4B:Q4_K_M
+& $p install.py qwen4-lora
 & $p -m unittest -v
-& $p smoke.py qwen4
+& $p smoke.py qwen4-lora
 & $p register.py codex
 # Alternative client or both
 & $p register.py claude

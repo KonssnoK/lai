@@ -364,7 +364,7 @@ $('profile').onchange=()=>perform(async()=>{
 $('new').onclick=openForm;
 const composer=$('promptForm'), fields=composer.elements;
 const drafts=new Map(),sending=new Set();
-let currentChat=null,chatTask=null,chatVersion=0,preferredModel='';
+let currentChat=null,chatTask=null,chatVersion=0;
 let showArchived=false;
 function switchChats(archived){
   showArchived=archived;
@@ -419,8 +419,7 @@ function newChat(){
 }
 $('ask').onclick=$('newChat').onclick=newChat;
 fields.model.onchange=()=>{
-  preferredModel=fields.model.value;
-  setEffort(fields.reasoning_effort,preferredModel);
+  setEffort(fields.reasoning_effort,fields.model.value);
 };
 function chatButtons(t){
   if(!t)return '';
@@ -455,10 +454,9 @@ async function renderChats(){
     $('chatNav').href='#chats/'+id;
     const draft=drafts.get(id);
     const models=data.options.models.filter(key=>data.models[key].installed||key===t?.model);
-    const choice=t?.model||(id==='new'&&!draft?.text?preferredModel:'')||draft?.model||data.settings.default_model;
+    const choice=t?.model||(draft?.text&&draft.model)||data.settings.default_model;
     options(fields.model,models,choice,key=>labels[key]||key);
     fields.model.disabled=!!t;
-    if(t)preferredModel=t.model;
     setEffort(fields.reasoning_effort,fields.model.value,draft?.effort||t?.reasoning_effort);
     fields.context.max=Math.min(data.settings.context_pool,data.settings.max_context);
     fields.context.placeholder=num(data.settings.context);

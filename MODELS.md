@@ -9,7 +9,9 @@ Windows 11 build 26300, Ryzen 9 9950X3D, 16 physical cores, RTX 5080 with 16303 
 
 Different harnesses, task revisions, contexts and thinking budgets preclude a direct ranking. Terminal results are proxies for agentic use. The local suite checks JSON tool requests and observed edits. There is no matched native function-calling score across all four candidates. [OpenCode](https://opencode.ai/docs/build/plugins/server) supports session permission hooks. The prototype instead uses the MCP SDK with a narrow action loop, allowing only registered paths and preconfigured validation commands. No arbitrary shell, recursive delegation or cloud fallback is exposed.
 
-## Optional OpenUncensored adapter
+## OpenUncensored adapter
+
+The default for new chats and tasks is Qwen4 35B OpenUncensored (`qwen4-lora`). Select `qwen4-lora-vision` explicitly for image review. Earlier coding benchmarks below used stock Qwen4.
 
 With the Qwen4 UD-Q4_K_M shards installed, run `.\.venv\Scripts\python.exe install.py qwen4-lora`. This checks the pinned [PEFT adapter](https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-LoRA/tree/9ee1c4d4a1857b24a48693361224671d3b54e30c) and converts it to GGUF locally. Budget about 277 MB for the source and converted files together. The converter targets this specific rank-two adapter and the qwen4exp architecture. Its expert ordering follows [PEFT 0.22 ParamWrapper](https://github.com/huggingface/peft/blob/v0.22.0/src/peft/tuners/lora/layer.py#L2455-L2456).
 
@@ -53,7 +55,7 @@ The eight groups cover instruction following, structured output, tool syntax, lo
 | Qwen3.5-4B Q8_0 | 7/8 | 9.07 | 0.772 | 17496 |
 | Qwen4 UD-Q4_K_M | 7/8 | 32.84 | 0.213 | 17628 |
 
-Every model correctly identified subtraction but included prose instead of the required single minus sign. The benchmark rejected that answer even though compilation succeeded. The task API now supports expected_summary for this case. The separate Qwen4 MCP smoke task used 568 local tokens, 9.18 seconds after load on CPU and returned a validated patch. Use small for repetitive low-complexity jobs. Keep qwen4 as the default general candidate pending representative repository tests. The coding fixture is too simple to rank complex reasoning.
+Every model correctly identified subtraction but included prose instead of the required single minus sign. The benchmark rejected that answer even though compilation succeeded. The task API now supports expected_summary for this case. The separate Qwen4 MCP smoke task used 568 local tokens, 9.18 seconds after load on CPU and returned a validated patch. Use small for repetitive low-complexity jobs. The coding fixture is too simple to rank complex reasoning.
 
 The Qwen4 hybrid quick sweep passed all four groups at 16K, 32K and 64K per slot. Elapsed times in that order were 7.42, 7.05 and 7.55 seconds with eight threads and 7.01, 7.07 and 6.96 seconds with sixteen. These short probes verify allocation. Only the 16K full suite tested long retrieval. Keep 12 threads as a conservative starting point for coexistence with other workloads.
 
@@ -74,7 +76,7 @@ Warm throughput divides passed jobs by batch wall time, including failed attempt
 
 The small model missed the filename parser. In the initial one-, two- and four-worker sweep it passed 3/4 each, yielding 17.63, 24.69 and 23.48 warm validated tasks/minute. The later four-worker run was faster. Repeat before increasing concurrency for a production workload. The queue smoke test separately verified that four 8K tasks overlapped and a 32K task waited until all four reservations were released.
 
-Keep Qwen4 as general default. Use small for simple jobs with strong checks, and retry an escalation on qwen4 or coder. Coder used 9217 local tokens across four tasks versus 9416 for Qwen4. The Q3 Coder file was chosen to leave system RAM free. These numbers compare deployable configurations, without isolating the effect of quantization. Qwen3.8 ran with 22 GPU layers. Coder kept experts from 42 layers on CPU. The server warned about unused tensors and disabled some fused operations. Results reflect the installed backend.
+Use small for simple jobs with strong checks, and retry an escalation on qwen4 or coder. Coder used 9217 local tokens across four tasks versus 9416 for Qwen4. The Q3 Coder file was chosen to leave system RAM free. These numbers compare deployable configurations, without isolating the effect of quantization. Qwen3.8 ran with 22 GPU layers. Coder kept experts from 42 layers on CPU. The server warned about unused tensors and disabled some fused operations. Results reflect the installed backend.
 
 Use `python bench_report.py --latest` inside the project virtual environment to reconstruct the last trial from local files. The Qwen4 traces took 15223 bytes versus 2693 bytes for compact result objects. This measures serialization only. Cloud prompts, server tool definitions, cache hits and follow-up work require separate measurement.
 
