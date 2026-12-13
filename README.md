@@ -94,6 +94,8 @@ Review the preview before replacing the named lai entries. Restart clients after
 
 ## Register a project
 
+MCP `options` [detects the current workspace](docs/VSCODE.md#automatic-workspace-detection) by Git root. An existing repository that returns `unregistered` needs a one-time entry below before LAI can run delegated tasks there. Call `options` again after saving.
+
 Only register trusted, local Git repositories with a committed HEAD. Put just your overrides in local.json. Objects merge recursively, including projects and models. Lists and scalar values replace their defaults. Review inherited permissions, commands and workflows before reusing a project name. The dashboard and MCP refresh project and model definitions on discovery or submission. The worker reloads them once idle. Restart clients after software updates. The following example goes inside the projects object.
 
 ```json

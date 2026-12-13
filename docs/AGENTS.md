@@ -16,6 +16,8 @@ The fixture is intentionally broken at HEAD. Independent review tasks on that fi
 
 ## MCP tool reference
 
+Call `options` before delegating in the active workspace. Use `current_project` as the explicit project argument unless the user named another target. If null, check `workspace.status` and [workspace detection](VSCODE.md#automatic-workspace-detection) before proceeding. Discovery never registers a project or grants access.
+
 | Tool | Purpose |
 | --- | --- |
 | options | List projects, roles, models, tools, project_tools, reasoning effort choices by model, vision support, mount aliases, workflows and parameter definitions. |

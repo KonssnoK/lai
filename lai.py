@@ -1,4 +1,7 @@
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 import json
 from statistics import median
 from pathlib import Path
@@ -19,10 +22,10 @@ from engine import refresh_catalog, device_choice, training_busy, infer, efforts
 from cloud_usage import aggregate
 
 from filelock import FileLock, Timeout
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 
 from agent import execute, clean, git, SECRET, token_progress
-from engine import CFG, S, ROOT, Engine, hardware, comfy, context_for, tuning, validate_tuning
+from engine import CFG, S, ROOT, Engine, hardware, comfy, context_for, tuning, validate_tuning, project_root
 
 
 def refresh_settings():
@@ -86,7 +89,6 @@ def chat_index(rows):
     return roots
 
 
-@mcp.tool()
 def options() -> dict:
     """List authorized projects, roles and models."""
     refresh_settings()
@@ -103,6 +105,59 @@ def options() -> dict:
             'reasoning_effort':{m:efforts(m) for m in CFG['models']},
             'role_steps':CFG.get('role_steps',{}),'max_steps':CFG['max_steps'],
             'limits':{k:CFG.get(k) for k in ('context','role_context','max_context','context_pool','slots','queue_limit')}}
+
+
+def detect_workspace(folder):
+    """Match only the nearest checkout, never a parent of a nested Git repo."""
+    folder=folder.resolve(strict=True)
+    if not folder.is_dir():
+        raise ValueError('Not a directory')
+    root=next((p for p in (folder,*folder.parents) if (p/'.git').exists()),None)
+    matches=[]
+    if root:
+        for name,spec in CFG['projects'].items():
+            try:
+                if project_root(spec)==root:
+                    matches.append(name)
+            except (OSError,ValueError,RuntimeError):
+                continue
+    info=dict(folder=(root or folder).name,project=None)
+    if len(matches)==1:
+        return dict(info,status='matched',project=matches[0])
+    if matches:
+        return dict(info,status='ambiguous',candidates=matches)
+    return dict(info,status='unregistered' if root else 'no_git_root',
+                guidance='Use native editor tools. Before delegating, register a trusted Git checkout in LAI local.json (README, Register a project).')
+
+
+async def client_workspace(session):
+    source='cwd'
+    try:
+        if session.client_params and session.client_params.capabilities.roots is not None:
+            source='mcp_roots'
+            roots=(await asyncio.wait_for(session.list_roots(),timeout=3)).roots
+            if len(roots)!=1:
+                return dict(source=source,status='multiple_roots' if roots else 'unavailable',project=None)
+            uri=urlsplit(str(roots[0].uri))
+            if uri.scheme!='file' or uri.netloc not in ('','localhost') or uri.path.startswith('//'):
+                raise ValueError('Expected a local workspace')
+            folder=Path(url2pathname(uri.path))
+            if not folder.is_absolute() or folder.drive.startswith('\\\\'):
+                raise ValueError('Expected a local workspace')
+        else:
+            folder=Path.cwd()
+        return dict(source=source,**detect_workspace(folder))
+    except Exception:
+        # Discovery failure must not hide the catalog or select an unrelated checkout.
+        return dict(source=source,status='unavailable',project=None)
+
+
+@mcp.tool(name='options')
+async def client_options(ctx:Context) -> dict:
+    """Discover the current workspace and authorized projects, roles and models. For local delegation use current_project unless explicitly directed elsewhere. If null, do not guess."""
+    catalog=options()
+    current=await client_workspace(ctx.session)
+    return dict(current_project=current['project'],workspace=current,**catalog)
 
 
 @mcp.tool()

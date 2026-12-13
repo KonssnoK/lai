@@ -23,6 +23,18 @@ $p = ".\.venv\Scripts\python.exe"
 4. In VS Code run **Developer → Reload Window** from the Command Palette. Select **LAI → Qwen4 35B OpenUncensored** in a new Kilo chat if the extension remembers another selection. Check that the **lai** MCP server is enabled. Project-specific Kilo settings can override the global model.
 5. Refresh the dashboard and check **Overview → IDE gateway**. Under **Tasks → IDE requests** a row represents one HTTP completion. A single Kilo turn can make several calls. Search by the short session tag to group related requests. LAI hashes an incoming session ID or user tag and falls back to the first user message. The fallback can group identical prompts or change when Kilo compacts history.
 
+## Automatic workspace detection
+
+After updating LAI, reconnect the **lai** MCP server or reload the VS Code window. Ask Kilo to call `lai_options` and report `current_project`. For a registered checkout, Kilo can use that name when delegating. This runs on MCP discovery, independently of the model provider. A plain chat completion does not call MCP automatically.
+
+LAI checks the folder reported by the MCP client on each discovery call. When the client does not advertise workspace roots, LAI uses the directory where the client started the MCP process. Reconnect after switching folders in that case. LAI walks up to the nearest Git root and compares its resolved path with the registered paths. A subfolder matches its repo. A nested repository, another clone or a linked worktree has its own root. Folder names alone never select a project.
+
+### First opening an existing project
+
+* If the checkout is already registered, the first call returns its configured name even in a brand-new chat.
+* If `workspace.status` is `unregistered`, Kilo can still work using its own editor permissions. To enable local delegation, [register the existing checkout](../README.md#register-a-project) in LAI's ignored `local.json` with its file rules, editable paths and checks. Call `lai_options` again. You can reuse the existing Git history. Opening the folder creates no files or permissions in the repo.
+* If `current_project` is null, check the status. Open one local Git folder for `multiple_roots`, `no_git_root` or `unavailable`. For `ambiguous`, choose the appropriate registered alias explicitly. Never assume the first listed project is the current one.
+
 ## Delegate work
 
 Try this in a fresh Kilo chat with a registered project. The demo needs to have been initialized by the LAI setup or smoke test.
