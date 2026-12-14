@@ -1,0 +1,118 @@
+import tempfile
+import threading
+import time
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import patch
+
+import lai
+import scheduler
+import store
+import version
+
+
+class WorkerVersionTests(TestCase):
+    def setUp(self):
+        self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store,'S',self.state))
+        self.enterContext(patch.object(lai,'start_worker'))
+
+    def test_status_flags(self):
+        now=dict(commit='abc',fingerprint=version.fingerprint())
+        self.assertFalse(version.status(None)['worker_running'])
+        old=version.status(dict(loaded=None,heartbeat=time.time()))
+        self.assertTrue(old['restart_needed']['worker'])
+        self.assertFalse(version.status(dict(loaded=None,code=now))['restart_needed']['worker'])
+        self.assertTrue(version.status(dict(loaded=None,code=dict(now,fingerprint='0'*12)))['restart_needed']['worker'])
+        self.assertFalse(version.status(dict(loaded=None,stopped=True,code=now))['worker_running'])
+        self.assertIn('restart_needed',lai.options()['code'])
+        with patch.object(version,'RUNNING',dict(now,fingerprint='0'*12)):
+            self.assertTrue(version.status(None)['restart_needed']['mcp_server'])
+
+    def test_restart_tool(self):
+        self.assertEqual(lai.restart_worker()['status'],'started')
+        lai.write(self.state/'engine.json',dict(loaded=None,heartbeat=time.time()))
+        self.assertEqual(lai.restart_worker()['status'],'unsupported')
+        lai.write(self.state/'engine.json',dict(loaded=None,heartbeat=time.time(),code=version.RUNNING,pid=7))
+        result=lai.restart_worker()
+        self.assertEqual((result['status'],result['draining_pid']),('requested',7))
+        self.assertTrue((self.state/scheduler.RESTART).exists())
+        lai.start_worker.assert_called_with(wait=3600)
+
+    def test_drain_finishes_running_jobs_and_starts_none(self):
+        first=lai.submit('demo','one',priority=5)
+        second=lai.submit('demo','two')
+        started=threading.Event()
+        release=threading.Event()
+        def run(task):
+            started.set()
+            release.wait(5)
+            task['status']='passed'
+            lai.save(task)
+        def load(engine,t,key,reason):
+            engine.key=key
+            t.update(status='running',start=time.time(),device=key[1])
+            lai.save(t)
+        with patch.dict(lai.CFG,slots=1),patch.object(scheduler,'run',run),patch.object(scheduler,'load_for_task',load), \
+                patch.object(scheduler,'device_choice',return_value=('cpu','test')):
+            thread=threading.Thread(target=lai.worker)
+            thread.start()
+            self.assertTrue(started.wait(5))
+            scheduler.request_restart()
+            time.sleep(.5)
+            release.set()
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(lai.result(first)['status'],'passed')
+        self.assertEqual(lai.result(second)['status'],'queued')
+        record=lai.read(self.state/'engine.json')
+        self.assertTrue(record['stopped'])
+        self.assertFalse((self.state/scheduler.RESTART).exists())
+
+
+class VisionFallbackTests(TestCase):
+    def setUp(self):
+        self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store,'S',self.state))
+        self.enterContext(patch.dict(lai.CFG['projects']['demo'],vision_fallback='vision'))
+        self.task=dict(project='demo',model='qwen4-vision',reasoning_effort='off')
+
+    def choice(self,fits):
+        return lambda name,mode,current:('gpu','fits') if name in fits else ('cpu','14000 MiB VRAM free, need 15300')
+
+    def test_fallback_only_in_mixed_when_needed(self):
+        with patch.object(scheduler,'device_choice',self.choice({'vision'})):
+            self.assertEqual(scheduler.vision_fallback(self.task,'mixed',None),'fits')
+            self.assertIsNone(scheduler.vision_fallback(self.task,'auto',None))
+            self.assertIsNone(scheduler.vision_fallback(dict(self.task,reasoning_effort='high'),'mixed',None))
+            self.assertIsNone(scheduler.vision_fallback(dict(self.task,model='small'),'mixed',None))
+        with patch.object(scheduler,'device_choice',self.choice({'vision','qwen4-vision'})):
+            self.assertIsNone(scheduler.vision_fallback(self.task,'mixed',None))
+        with patch.object(scheduler,'device_choice',self.choice(set())):
+            self.assertIsNone(scheduler.vision_fallback(self.task,'mixed',None))
+
+    def test_retry_uses_requested_model(self):
+        uid=lai.submit('demo','review',role='reviewer',model='qwen4-vision')
+        task=lai.read(lai.folder(uid)/'task.json')
+        task.update(status='escalated',model='vision',model_fallback=dict(requested='qwen4-vision',model='vision',reason='x'))
+        lai.save(task)
+        self.assertEqual(lai.result(lai.retry(uid))['model'],'qwen4-vision')
+
+    def test_worker_swaps_model_and_records_it(self):
+        lai.profile('mixed')
+        uid=lai.submit('demo','review',role='reviewer',model='qwen4-vision')
+        loaded=[]
+        def load(engine,t,key,reason):
+            loaded.append(key)
+            engine.key=key
+            t.update(status='running',start=time.time(),device=key[1])
+            lai.save(t)
+        def run(task):
+            task['status']='passed'
+            lai.save(task)
+        with patch.object(scheduler,'device_choice',self.choice({'vision'})),patch.object(scheduler,'load_for_task',load), \
+                patch.object(scheduler,'run',run):
+            lai.worker(exit_when_idle=True)
+        result=lai.result(uid)
+        self.assertEqual(loaded,[('vision','gpu')])
+        self.assertEqual((result['model'],result['model_fallback']['requested']),('vision','qwen4-vision'))

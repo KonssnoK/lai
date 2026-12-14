@@ -31,7 +31,7 @@ Use `--port 18743` on either command for a one-off port change, or set dashboard
 
 The dashboard flags standalone vision, model, repository and pool/art smoke runs separately from queue tasks. See Benchmarks for recent vision scores.
 
-The dashboard joins the existing worker or starts one if needed. If an older worker is detected, restart existing LAI clients before using new features. Stop the dashboard and close idle MCP clients before running the exclusive inference benchmark.
+The dashboard joins the existing worker or starts one if needed. `metrics().code.restart_needed` shows whether the worker or MCP server runs older code than the checkout. Call `restart_worker` (or `.\lai.cmd worker --restart`) to reload the worker without interrupting running jobs. Restart or reconnect MCP clients to reload their servers. Stop the dashboard and close idle MCP clients before running the exclusive inference benchmark.
 
 ## Try it on an installed machine
 

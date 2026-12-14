@@ -20,13 +20,14 @@ import delivery
 import memory
 import store
 import toolbox
+import version
 import workspace
 from cloud_usage import aggregate
 from common import clean, git, SECRET  # noqa: F401 (re-exported)
 from engine import CFG, ROOT, context_for, efforts, hardware, project_root, role_contexts, role_spec, vision_context
 # Re-exported so dashboard, benches and tests keep one import surface.
 from runner import answer, conversation, fail, history, run  # noqa: F401
-from scheduler import lane_estimates, live_rates, load_for_task, order, worker  # noqa: F401
+from scheduler import lane_estimates, live_rates, load_for_task, order, request_restart, worker  # noqa: F401
 from store import chat_index, enqueue, folder, read, refresh_settings, save, tasks, write  # noqa: F401
 
 mcp = FastMCP('lai')
@@ -48,6 +49,7 @@ def options() -> dict:
             'mounts':{p:list(spec.get('mounts',{})) for p,spec in CFG['projects'].items()},
             'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],
             'vision_calibration':calibration.summary(store.S),
+            'code':version.status(engine_record()),
             'reasoning_effort':{m:efforts(m) for m in CFG['models']},
             'role_steps':{r:role_spec(r)['steps'] for r in CFG['roles']},'max_steps':CFG['max_steps'],
             'limits':{**{k:CFG.get(k) for k in ('context','max_context','context_pool','slots','queue_limit')},
@@ -329,12 +331,14 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
     if t['status'] not in ('escalated','cancelled'):
         raise ValueError('Not retryable')
     effort=t.get('reasoning_effort','off') if reasoning_effort is None else reasoning_effort
+    # Retry asks for the model the client chose, not a fallback the scheduler picked.
+    original=t.get('model_fallback',{}).get('requested',t['model'])
     if t.get('compare'):
-        return compare(t['project'],t['goal'],t['compare'],model or t['model'],t.get('vision_check'),effort,t.get('priority',0))
+        return compare(t['project'],t['goal'],t['compare'],model or original,t.get('vision_check'),effort,t.get('priority',0))
     if t.get('direct'):
-        return prompt(t['goal'],model or t['model'],t['context'],effort,t.get('parent_id'),t.get('tools'),
+        return prompt(t['goal'],model or original,t['context'],effort,t.get('parent_id'),t.get('tools'),
                       t['project'] if t.get('mode') else None,t.get('mode'),mcp_chat=t.get('mcp_chat',False))
-    return submit(t['project'],t['goal'],t.get('role_hint',t['role']),model or t['model'],t.get('expected_summary'),
+    return submit(t['project'],t['goal'],t.get('role_hint',t['role']),model or original,t.get('expected_summary'),
                   t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
                   t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'),t.get('vision_check'))
 
@@ -359,6 +363,37 @@ def detail(task_id:str,kind:str='log',offset:int=0) -> str:
     return clean(path.read_text('utf8')[offset:offset+3000])
 
 
+def engine_record():
+    server=read(store.S/'engine.json')
+    if server and time.time()-server['heartbeat']>15:
+        server={'loaded':None,'stale':True}
+    return server
+
+
+def start_worker(wait=0):
+    with (store.S/'worker.log').open('ab') as log:
+        args=[sys.executable,ROOT/'lai.py','worker','--exit-when-idle']+(['--wait',str(wait)] if wait else [])
+        return sp.Popen(args,cwd=ROOT,stdin=sp.DEVNULL,stdout=log,stderr=log)
+
+
+@mcp.tool()
+def restart_worker() -> dict:
+    """Reload the worker with the checkout's current code. Running jobs finish first and queued jobs wait for the new
+    worker. Check code.restart_needed in options or metrics before calling. This does not restart your MCP server."""
+    server=engine_record()
+    running=bool(server) and not server.get('stale') and not server.get('stopped')
+    if running and not server.get('code'):
+        return dict(status='unsupported',guidance='This worker predates restart support. Stop the lai.py worker process '
+                    'or close every LAI client and the dashboard once. A new worker starts with the next client.')
+    if running:
+        request_restart()
+        start_worker(wait=3600)
+        return dict(status='requested',draining_pid=server.get('pid'),
+                    guidance='The current worker finishes active jobs, then a new worker takes over the queue.')
+    start_worker()
+    return dict(status='started')
+
+
 @mcp.tool()
 def profile(mode:str) -> str:
     """Set auto, development, creative or mixed after current work drains."""
@@ -376,16 +411,14 @@ def metrics() -> dict:
     passed = sum(t['status']=='passed' for t in done)
     baseline = CFG.get('baseline_cloud_tokens')
     cloud = read(store.S/'cloud_tokens.json')
-    server = read(store.S/'engine.json')
+    server = engine_record()
     now=time.time()
     recent=[t for t in done if 'start' in t and 0<=now-t['start']-t.get('seconds',0)<300]
     throughput=dict(window_seconds=300,finished=len(recent),live=live_rates(rows,now),
                     validated_per_minute=sum(t['status']=='passed' for t in recent)/5,
                     local_tokens_per_second=round(sum(t['tokens'] for t in recent)/300,2),
                     generated_per_second=round(sum(t.get('generated_tokens',0) for t in recent)/300,2))
-    if server and time.time()-server['heartbeat']>15:
-        server = {'loaded':None,'stale':True}
-    return dict(hardware=hardware(),engine=server,profile=read(store.S/'profile.json','auto'),throughput=throughput,
+    return dict(hardware=hardware(),code=version.status(server),engine=server,profile=read(store.S/'profile.json','auto'),throughput=throughput,
                 paired_usage=aggregate(store.S),synthetic_usage=aggregate(store.S/'paired'),
                 active=[(t['id'],t['role'],round(time.time()-t['start'])) for t in rows if t['status']=='running'],
                 lanes=lane_estimates(rows,now),queued=[t['id'] for t in order(rows) if t['status']=='queued'],
@@ -417,17 +450,20 @@ def main(argv):
         from dashboard import main as dashboard
         dashboard()
     elif cmd=='worker':
+        if '--restart' in argv[2:]:
+            print(json.dumps(restart_worker(),indent=2))
+            return
         # 'auto' is the older spelling, still sent by clients started before the flag existed.
         idle=any(a in ('--exit-when-idle','auto') for a in argv[2:])
+        wait=float(argv[argv.index('--wait')+1]) if '--wait' in argv[2:] else 0
         try:
-            worker(exit_when_idle=idle)
+            worker(exit_when_idle=idle,wait=wait)
         except Timeout:
             pass
     elif cmd=='mcp':
         marker = store.S/f'{os.getpid()}.client'
         marker.touch()
-        with (store.S/'worker.log').open('ab') as log:
-            sp.Popen([sys.executable,ROOT/'lai.py','worker','--exit-when-idle'],cwd=ROOT,stdin=sp.DEVNULL,stdout=log,stderr=log)
+        start_worker()
         try:
             mcp.run()
         finally:

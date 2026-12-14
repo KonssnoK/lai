@@ -22,7 +22,7 @@ Call `options` before delegating in the active workspace. Use `current_project` 
 | --- | --- |
 | recall | Retrieve recent [project memory](MEMORY.md) or search notes and checkpoints. Pass files=true with a query to include permitted live files. |
 | remember | Save a short non-sensitive decision or checkpoint shared by the project's clients. |
-| options | List projects, roles, models, tools, project_tools, reasoning effort choices by model, vision support, mount aliases, workflows and parameter definitions. |
+| options | List code version status, projects, roles, models, tools, project_tools, reasoning effort choices by model, vision support, mount aliases, workflows and parameter definitions. |
 | chat | Start a [project conversation](TOOLS.md#workspaces) with project and goal. Defaults to read_only. Use result to retrieve the answer and parent_id to continue. |
 | submit | Queue project and goal with optional priority (-10 to 10), plan_source, mode (default worktree), role, model, context, reasoning_effort, inputs, shared brief, tools, workflow, parameters and expected_summary. Returns a task ID. |
 | parallel | Submit up to eight jobs. For one project pass shared (brief text) and inputs (read-only names) once. Each job takes its own snapshots at execution time and uses its own token budget. Earlier jobs may queue if a later entry is invalid. |
@@ -33,7 +33,8 @@ Call `options` before delegating in the active workspace. Use `current_project` 
 | cancel | Request cancellation at the next safe step. A running inference or command can take time to finish. |
 | retry | Start an escalated or cancelled job in a fresh worktree at the current HEAD. Pass model to change models without resending the goal. |
 | profile | Set mode to auto, development, creative or mixed. This affects the shared worker. |
-| metrics | Show hardware, queue, local token counts, latest inference speeds and outcomes. |
+| metrics | Show hardware, queue, local token counts, latest inference speeds and outcomes. `code` compares the checkout with the running worker and MCP server. |
+| restart_worker | Reload the worker with the checkout's code when `code.restart_needed.worker` is true. Running jobs finish first, and queued jobs wait for the new worker. Also `lai.cmd worker --restart`. |
 
 Example arguments to parallel after registering a passing project named math with appropriate checks.
 

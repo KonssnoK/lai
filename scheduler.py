@@ -1,5 +1,6 @@
 """The worker loop: admit queued tasks by slot, context pool, model and device."""
 from concurrent.futures import ThreadPoolExecutor
+import os
 from statistics import median
 import time
 
@@ -7,8 +8,9 @@ from filelock import FileLock
 import psutil
 
 import gateway
+import version
 import store
-from engine import CFG, Engine, comfy, context_for, device_choice, training_busy, tuning
+from engine import CFG, Engine, comfy, context_for, device_choice, efforts, training_busy, tuning
 from runner import fail, run
 from store import folder, read, refresh_settings, save, tasks, write
 
@@ -78,10 +80,35 @@ def load_for_task(engine,t,key,reason):
     save(t)
 
 
-def worker(exit_when_idle=False):
-    """Dispatch queued tasks. With exit_when_idle, stop once no client, job or queued task remains."""
+RESTART='worker.restart'
+
+
+def request_restart():
+    """Ask the running worker to finish its active jobs, take no new ones and exit."""
+    (store.S/RESTART).touch()
+
+
+def vision_fallback(t,mode,current):
+    """In mixed mode, swap to the project's smaller vision model when the requested one would run on CPU but the
+    fallback fits the GPU. Returns the allocation reason, or None to keep the requested model."""
+    name=CFG['projects'].get(t['project'],{}).get('vision_fallback')
+    models=CFG['models']
+    if (mode!='mixed' or not name or name==t['model'] or t.get('provider') or t.get('direct') or t.get('model_fallback')
+            or not models.get(t['model'],{}).get('mmproj') or not models.get(name,{}).get('mmproj')
+            or t.get('reasoning_effort','off') not in efforts(name)):
+        return None
+    if device_choice(t['model'],mode,current)[0]=='gpu':
+        return None
+    device,reason=device_choice(name,mode,current)
+    return reason if device=='gpu' else None
+
+
+def worker(exit_when_idle=False,wait=0):
+    """Dispatch queued tasks. With exit_when_idle, stop once no client, job or queued task remains.
+    wait is how long to wait for a previous worker to release the lock (used by restart)."""
     engine = Engine()
-    with FileLock(store.S/'worker.lock',timeout=0),gateway.serve(store.S) as provider,ThreadPoolExecutor(max(8,CFG['slots']+1)) as pool:
+    with FileLock(store.S/'worker.lock',timeout=wait),gateway.serve(store.S) as provider,ThreadPoolExecutor(max(8,CFG['slots']+1)) as pool:
+        (store.S/RESTART).unlink(missing_ok=True)  # A restart request was for the previous worker.
         for t in tasks():
             if t['status']=='running' or (t.get('provider') and t['status']=='queued' and t['id'] not in gateway.pending):
                 fail(t,RuntimeError('Worker interrupted'))
@@ -92,6 +119,10 @@ def worker(exit_when_idle=False):
         signal.touch()
         try:
             while True:
+                draining=(store.S/RESTART).exists()
+                if draining and not any(not f.done() for f in busy):
+                    (store.S/RESTART).unlink(missing_ok=True)
+                    break
                 if exit_when_idle and not busy and not any(
                     psutil.pid_exists(int(p.stem)) for p in store.S.glob('*.client') if p.stem.isdigit()
                 ) and not any(t['status']=='queued' for t in tasks()):
@@ -108,11 +139,12 @@ def worker(exit_when_idle=False):
                             mode=='creative' or training_busy() or queue or (mode=='auto' and queue is not None))):
                         engine.stop()
                 write(store.S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),direct=True,provider_port=provider,
-                                          settings=tuning(),
+                                          settings=tuning(),code=version.RUNNING,pid=os.getpid(),draining=draining,
                                           reserved_context=sum(busy.values()),pool=CFG['context_pool']))
                 revision=signal.stat().st_mtime_ns
                 blocked=None
-                for t in order(tasks()):
+                # While draining for a restart, start nothing new. The next worker takes the queue.
+                for t in [] if draining else order(tasks()):
                     if t['status']!='queued':
                         continue
                     if (folder(t['id'])/'cancel').exists():
@@ -154,6 +186,12 @@ def worker(exit_when_idle=False):
                             blocked='Waiting for free context tokens'
                             waiting(t,blocked)
                             continue
+                        fallback=None if rendering else vision_fallback(t,mode,engine.key)
+                        if fallback:
+                            t['model_fallback']=dict(requested=t['model'],model=CFG['projects'][t['project']]['vision_fallback'],
+                                                     reason=fallback)
+                            t['model']=t['model_fallback']['model']
+                            save(t)
                         if engine.key and engine.key[0]!=t['model']:
                             if inferring:
                                 blocked='Waiting for active agents before switching models'
@@ -187,5 +225,5 @@ def worker(exit_when_idle=False):
                     time.sleep(.1)
         finally:
             engine.stop()
-            write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time()))
+            write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time(),stopped=True,code=version.RUNNING))
 
