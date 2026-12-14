@@ -1,5 +1,6 @@
 from engine import CFG, comfy, infer, project_root
 import assets
+import calibration
 import toolbox
 import workspace
 import memory
@@ -360,6 +361,8 @@ class Session:
         task['summary'] = ('Workspace reply ready' if self.chat else reply[:900])
         if self.vision:
             task['verdict']=assets.verdict(action['verdict'])
+            task['verdict'].update(calibration.trust(folder.parent,task['model'],task['project'],task.get('vision_check'),
+                                                     task['verdict']['self_reported_confidence']))
             if not task['verdict']['pass']:
                 raise RuntimeError('Visual review failed')
         if task.get('expected_summary') is not None and task['summary'] != task['expected_summary']:

@@ -1,0 +1,80 @@
+import json
+import time
+import tempfile
+from pathlib import Path
+from unittest import TestCase
+from PIL import Image
+from unittest.mock import patch
+
+import agent
+import assets
+import calibration
+import lai
+import store
+from bench import vision_detail
+
+
+def report(state,run,model,rows,project=None):
+    folder=state/'vision-bench'/run/model
+    folder.mkdir(parents=True)
+    data=dict(model=model,calibration=vision_detail.calibration(rows))
+    if project:
+        data['project']=project
+    (folder/'result.json').write_text(json.dumps(data),encoding='utf8')
+
+
+class CalibrationTests(TestCase):
+    def setUp(self):
+        self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store,'S',self.state))
+
+    def test_self_rating_is_labelled(self):
+        v=assets.verdict({'pass':True,'defects':[],'confidence':.95})
+        self.assertEqual(v,{'pass':True,'defects':[],'self_reported_confidence':.95})
+
+    def test_trust_needs_measured_accuracy(self):
+        model='qwen4-lora-vision'
+        self.assertEqual(calibration.trust(self.state,model,'demo',None,.95)['trust'],'unverified')
+        self.assertEqual(calibration.trust(self.state,model,'demo','nose',.95)['trust'],'unverified')
+        good=[dict(case='nose',correct=True,confidence=.97)]*120
+        weak=[dict(case='nose',correct=True,confidence=.97)]*5
+        report(self.state,'a'*32,model,weak,'demo')
+        self.assertEqual(calibration.trust(self.state,model,'demo','nose',.95)['trust'],'unverified')
+        report(self.state,'b'*32,model,good,'other')
+        self.assertEqual(calibration.trust(self.state,model,'demo','nose',.95)['trust'],'unverified')
+        report(self.state,'c'*32,model,good)
+        # Project reports take precedence over untagged ones, and the demo report is weak.
+        self.assertEqual(calibration.trust(self.state,model,'demo','nose',.95)['trust'],'unverified')
+        result=calibration.trust(self.state,model,'other','nose',.95)
+        self.assertEqual((result['trust'],result['basis']['count']),('calibrated',120))
+        self.assertIn('low-confidence',calibration.trust(self.state,model,'other','nose',.3)['reason'])
+        summary=lai.options()['vision_calibration'][model]
+        self.assertEqual(set(summary),{'demo','other','*'})
+        self.assertFalse(summary['other']['checks']['nose']['high']['manual_review'])
+
+    def test_submit_validates_check_name(self):
+        with self.assertRaises(ValueError):
+            lai.submit('demo','review',vision_check='../x')
+        uid=lai.submit('demo','review',vision_check='nose_length')
+        self.assertEqual(lai.read(lai.folder(uid)/'task.json')['vision_check'],'nose_length')
+
+    def test_vision_task_reports_trust(self):
+        art=self.state/'art'
+        art.mkdir()
+        Image.new('RGB',(32,32),(200,0,0)).save(art/'face.png')
+        report(self.state,'d'*32,'qwen4-vision',[dict(case='nose',correct=True,confidence=.97)]*120,'demo')
+        with patch.dict(lai.CFG['projects']['demo'],path=str(self.state/'demo'),mounts={'art':{'path':str(art),'files':['*.png']}},
+                        permissions=dict(edit='allow',docker='allow')):
+            lai.demo()
+            uid=lai.submit('demo','Is the nose unchanged?',role='reviewer',model='qwen4-vision',inputs=['@art/face.png'],
+                           vision_check='nose')
+            task=lai.read(lai.folder(uid)/'task.json')
+            task.update(status='running',start=time.time())
+            replies=iter([dict(action='view',path='@art/face.png'),
+                          dict(action='finish',summary='same',verdict={'pass':True,'defects':[],'confidence':.96})])
+            with patch.object(agent,'infer',side_effect=lambda *a:(json.dumps(next(replies)),dict(total_tokens=5),{})), \
+                    patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+                agent.execute(task,lai.folder(uid),lai.save)
+        self.assertEqual(task['status'],'passed')
+        self.assertEqual(task['verdict']['trust'],'calibrated')
+        self.assertEqual(task['verdict']['self_reported_confidence'],.96)

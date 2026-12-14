@@ -13,6 +13,7 @@ from filelock import Timeout
 from mcp.server.fastmcp import Context, FastMCP
 
 import assets
+import calibration
 import cleanup
 import creative
 import delivery
@@ -44,6 +45,7 @@ def options() -> dict:
                           for p,spec in CFG['projects'].items()},
             'mounts':{p:list(spec.get('mounts',{})) for p,spec in CFG['projects'].items()},
             'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],
+            'vision_calibration':calibration.summary(store.S),
             'reasoning_effort':{m:efforts(m) for m in CFG['models']},
             'role_steps':CFG.get('role_steps',{}),'max_steps':CFG['max_steps'],
             'limits':{k:CFG.get(k) for k in ('context','role_context','max_context','context_pool','slots','queue_limit')}}
@@ -120,8 +122,9 @@ def recall(project:str,query:str='',limit:int=5,files:bool=False) -> dict:
 def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None,
            context:int|None=None,workflow:str|None=None,inputs:list[str]|None=None,
            parameters:dict|list[dict]|None=None,shared:str='',reasoning_effort:str='off',tools:list[str]|None=None,
-           mode:str='worktree',priority:int=0,plan_source:str|None=None) -> str:
-    """Queue a registered project. Choose worktree (HEAD), read_only or workspace_write (live, approval required)."""
+           mode:str='worktree',priority:int=0,plan_source:str|None=None,vision_check:str|None=None) -> str:
+    """Queue a registered project. Choose worktree (HEAD), read_only or workspace_write (live, approval required).
+    For vision reviews, vision_check names the labelled check (see options vision_calibration) so a pass can be calibrated."""
     refresh_settings()
     model = model or CFG['default_model']
     if project not in CFG['projects'] or role not in CFG['roles'] or model not in CFG['models']:
@@ -142,6 +145,8 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
             raise ValueError('Missing render plan')
     spec=CFG['projects'][project]
     caps=assets.limits(spec)
+    if vision_check is not None and (not isinstance(vision_check,str) or not calibration.CHECK.fullmatch(vision_check)):
+        raise ValueError('vision_check must be a check name from the vision calibration')
     if type(priority)!=int or not -10<=priority<=10:
         raise ValueError('Priority must be -10 to 10')
     tools=toolbox.validate(tools,spec)
@@ -169,7 +174,8 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
         raise ValueError('Project view limit exceeded')
     context = context_for(role,context) if not workflow else 0
     return enqueue(project,goal,role,model,context,reasoning_effort=reasoning_effort,inputs=inputs,parameters=parameters,
-                   shared=shared,workflow=workflow,expected_summary=expected_summary,tools=tools,mode=mode,priority=priority,plan_source=plan_source)
+                   shared=shared,workflow=workflow,expected_summary=expected_summary,tools=tools,mode=mode,priority=priority,plan_source=plan_source,
+                   **({'vision_check':vision_check} if vision_check else {}))
 
 
 @mcp.tool()
@@ -274,7 +280,7 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
                       t['project'] if t.get('mode') else None,t.get('mode'),mcp_chat=t.get('mcp_chat',False))
     return submit(t['project'],t['goal'],t['role'],model or t['model'],t.get('expected_summary'),
                   t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
-                  t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'))
+                  t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'),t.get('vision_check'))
 
 
 @mcp.tool()

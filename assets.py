@@ -102,7 +102,8 @@ def verdict(obj):
             or any(not isinstance(s,str) or len(s)>250 for s in obj['defects'])
             or type(obj.get('confidence')) not in (int,float) or not 0<=obj['confidence']<=1):
         raise ValueError('Expected pass boolean, defects array and confidence in [0,1]')
-    return {k:obj[k] for k in ('pass','defects','confidence')}
+    # The model rates itself. Label it so, and let calibration decide whether the pass is trusted.
+    return dict(**{k:obj[k] for k in ('pass','defects')},self_reported_confidence=obj['confidence'])
 
 
 def unpack_images(blob,folder,project=None):

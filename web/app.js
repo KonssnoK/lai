@@ -304,7 +304,7 @@ async function inspect(id,refresh=false){
     (t.summary&&t.escalation?'<p>'+esc(t.escalation)+'</p>':'')+
     (t.allocation_reason?line('Device choice',esc(t.allocation_reason)):'')+
     (t.tokens_per_second?line('Tokens / second',num(t.tokens_per_second,2)):'')+
-    (t.verdict?line('Visual review',(t.verdict.pass?'Pass':'Fail')+' · '+num(t.verdict.confidence*100)+'% confidence')+'<p class="break">'+esc(t.verdict.defects.join(' · '))+'</p>':'')+
+    (t.verdict?line('Visual review',(t.verdict.pass?'Pass':'Fail')+' · '+esc(t.verdict.trust||'unverified')+' · self-rated '+num((t.verdict.self_reported_confidence??t.verdict.confidence)*100)+'%')+'<p class="break">'+esc(t.verdict.defects.join(' · '))+'</p>':'')+
     t.validation.map(c=>line(c.png||'Check '+c.check,esc(c.crc||'Exit '+c.exit))).join('')+
     (t.modified.length?'<p class="break">Modified · '+esc(t.modified.join(', '))+'</p>':'');
   if(!refresh||$('tools').dataset.state!==t.status){

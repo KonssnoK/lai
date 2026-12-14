@@ -37,7 +37,7 @@ def cases(folder):
     yield 'control',prompt,[original,original],'none'
 
 
-def measure(model,folder,detail=False,manifest=None):
+def measure(model,folder,detail=False,manifest=None,project=None):
     engine.S=folder/model
     engine.S.mkdir()
     server=engine.Engine()
@@ -73,6 +73,8 @@ def measure(model,folder,detail=False,manifest=None):
                     checks_per_minute=round(60*len(rows)/elapsed,2),cases=rows)
         if detail:
             result['calibration']=vision_detail.calibration(rows)
+        if project:
+            result['project']=project
         (engine.S/'result.json').write_text(json.dumps(result,indent=2),encoding='utf8')
         print({k:v for k,v in result.items() if k!='cases'},flush=True)
     finally:
@@ -84,8 +86,11 @@ def main():
     parser.add_argument('models',nargs='*',default=['vision','qwen4-vision'])
     parser.add_argument('--detail',action='store_true')
     parser.add_argument('--manifest',type=engine.Path)
+    parser.add_argument('--project',help='Registered project whose labelled manifest this is. Calibrates its vision_check names.')
     args=parser.parse_args()
     models=args.models
+    if args.project and not args.manifest:
+        parser.error('--project needs the project\'s labelled --manifest')
     if any(m not in ('vision','qwen4-vision','qwen4-lora-vision') for m in models):
         parser.error('Choose vision, qwen4-vision or qwen4-lora-vision')
     folder=engine.S/'vision-bench'/uuid.uuid4().hex
@@ -94,7 +99,7 @@ def main():
     engine.CFG.update(port=18191,slots=1,context_pool=16384,max_context=16384)
     engine.API='http://127.0.0.1:18191'
     for model in models:
-        measure(model,folder,args.detail or bool(args.manifest),args.manifest)
+        measure(model,folder,args.detail or bool(args.manifest),args.manifest,args.project)
 
 
 if __name__=='__main__':

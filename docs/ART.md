@@ -61,7 +61,7 @@ Example MCP submit arguments
  "goal":"View both images. Check alignment against the reference. Inspect the first image again with box [10,10,90,90] at scale 4. Report visible defects."}
 ```
 
-The agent's `view(path, box, scale)` uses left, top, right, bottom pixel coordinates with exclusive right and bottom edges. Omit the box for the full frame. Integer scaling ranges from 1 to 4. Use crops for detailed inspection. By default up to six views are allowed, with a 32 megapixel source limit, 8 megapixels per view and 2048 model image tokens per view. Model encoding can downsample the image. Every explicitly supplied image needs a view. A negative verdict escalates. Inspect `verdict.pass`, `defects` and `confidence`. Confidence is self-reported.
+The agent's `view(path, box, scale)` uses left, top, right, bottom pixel coordinates with exclusive right and bottom edges. Omit the box for the full frame. Integer scaling ranges from 1 to 4. Use crops for detailed inspection. By default up to six views are allowed, with a 32 megapixel source limit, 8 megapixels per view and 2048 model image tokens per view. Model encoding can downsample the image. Every explicitly supplied image needs a view. A negative verdict escalates. Inspect `verdict.pass`, `defects`, `self_reported_confidence` and `trust`. The model rates its own confidence, which is not evidence of accuracy. `trust` stays `unverified` unless the task names a `vision_check` and a calibration run measured that check (see [Measuring visual review](PIPELINES.md#measuring-visual-review)).
 
 ## Run an image script
 
