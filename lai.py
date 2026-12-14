@@ -453,28 +453,87 @@ def wait_tasks(task_ids,any_finished=False,timeout=3600,approvals=True,poll=1.0)
         time.sleep(poll)
 
 
-def wait_project(project,timeout=3600,approvals=True,poll=1.0):
-    """Block until any of the project's unfinished tasks, including ones submitted while waiting, ends or asks
-    for an approval. Same exit codes as wait_tasks for that task."""
+def wait_project(project,timeout=3600,approvals=True,poll=1.0,first=False):
+    """Block until every unfinished task of the project ends, including tasks submitted while waiting.
+    Each completion is logged to stderr as it happens. Returns (exit code, results of the finished tasks):
+    0 all passed, 1 any rejected, escalated or cancelled, 2 timeout, 3 a task waits for an owner approval.
+    With first, return as soon as one task ends."""
     if project not in CFG['projects']:
         raise ValueError('Unknown project '+project)
     started=time.time()
     watched={t['id'] for t in tasks() if t['project']==project and t['status'] in ('queued','running')}
+    done={}
     until=started+timeout
     while True:
         rows=[t for t in tasks() if t['project']==project]
         watched|={t['id'] for t in rows if t['created']>=started}
         for t in rows:
-            if t['id'] not in watched:
+            if t['id'] not in watched or t['id'] in done:
                 continue
             if approvals and t.get('approval') and t['status'] not in FINISHED:
                 return 3,[result(t['id'])]
             if t['status'] in FINISHED:
-                r=result(t['id'])
-                return (0 if r['status']=='passed' else 1),[r]
+                done[t['id']]=result(t['id'])
+                print(f"{t['id']} {t['status']}: {clean(done[t['id']].get('summary') or done[t['id']].get('escalation') or '')[:160]}",
+                      file=sys.stderr,flush=True)
+                if first:
+                    return (0 if t['status']=='passed' else 1),[done[t['id']]]
+        if watched and len(done)==len(watched):
+            out=list(done.values())
+            return (0 if all(r['status']=='passed' for r in out) else 1),out
         if time.time()>=until:
-            return 2,[result(i) for i in sorted(watched)]
+            return 2,[*done.values(),*(result(i) for i in sorted(watched-set(done)))]
         time.sleep(poll)
+
+
+def finished_at(t):
+    """When a task ended. Older records without ended use start plus seconds, then their creation time."""
+    return t.get('ended') or ((t.get('start') or t['created'])+(t.get('seconds') or 0))
+
+
+def project_events(project,since=0,timeout=0.0,poll=1.0):
+    """Every task of the project that finished after the cursor `since`, oldest first, plus a new cursor and the
+    project's running and queued tasks. Blocks up to timeout seconds while nothing new has finished. A client that
+    loops with the returned cursor, and stores it, never misses a completion, even across restarts.
+
+    The cursor is a sequence number this feed gives each finished task, under a lock, the first time it sees it.
+    Numbers are never reused and only ever handed out to tasks already finished, so a task finishing during a
+    scan gets the next number on the next call instead of being skipped."""
+    if project not in CFG['projects']:
+        raise ValueError('Unknown project '+project)
+    if type(since) is float and since.is_integer():
+        since=int(since)
+    if type(since) is not int or since<0:
+        raise ValueError('since must be a cursor from an earlier call, or 0 for everything')
+    until=time.time()+max(0.0,timeout)
+    while True:
+        with FileLock(store.S/'finish.lock',timeout=10):
+            rows=tasks()
+            seq=read(store.S/'finish.seq',0)
+            for t in sorted((t for t in rows if t['status'] in FINISHED and not t.get('finish_seq')),key=finished_at):
+                seq+=1
+                t['finish_seq']=seq
+                save(t)
+            write(store.S/'finish.seq',seq)
+        rows=[t for t in rows if t['project']==project]
+        fresh=sorted((t for t in rows if t.get('finish_seq',0)>since),key=lambda t:t['finish_seq'])[:50]
+        if fresh or time.time()>=until:
+            return dict(cursor=fresh[-1]['finish_seq'] if fresh else since,
+                        finished=[result(t['id']) for t in fresh],more=len(fresh)==50,
+                        running=[dict(id=t['id'],kind=t.get('script') or t['role'],seconds=round(time.time()-(t.get('start') or t['created'])))
+                                 for t in rows if t['status']=='running'],
+                        queued=[dict(id=t['id'],kind=t.get('script') or t['role'],reason=t.get('queue_reason'))
+                                for t in order(rows) if t['status']=='queued'])
+        time.sleep(poll)
+
+
+@mcp.tool()
+def events(project:str,since:int=0,wait_seconds:int=0) -> dict:
+    """Completion feed: every task of the project that finished after the cursor `since` (0 = all), oldest first,
+    with a new cursor and the project's running and queued tasks. wait_seconds (0-60) blocks while nothing new
+    finished. Store the cursor and pass it next time, so no completion is missed, even after a restart.
+    In Claude Code prefer the background command: lai.cmd wait --project P --since CURSOR."""
+    return project_events(project,since,min(max(0,wait_seconds),60))
 
 
 @mcp.tool()
@@ -668,14 +727,21 @@ def main(argv):
         parser=argparse.ArgumentParser(prog='lai.cmd wait',description='Block silently until tasks finish, then print their results. '
                                        'Exit 0 all passed, 1 rejected/escalated/cancelled, 2 timeout, 3 approval pending.')
         parser.add_argument('task_ids',nargs='*')
-        parser.add_argument('--project',help='wait for the first of this project\'s unfinished tasks, including ones submitted later')
+        parser.add_argument('--project',help='wait until every unfinished task of this project ends, including ones submitted while waiting')
+        parser.add_argument('--first',action='store_true',help='with --project: return when the first task ends')
+        parser.add_argument('--since',type=int,help='with --project: return every task that finished after this cursor '
+                            '(0 = all), blocking only while none has; prints a new cursor. Loop with it to miss nothing.')
         parser.add_argument('--any',action='store_true',help='return when the first task finishes')
         parser.add_argument('--timeout',type=float,default=3600,help='seconds, default 3600')
         parser.add_argument('--ignore-approvals',action='store_true',help='keep waiting while a task waits for the owner')
         args=parser.parse_args(argv[2:])
         try:
+            if args.project and args.since is not None:
+                feed=project_events(args.project,args.since,args.timeout)
+                print(json.dumps(feed,indent=2))
+                sys.exit(0 if feed['finished'] and all(r['status']=='passed' for r in feed['finished']) else 1 if feed['finished'] else 2)
             if args.project:
-                code,out=wait_project(args.project,args.timeout,not args.ignore_approvals)
+                code,out=wait_project(args.project,args.timeout,not args.ignore_approvals,first=args.first)
             else:
                 code,out=wait_tasks(args.task_ids,args.any,args.timeout,not args.ignore_approvals)
         except ValueError as e:

@@ -204,6 +204,7 @@ def run(t):
         if t.get('interrupted'):
             requeue_once(t,t['escalation'])
     t['seconds']=round(time.time()-t['start'],3)
+    t.setdefault('ended',time.time())  # every finished task gets an end time: completion feeds page by it
     memory.try_checkpoint(store.S,t)
     save(t)
     if t.get('provider') and t['status']=='passed':

@@ -56,3 +56,33 @@ class WaitTests(TestCase):
     def test_unknown_task(self):
         with self.assertRaises(ValueError):
             lai.wait_tasks(['nope'])
+
+
+class EventFeedTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p=patch.object(store,'S',Path(tmp.name))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_cursor_replays_everything_and_never_skips(self):
+        a,b,c=(lai.submit('demo',g) for g in ('one','two','three'))
+        finish(a,'passed')
+        finish(b,'escalated')
+        feed=lai.events('demo',0)
+        self.assertEqual([r['id'] for r in feed['finished']],[a,b])
+        self.assertEqual([q['id'] for q in feed['queued']],[c])
+        cursor=feed['cursor']
+        self.assertEqual(lai.events('demo',cursor)['finished'],[])  # nothing new, no wait
+        finish(c,'passed',delay=.3)
+        later=lai.project_events('demo',cursor,timeout=5,poll=.05)  # blocks until c finishes
+        self.assertEqual([r['id'] for r in later['finished']],[c])
+        self.assertEqual(lai.events('demo',0)['cursor'],later['cursor'])  # a restart replays from any stored cursor
+
+    def test_wait_project_waits_for_all(self):
+        a,b=lai.submit('demo','one'),lai.submit('demo','two')
+        finish(a,'passed',delay=.1)
+        finish(b,'escalated',delay=.4)
+        code,out=lai.wait_project('demo',timeout=5,poll=.05)
+        self.assertEqual((code,sorted(r['id'] for r in out)),(1,sorted([a,b])))

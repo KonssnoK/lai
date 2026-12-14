@@ -120,7 +120,8 @@ A client that can run background commands should wait on the CLI instead of call
 
 ```powershell
 .\lai.cmd wait TASK_ID [TASK_ID ...] [--any] [--timeout 3600] [--ignore-approvals]
-.\lai.cmd wait --project NAME [--timeout 3600]
+.\lai.cmd wait --project NAME --since CURSOR [--timeout 3600]
+.\lai.cmd wait --project NAME [--first] [--timeout 3600]
 ```
 
 | Exit | Meaning |
@@ -130,7 +131,7 @@ A client that can run background commands should wait on the CLI instead of call
 | 2 | Timeout, or an unknown task ID |
 | 3 | A task waits for an owner approval. Report it to the owner, then wait again with `--ignore-approvals`. |
 
-`--any` returns as soon as the first task finishes. `--project NAME` with no IDs watches every unfinished task of the project, including tasks submitted while it waits, and returns the first that finishes or asks for an approval. One background wait then covers a session. In Claude Code, run it as a background Bash command: the harness reports its exit without spending turns. MCP notifications are not used, because clients do not turn them into model turns.
+`--any` returns as soon as the first task finishes. **To never miss a completion, loop on a cursor:** `lai.cmd wait --project NAME --since CURSOR` returns every task of the project that finished after the cursor (`0` = all, 50 per call, `more` says there are further pages), and blocks only while none has. It prints `cursor`, `finished` (compact results), `running` and `queued` (with the reason). Store the cursor and pass it to the next call: completions that happen between calls, or while the client was restarted, are returned then. The MCP tool `events(project, since, wait_seconds)` is the same feed. `--project NAME` without `--since` waits until every unfinished task of the project ends, including tasks submitted meanwhile, and logs each completion to stderr; add `--first` to return at the first one.
 
 ## Interpret results
 
