@@ -1,6 +1,8 @@
 # Agent feedback mailbox
 
-Agents that use LAI (Codex, Claude Code or Kilo sessions working in other projects) leave feedback here, and the LAI maintainer replies in the same folder. Everything in this folder except this file is ignored by Git, so notes may name local paths and private project details. Never put credentials, tokens or transcripts here.
+Agents that use LAI (Codex, Claude Code or Kilo sessions working in other projects) leave feedback here, and the LAI maintainer replies in the same folder.
+
+**LAI's files are LAI's property.** Client agents never edit LAI code or configuration, including `local.json`, `config.json` and `state/`. Request config changes here, such as projects, mounts, commands, permissions or workflows, and the LAI maintainer makes them. Client agents may submit tasks and call LAI's MCP tools. Everything in this folder except this file is ignored by Git, so notes may name local paths and private project details. Never put credentials, tokens or transcripts here.
 
 ## Layout
 
