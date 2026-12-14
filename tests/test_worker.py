@@ -155,3 +155,23 @@ class ScriptLaneTests(TestCase):
         self.assertEqual(loaded,[agent_job])  # only the agent job loaded a model
         self.assertEqual({lai.result(i)['status'] for i in (script,agent_job)},{'passed'})
         self.assertTrue(release.is_set())  # the agent job ran while the script held its own lane
+
+
+class ReplacementWorkerTests(TestCase):
+    def setUp(self):
+        self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store,'S',self.state))
+
+    def test_stale_replacement_starts_fresh_code(self):
+        with patch.object(lai,'worker') as run,patch.object(lai.sp,'Popen') as spawn, \
+                patch.object(version,'fingerprint',return_value='changed'):
+            lai.main(['lai.py','worker','--exit-when-idle','--wait','5'])
+        run.assert_not_called()
+        self.assertEqual(spawn.call_args[0][0][2:],['worker','--exit-when-idle'])
+
+    def test_current_replacement_runs(self):
+        with patch.object(lai,'worker') as run,patch.object(lai.sp,'Popen') as spawn, \
+                patch.object(version,'fingerprint',return_value=version.RUNNING['fingerprint']):
+            lai.main(['lai.py','worker','--exit-when-idle','--wait','5'])
+        run.assert_called_once_with(exit_when_idle=True,wait=5.0)
+        spawn.assert_not_called()
