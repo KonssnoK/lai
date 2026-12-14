@@ -1,7 +1,9 @@
 """Task records under state/: atomic JSON files, the queue lock and saved settings."""
 import json
+import os
 import re
 import sys
+import threading
 import time
 import uuid
 
@@ -59,17 +61,43 @@ def save(task):
     write(folder(task['id'])/'task.json',task)
 
 
+# Record text by path, reused while the file's (inode, mtime, size) is unchanged. Writes replace the file atomically.
+_text_cache={}
+_cache_lock=threading.Lock()
+
+
 def tasks():
+    """All task records, oldest first. Each call returns fresh dicts that callers may change."""
     records=[]
-    for path in S.glob('*/task.json'):
-        if not TASK_ID.fullmatch(path.parent.name):
+    seen=set()
+    try:
+        entries=list(os.scandir(S))
+    except FileNotFoundError:
+        return []
+    for entry in entries:
+        if not TASK_ID.fullmatch(entry.name):
             continue
+        path=os.path.join(entry.path,'task.json')
         try:
-            row=read(path)
-        except FileNotFoundError:
+            info=os.stat(path)
+            key=(info.st_ino,info.st_mtime_ns,info.st_size)
+            cached=_text_cache.get(path)
+            if cached and cached[0]==key:
+                text=cached[1]
+            else:
+                with open(path,encoding='utf8') as f:
+                    text=f.read()
+                with _cache_lock:
+                    _text_cache[path]=(key,text)
+        except (FileNotFoundError,NotADirectoryError):
             continue  # Dashboard removed a finished record during the scan.
-        if row and row.get('id')==path.parent.name:
+        seen.add(path)
+        row=json.loads(text)
+        if row and row.get('id')==entry.name:
             records.append(row)
+    with _cache_lock:
+        for path in _text_cache.keys()-seen:
+            _text_cache.pop(path,None)
     return sorted(records,key=lambda t:t['created'])
 
 

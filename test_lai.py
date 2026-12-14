@@ -268,3 +268,19 @@ class DispatchTests(TestCase):
             self.assertIn("Check field 'old'",results[3])
             self.assertIn('calc.py',results[4].splitlines())
             self.assertEqual(task['status'],'passed')
+
+
+class TaskCacheTests(TestCase):
+    def test_scan_reflects_writes_and_returns_copies(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)):
+            uid=lai.submit('demo','fix')
+            first,=lai.tasks()
+            first['status']='mutated'
+            self.assertEqual(lai.tasks()[0]['status'],'queued')
+            record=lai.read(lai.folder(uid)/'task.json')
+            record['status']='running'
+            lai.save(record)
+            self.assertEqual(lai.tasks()[0]['status'],'running')
+            (lai.folder(uid)/'task.json').unlink()
+            self.assertEqual(lai.tasks(),[])
+            self.assertFalse(any(d in path for path in store._text_cache))
