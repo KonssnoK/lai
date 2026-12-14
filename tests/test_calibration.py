@@ -113,7 +113,8 @@ class VisionBudgetTests(TestCase):
         result=lai.result(uid)
         self.assertEqual(len(seen),1)
         self.assertEqual(sum(p['type']=='image_url' for p in seen[0][1]['content']),2)
-        self.assertEqual(result['status'],'escalated')
+        self.assertEqual(result['status'],'rejected')
+        self.assertEqual(result['issues'],['nose longer'])
         self.assertEqual(result['verdict']['defects'],['nose longer'])
         self.assertEqual(result['verdict']['trust'],'unverified')
         self.assertEqual(lai.result(lai.retry(uid))['compare'],task['compare'])
@@ -156,6 +157,9 @@ class VisionBudgetTests(TestCase):
         with patch.object(runner,'infer',infer):
             lai.run(task)
         self.assertIn('changed_box',seen[0][1]['content'][1]['text'])
+        measured,=lai.result(uid)['measurements']
+        self.assertEqual((measured['view'],measured['changed_box']),(1,[40,10,44,30]))
+        self.assertEqual(lai.result(uid)['status'],'rejected')
         with self.assertRaises(ValueError):
             lai.compare('demo','Same?',[dict(diff=['@art/a.png'])],model='qwen4-vision')
 
@@ -173,3 +177,17 @@ class VisionBudgetTests(TestCase):
             agent.execute(task,lai.folder(uid),lai.save)
         self.assertEqual(task['status'],'passed')
         self.assertIn('Difference',seen[-1][-1]['content'][0]['text'])
+        self.assertEqual(task['measurements'][0]['changed_fraction'],0)
+
+    def test_agent_failing_verdict_is_rejected(self):
+        uid=lai.submit('demo','Compare',role='reviewer',model='qwen4-vision',inputs=['@art/a.png'])
+        task=lai.read(lai.folder(uid)/'task.json')
+        task.update(status='running',start=time.time())
+        replies=iter([dict(action='view',path='@art/a.png'),
+                      dict(action='finish',summary='nose longer',verdict={'pass':False,'defects':['nose longer'],'confidence':.8})])
+        with patch.object(agent,'infer',side_effect=lambda *a:(json.dumps(next(replies)),dict(total_tokens=5),{})), \
+                patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            lai.run(task)
+        result=lai.result(uid)
+        self.assertEqual((result['status'],result['issues'],result['escalation']),('rejected',['nose longer'],None))
+        self.assertEqual(lai.result(lai.retry(uid))['status'],'queued')

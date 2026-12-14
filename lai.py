@@ -305,6 +305,9 @@ def result(task_id:str,wait_seconds:int=0) -> dict:
             raise ValueError('Unknown task')
         if t.get('approval') or t['status'] not in ('running','queued') or time.time()>=until:
             summary=summarize(t)
+            notes=version.warnings(engine_record())
+            if notes:
+                summary['code_warning']=' '.join(notes)
             if t.get('mcp_chat') and t['status']=='passed':
                 summary['answer']=read(folder(task_id)/'answer.json')
             return summary
@@ -328,7 +331,7 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
         raise ValueError('Unknown task')
     if t.get('provider'):
         raise ValueError('Resend the request from your IDE')
-    if t['status'] not in ('escalated','cancelled'):
+    if t['status'] not in ('rejected','escalated','cancelled'):
         raise ValueError('Not retryable')
     effort=t.get('reasoning_effort','off') if reasoning_effort is None else reasoning_effort
     # Retry asks for the model the client chose, not a fallback the scheduler picked.
@@ -365,7 +368,7 @@ def detail(task_id:str,kind:str='log',offset:int=0) -> str:
 
 def engine_record():
     server=read(store.S/'engine.json')
-    if server and time.time()-server['heartbeat']>15:
+    if server and time.time()-server.get('heartbeat',0)>15:
         server={'loaded':None,'stale':True}
     return server
 
@@ -407,7 +410,7 @@ def profile(mode:str) -> str:
 def metrics() -> dict:
     """Queue, hardware, task throughput and actual local usage."""
     rows = tasks()
-    done = [t for t in rows if t['status'] in ('passed','escalated')]
+    done = [t for t in rows if t['status'] in ('passed','rejected','escalated')]
     passed = sum(t['status']=='passed' for t in done)
     baseline = CFG.get('baseline_cloud_tokens')
     cloud = read(store.S/'cloud_tokens.json')
@@ -422,9 +425,10 @@ def metrics() -> dict:
                 paired_usage=aggregate(store.S),synthetic_usage=aggregate(store.S/'paired'),
                 active=[(t['id'],t['role'],round(time.time()-t['start'])) for t in rows if t['status']=='running'],
                 lanes=lane_estimates(rows,now),queued=[t['id'] for t in order(rows) if t['status']=='queued'],
-                passed=passed,escalated=len(done)-passed,
+                passed=passed,rejected=sum(t['status']=='rejected' for t in done),
+                escalated=sum(t['status']=='escalated' for t in done),
                 pass_rate=passed/len(done) if done else None,
-                failure_rate=1-passed/len(done) if done else None,
+                failure_rate=sum(t['status']=='escalated' for t in done)/len(done) if done else None,
                 local_tokens=sum(t['tokens'] for t in rows),cloud_tokens=cloud,
                 estimated_saved=baseline*passed-cloud if baseline and cloud is not None else None,
                 latest_timings=max((t for t in done if not t.get('workflow') and t.get('tokens')),

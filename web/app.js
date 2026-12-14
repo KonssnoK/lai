@@ -51,7 +51,7 @@ function overview(){
   const currentRate=(live.prompt_per_second||0)+(live.predicted_per_second||0);
   const stats=[
     ['Active agents',m.active.length+' <span>/ '+cfg.slots+'</span>',m.queued.length+' queued'],
-    ['Tasks passed',num(m.passed),m.escalated+' escalated · '+(m.pass_rate==null?'—':num(m.pass_rate*100,1)+'% passed')],
+    ['Tasks passed',num(m.passed),(m.rejected?m.rejected+' rejected · ':'')+m.escalated+' escalated · '+(m.pass_rate==null?'—':num(m.pass_rate*100,1)+'% passed')],
     ['Local tokens',num(m.local_tokens),'Across '+m.tasks.length+' tasks'],
     ['Live throughput',currentRate?num(currentRate,1)+' <span>tok/s</span>':live.active?'Pending':'Idle',
       num(m.throughput.validated_per_minute,2)+' passed/min · last 5 min']
@@ -309,7 +309,7 @@ async function inspect(id,refresh=false){
     (t.modified.length?'<p class="break">Modified · '+esc(t.modified.join(', '))+'</p>':'');
   if(!refresh||$('tools').dataset.state!==t.status){
     $('tools').dataset.state=t.status;
-    $('tools').innerHTML=(active(t)?'<button id="cancel" class="warn">Cancel task</button>':!t.provider&&['escalated','cancelled'].includes(t.status)?'<select aria-label="Retry model" id="retryModel"></select><button id="retry">Retry</button>':'')+
+    $('tools').innerHTML=(active(t)?'<button id="cancel" class="warn">Cancel task</button>':!t.provider&&['rejected','escalated','cancelled'].includes(t.status)?'<select aria-label="Retry model" id="retryModel"></select><button id="retry">Retry</button>':'')+
       (t.provider?'':t.direct?(t.answer?'<button id="copyReply">Copy reply</button>':''):'<button id="trace">View log</button>')+
       (t.artifacts.some(x=>x.endsWith('.patch'))?'<button id="patch">View patch</button>':'');
     if($('retryModel')){

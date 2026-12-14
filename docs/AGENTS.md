@@ -33,7 +33,7 @@ Call `options` before delegating in the active workspace. Use `current_project` 
 | cancel | Request cancellation at the next safe step. A running inference or command can take time to finish. |
 | retry | Start an escalated or cancelled job in a fresh worktree at the current HEAD. Pass model to change models without resending the goal. |
 | profile | Set mode to auto, development, creative or mixed. This affects the shared worker. |
-| metrics | Show hardware, queue, local token counts, latest inference speeds and outcomes. `code` compares the checkout with the running worker and MCP server. |
+| metrics | Show hardware, queue, local token counts, latest inference speeds and outcomes. `code` compares the checkout with the running worker and MCP server, and `result` adds `code_warning` when either is older. Finished tasks are `passed`, `rejected` (a review that found defects), `escalated` (a failure) or `cancelled`. |
 | restart_worker | Reload the worker with the checkout's code when `code.restart_needed.worker` is true. Running jobs finish first, and queued jobs wait for the new worker. Also `lai.cmd worker --restart`. |
 
 Example arguments to parallel after registering a passing project named math with appropriate checks.

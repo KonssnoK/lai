@@ -16,7 +16,7 @@ import store
 from common import git
 
 DAY=86400
-FINISHED=('passed','escalated','cancelled')
+FINISHED=('passed','rejected','escalated','cancelled')
 
 
 @dataclass

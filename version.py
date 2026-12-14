@@ -39,6 +39,18 @@ def current():
 RUNNING=current()
 
 
+def warnings(worker):
+    """Short notices for tool results, without the git call status() makes."""
+    now=fingerprint()
+    notes=[]
+    if RUNNING['fingerprint']!=now:
+        notes.append('This LAI MCP server runs older code than the checkout. Reconnect or restart the MCP client.')
+    running=bool(worker) and not worker.get('stale') and not worker.get('stopped')
+    if running and (worker.get('code') or {}).get('fingerprint')!=now:
+        notes.append('The LAI worker runs older code than the checkout. Call restart_worker.')
+    return notes
+
+
 def status(worker):
     """Compare the checkout with this process and with the worker's engine.json record (None when no worker runs)."""
     checkout=current()

@@ -300,6 +300,7 @@ class Session:
             return DENIED
         image,stats=assets.difference(self.image_path(a),self.image_path(b),action.get('box'),action.get('scale',1),
                                       action.get('gain',4))
+        self.task.setdefault('measurements',[]).append(dict(a=a,b=b,**stats))
         return self.add_frame(f'Difference |{a} - {b}| amplified. Black means identical. Measured: {json.dumps(stats)}',
                               image,[a,b])
 
@@ -387,7 +388,10 @@ class Session:
             task['verdict'].update(calibration.trust(folder.parent,task['model'],task['project'],task.get('vision_check'),
                                                      task['verdict']['self_reported_confidence']))
             if not task['verdict']['pass']:
-                raise RuntimeError('Visual review failed')
+                # A failing verdict is a normal review outcome, not an error. Nothing is published.
+                task.update(status='rejected',issues=task['verdict']['defects'][:20],
+                            confidence='self-reported; trust '+task['verdict']['trust'])
+                return
         if task.get('expected_summary') is not None and task['summary'] != task['expected_summary']:
             raise RuntimeError('Summary failed exact acceptance check')
         changed=self.changed

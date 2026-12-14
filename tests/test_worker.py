@@ -29,6 +29,14 @@ class WorkerVersionTests(TestCase):
         with patch.object(version,'RUNNING',dict(now,fingerprint='0'*12)):
             self.assertTrue(version.status(None)['restart_needed']['mcp_server'])
 
+    def test_result_warns_about_stale_code(self):
+        uid=lai.submit('demo','x')
+        self.assertNotIn('code_warning',lai.result(uid))
+        lai.write(self.state/'engine.json',dict(loaded=None,heartbeat=time.time()))
+        self.assertIn('restart_worker',lai.result(uid)['code_warning'])
+        with patch.object(version,'RUNNING',dict(version.RUNNING,fingerprint='0'*12)):
+            self.assertIn('Reconnect',lai.result(uid)['code_warning'])
+
     def test_restart_tool(self):
         self.assertEqual(lai.restart_worker()['status'],'started')
         lai.write(self.state/'engine.json',dict(loaded=None,heartbeat=time.time()))

@@ -137,6 +137,7 @@ def compare(t):
         if v.get('diff'):
             a,b=(assets.attach(project,path,n) for n in v['diff'])
             frame,stats=assets.difference(a,b,v.get('box'),v.get('scale',1),v.get('gain',4))
+            t.setdefault('measurements',[]).append(dict(view=i,a=v['diff'][0],b=v['diff'][1],**stats))
             caption=(f"View {i}: difference |{v['diff'][0]} - {v['diff'][1]}| amplified, black means identical. "
                      f"box={v.get('box')} measured={json.dumps(stats)}")
         else:
@@ -154,9 +155,8 @@ def compare(t):
     verdict.update(calibration.trust(store.S,t['model'],t['project'],t.get('vision_check'),verdict['self_reported_confidence']))
     t['verdict']=verdict
     t['summary']=clean(('Pass' if verdict['pass'] else 'Fail: '+'; '.join(verdict['defects']))[:900])
-    if not verdict['pass']:
-        raise RuntimeError('Visual review failed')
-    t.update(status='passed',confidence='self-reported; trust '+verdict['trust'])
+    t.update(status='passed' if verdict['pass'] else 'rejected',confidence='self-reported; trust '+verdict['trust'],
+             issues=[] if verdict['pass'] else verdict['defects'][:20])
 
 
 def run(t):
