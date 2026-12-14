@@ -391,6 +391,8 @@ def cancel(task_id:str) -> str:
 def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
     """Retry a failed task in a fresh worktree, optionally with a different local model."""
     t = read(folder(task_id)/'task.json')
+    if not t:
+        raise ValueError('Unknown task')
     if t.get('provider'):
         raise ValueError('Resend the request from your IDE')
     if t['status'] not in ('escalated','cancelled'):
@@ -413,9 +415,14 @@ def request_delivery(task_id:str,kind:str,index:int=0) -> str:
 @mcp.tool()
 def detail(task_id:str,kind:str='log',offset:int=0) -> str:
     """Explicitly request a bounded log or patch excerpt, offset in characters."""
-    path = folder(task_id)/{'log':'trace.jsonl','patch':'change.patch'}[kind]
-    if offset<0:
-        raise ValueError()
+    names={'log':'trace.jsonl','patch':'change.patch'}
+    if kind not in names:
+        raise ValueError('Choose kind log or patch')
+    if type(offset) is not int or offset<0:
+        raise ValueError('Offset must be a non-negative integer')
+    path = folder(task_id)/names[kind]
+    if not path.is_file():
+        raise ValueError(f'No {kind} recorded for this task')
     return clean(path.read_text('utf8')[offset:offset+3000])
 
 

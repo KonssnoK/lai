@@ -321,7 +321,7 @@ def _execute(task,folder,save,history,parent,root):
                     save(task)
                     continue
                 elif kind=='read' and p.suffix.lower() in assets.TEXT:
-                    start=int(action.get('offset',0))
+                    start=max(0,int(action.get('offset',0)))
                     source=p.read_text('utf8')
                     result=source[start:][:3200]
                 else:

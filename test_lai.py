@@ -224,3 +224,22 @@ class SettingsTests(TestCase):
             with patch.object(engine,'ROOT',root),patch.object(engine,'_revision',None):
                 self.assertFalse(engine.refresh_catalog())
             self.assertEqual(engine.CFG['reserve_mb'],1024)
+
+    def test_clear_errors(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)):
+            with self.assertRaisesRegex(ValueError,'Unknown task'):
+                lai.retry('0'*32)
+            uid=lai.submit('demo','fix')
+            with self.assertRaisesRegex(ValueError,'log or patch'):
+                lai.detail(uid,'task')
+            with self.assertRaisesRegex(ValueError,'No patch'):
+                lai.detail(uid,'patch')
+            with self.assertRaisesRegex(ValueError,'non-negative'):
+                lai.detail(uid,'log',-1)
+            root=Path(d)
+            (root/'models').mkdir()
+            (root/'models'/'tiny.gguf').write_bytes(b'gguf')
+            with patch.object(engine,'ROOT',root),patch.dict(engine.CFG['models'],tiny=dict(file='tiny.gguf',gpu_mb=1)), \
+                    patch.object(engine,'hardware',return_value=dict(ram_free_mb=10**6)), \
+                    self.assertRaisesRegex(RuntimeError,'llama-server.exe missing'):
+                engine.Engine().load('tiny','cpu')

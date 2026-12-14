@@ -201,7 +201,10 @@ class Engine:
             size+=adapter.stat().st_size
         if hardware()['ram_free_mb'] < (size >> 20) + 6144:
             raise RuntimeError('Free more RAM before loading model')
-        exe = next((ROOT/'runtime/bin').rglob('llama-server.exe')).resolve()
+        exe = next((ROOT/'runtime/bin').rglob('llama-server.exe'),None)
+        if exe is None:
+            raise RuntimeError('llama-server.exe missing. Run install.py engine first')
+        exe = exe.resolve()
         pool = CFG.get('context_pool',CFG['slots']*CFG['context'])
         args = [exe, '-m', model, '--host','127.0.0.1','--port',CFG['port'],
                 '-t',CFG['threads'],'-np',CFG['slots'],'-c',pool,
