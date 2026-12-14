@@ -45,6 +45,10 @@ For your own project replace demo with the registered project name. Use parallel
 
 Kilo can use its native editor and shell tools on the open VS Code workspace. [Kilo permissions](https://kilo.ai/docs/customize/agent-permissions) govern these actions. LAI's gateway returns tool calls to the requesting client and never executes them. LAI's separate [workspace and approval rules](TOOLS.md) govern registered project jobs submitted to MCP. For isolated patches, choose worktree. For uncommitted changes, choose read_only or workspace_write. Review pending requests in **Tools**. No MCP operation can grant a dashboard approval.
 
+## Reply and summary language
+
+The Kilo plugin asks LAI models to reply in English unless the user explicitly requests another language. Compaction handoffs always request English prose, preserving filenames and identifiers. These instructions apply to future requests after reloading the VS Code window. They do not translate existing messages or checkpoints.
+
 ## Reduce repeated shell approvals
 
 The LAI Kilo plugin asks the model to use **Read** for files and directory listings, **Glob** to find paths, and **Grep** to search contents. It encourages short reads to save context. Reload the VS Code window after updating the plugin. The next request in an existing chat gets the guidance.
