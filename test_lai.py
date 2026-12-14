@@ -244,3 +244,27 @@ class SettingsTests(TestCase):
                     patch.object(engine,'hardware',return_value=dict(ram_free_mb=10**6)), \
                     self.assertRaisesRegex(RuntimeError,'llama-server.exe missing'):
                 engine.Engine().load('tiny','cpu')
+
+
+class DispatchTests(TestCase):
+    def test_unknown_denied_and_malformed_actions(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)),patch.dict(
+                lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')):
+            lai.demo()
+            uid=lai.submit('demo','fix')
+            task=lai.read(lai.folder(uid)/'task.json')
+            replies=iter(['{"action":"shell"}','{"action":"attach","path":"calc.py"}','not json',
+                          '{"action":"replace","path":"calc.py","text":"x"}','{"action":"list"}',
+                          json.dumps(dict(action='write',path='calc.py',text='def add(a, b):\n    return a + b\n')),
+                          '{"action":"finish","summary":"done"}'])
+            with patch.object(agent,'infer',side_effect=lambda *a:(next(replies),dict(total_tokens=5),{})),patch.object(
+                    agent,'check',return_value=[dict(exit=0,output='ok')]):
+                agent.execute(task,lai.folder(uid),lai.save)
+            results=[json.loads(line)['result'] for line in (lai.folder(uid)/'trace.jsonl').read_text().splitlines()
+                     if 'result' in json.loads(line)]
+            self.assertTrue(results[0].startswith('Action denied'))
+            self.assertTrue(results[1].startswith('Action denied'))
+            self.assertTrue(results[2].startswith('Invalid action'))
+            self.assertIn("Check field 'old'",results[3])
+            self.assertIn('calc.py',results[4].splitlines())
+            self.assertEqual(task['status'],'passed')
