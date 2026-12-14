@@ -6,7 +6,7 @@ import workspace
 import memory
 from permissions import review
 from common import SECRET, BLOCK, account, clean, git, matches, safe, task_clock  # noqa: F401 (re-exported)
-from sandbox import check
+from sandbox import check, network_mode
 import tempfile
 import json
 from pathlib import Path
@@ -158,7 +158,7 @@ class Session:
 
     def checked(self,spec):
         review(self.task,self.folder,self.save,self.remaining,'docker',
-               dict(image=spec['image'],commands=spec['checks'],network=False,inputs=sorted(self.attached),
+               dict(image=spec['image'],commands=spec['checks'],network=network_mode(spec) or False,inputs=sorted(self.attached),
                     code_mounts=spec.get('code_mounts',{}),edits={n:(self.root/n).read_text('utf8') for n in sorted(self.changed)}),
                self.policy.get('docker','ask'))
         self.remaining()

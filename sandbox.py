@@ -4,11 +4,50 @@ import shutil
 import subprocess as sp
 import tempfile
 import threading
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import assets
 from common import SECRET, clean, matches, regular
-from engine import project_root
+from engine import ROOT, project_root, training_busy
+
+PROXY_IMAGE='python:3.12-alpine'
+
+
+def network_mode(project):
+    """None (offline, the default) or 'comfyui': reach only the shared ComfyUI through the allowlisting proxy."""
+    spec=project.get('network')
+    if spec is None:
+        return None
+    if spec!={'comfyui':True}:
+        raise RuntimeError('network must be {"comfyui": true} or omitted')
+    return 'comfyui'
+
+
+def docker(*args):
+    return sp.run(['docker',*args],capture_output=True,text=True,timeout=60)
+
+
+@contextmanager
+def comfy_network(name,upstream='http://host.docker.internal:8188'):
+    """An internal network whose only route out is a proxy container forwarding allowlisted ComfyUI calls."""
+    net,proxy=name+'-net',name+'-proxy'
+    if training_busy():
+        raise RuntimeError('GPU training lock present. Networked ComfyUI commands wait until it is gone.')
+    try:
+        if docker('network','create','--internal',net).returncode:
+            raise RuntimeError('Could not create the sandbox network')
+        started=docker('run','-d','--rm','--pull=never','--name',proxy,'--network',net,'--network-alias','comfyui',
+                       '--memory=256m','--cpus=1','--pids-limit=32','--cap-drop=ALL','--user=65534',
+                       '--security-opt=no-new-privileges','--read-only','--env','LAI_UPSTREAM='+upstream,
+                       '--mount',f'type=bind,src={ROOT/"comfy_proxy.py"},dst=/proxy.py,readonly',
+                       PROXY_IMAGE,'python','-I','/proxy.py')
+        if started.returncode or docker('network','connect','bridge',proxy).returncode:
+            raise RuntimeError('Could not start the ComfyUI proxy')
+        yield net
+    finally:
+        docker('rm','-f',proxy)
+        docker('network','rm',net)
 
 
 def check(folder,root,files,project,remaining):
@@ -69,43 +108,48 @@ def check(folder,root,files,project,remaining):
             args[args.index('--memory=1g')]=f"--memory={1024+caps['output_mib']}m"
             args[2:2]=['--tmpfs',f"/output:size={caps['output_mib']+8}m,mode=1777"]
             args[args.index('-c')+1]='cp -R /source/. . && "$@" >&2 && tar -C /output -cf - .'
+        networked=network_mode(project)
         try:
-            with tempfile.TemporaryFile() as archive, sp.Popen(args,stdout=sp.PIPE,stderr=sp.PIPE if export else sp.STDOUT) as proc:
-                buf = bytearray()
-                def collect():
-                    while data:=proc.stdout.read(65536):
-                        if archive.tell()<=ceiling:
-                            archive.write(data)
-                def drain(stream,dest,limit):
-                    while data := stream.read(65536):
-                        dest.extend(data[:max(0,limit-len(dest))])
-                reader = threading.Thread(target=drain,args=(proc.stderr if export else proc.stdout,buf,8192))
-                reader.start()
-                if export:
-                    collector=threading.Thread(target=collect)
-                    collector.start()
-                try:
-                    code = proc.wait(timeout=min(project.get('command_timeout',90),remaining()))
-                except BaseException:
-                    proc.kill()
-                    sp.run(['docker','rm','-f',container],capture_output=True,timeout=10)
-                    raise
-                reader.join()
-                if export:
-                    collector.join()
-                entry=dict(command=command,exit=code,output=clean(buf.decode(errors='replace'))[:2000])
-                if export and not code:
-                    if archive.tell()>ceiling:
-                        raise RuntimeError('Output budget exceeded')
-                    archive.seek(0)
-                    directory=Path(tempfile.mkdtemp(dir=folder,prefix='render-'))
-                    entry['images']=[p.relative_to(folder).as_posix() for p in assets.unpack_images(archive,directory,project)]
-                    manifest=directory/'render.json'
-                    if manifest.is_file():
-                        entry['plan']=manifest.relative_to(folder).as_posix()
-            results.append(entry)
-            if code:
-                break
+            with comfy_network(container) if networked else nullcontext() as net:
+                if net:
+                    args[args.index('--network=none')]='--network='+net
+                    args[2:2]=['--env','COMFYUI_URL=http://comfyui:8188']
+                with tempfile.TemporaryFile() as archive, sp.Popen(args,stdout=sp.PIPE,stderr=sp.PIPE if export else sp.STDOUT) as proc:
+                    buf = bytearray()
+                    def collect():
+                        while data:=proc.stdout.read(65536):
+                            if archive.tell()<=ceiling:
+                                archive.write(data)
+                    def drain(stream,dest,limit):
+                        while data := stream.read(65536):
+                            dest.extend(data[:max(0,limit-len(dest))])
+                    reader = threading.Thread(target=drain,args=(proc.stderr if export else proc.stdout,buf,8192))
+                    reader.start()
+                    if export:
+                        collector=threading.Thread(target=collect)
+                        collector.start()
+                    try:
+                        code = proc.wait(timeout=min(project.get('command_timeout',90),remaining()))
+                    except BaseException:
+                        proc.kill()
+                        sp.run(['docker','rm','-f',container],capture_output=True,timeout=10)
+                        raise
+                    reader.join()
+                    if export:
+                        collector.join()
+                    entry=dict(command=command,exit=code,output=clean(buf.decode(errors='replace'))[:2000])
+                    if export and not code:
+                        if archive.tell()>ceiling:
+                            raise RuntimeError('Output budget exceeded')
+                        archive.seek(0)
+                        directory=Path(tempfile.mkdtemp(dir=folder,prefix='render-'))
+                        entry['images']=[p.relative_to(folder).as_posix() for p in assets.unpack_images(archive,directory,project)]
+                        manifest=directory/'render.json'
+                        if manifest.is_file():
+                            entry['plan']=manifest.relative_to(folder).as_posix()
+                results.append(entry)
+                if code:
+                    break
         except FileNotFoundError:
             raise RuntimeError('Docker required') from None
     return results

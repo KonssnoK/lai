@@ -61,6 +61,25 @@ Use `$previous` for the preceding pass's first PNG or `$previous:N` for zero-bas
 
 To request rendering from offline Docker, write the array to `/output/render.json` (up to 64 KiB) and export flat PNGs alongside it. Use `$plan:mask.png` for a named PNG from that source task. Confirm `render_plan` in the passed result. Submit a separate creative job with the same project, a registered workflow and `plan_source` set to the source task ID. The dashboard also accepts this ID. Review the plan in Tools. LAI makes the localhost requests and Docker remains offline. Do not delete the source before dispatch.
 
+## Network access to ComfyUI
+
+By default every Docker command runs with `--network=none`. For a project whose scripts need to queue renders, wait for them and fetch the outputs with your own runners, set:
+
+```json
+{"network": {"comfyui": true}, "command_timeout": 900}
+```
+
+Each command run then gets its own internal Docker network. The only other member is a proxy container started from `comfy_proxy.py` on the stock Python image. The job reaches ComfyUI at `COMFYUI_URL` (`http://comfyui:8188`). The internal network has no route to the host, other services or the internet. The proxy forwards only these calls to `host.docker.internal:8188`:
+
+| Method | Paths (also under `/api/`) |
+|---|---|
+| GET | `/queue`, `/prompt`, `/history`, `/history/<id>`, `/view`, `/object_info`, `/object_info/<node>`, `/models`, `/models/<folder>`, `/system_stats`, `/embeddings`, `/extensions` |
+| POST | `/prompt`, `/upload/image`, `/upload/mask` |
+
+Everything else returns 403, including `/interrupt`, queue or history deletion, `/free`, WebSockets (poll `/history` instead) and other methods. `/prompt` requests lose `front` and `number`, so they queue at the back. Request bodies are limited to 64 MiB.
+
+A training lock in `gpu_locks` blocks networked commands. LAI's `auto` profile keeps its own model on CPU while ComfyUI responds, so renders do not compete with it for VRAM. Raise `command_timeout` (default 90 seconds) for commands that wait on renders. The Docker approval shows `network: "comfyui"`. Renders queued this way share the same ComfyUI queue as everyone else, and LAI does not track them as workflow tasks.
+
 ## Human selections and installation
 
 Open a passed task's details and choose **Request pick** beside a sheet, or call `request_delivery(task_id, kind="pick", index=0)` with its zero-based artifact index, including any patch. The owner has 24 hours to download and inspect the sheet and record a choice in Tools. Read the resulting `picks` in `result`. The selection, sheet path, hash and timestamp remain in task state. The architect maintains the project approval registry and picks log separately. LAI's pick action never writes APPROVED.md.
