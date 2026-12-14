@@ -131,8 +131,9 @@ class Session:
         if project.get('mounts'):
             tools+=', attach(path) for @alias/file at /inputs/@alias/file in Docker. Aliases: '+', '.join(project['mounts'])
         if self.vision:
-            tools+=(', view(path,box=[left,top,right,bottom],scale=1) optional crop, diff(a,b,box,scale,gain=4) shows |a-b| '
-                    'amplified with measured changed pixels (use it for small shape or position changes). After viewing, finish '
+            tools+=(', view(path,box=[left,top,right,bottom],scale=1) optional crop, diff(a,b,box,scale,gain=4,mode) shows |a-b| '
+                    'amplified with measured changed pixels; mode "edges" compares outlines only (use it for shape, length '
+                    'or position changes). After viewing, finish '
                     'with summary and verdict object containing pass boolean, defects array of strings and confidence number 0 to 1')
         if self.writable:
             tools += ', write(path,text) replacing entire file, replace(path,old,text) replacing one unique substring'
@@ -326,10 +327,11 @@ class Session:
         if not self.vision or not all(isinstance(n,str) and (n.startswith('@') or n in self.images) for n in (a,b)):
             return DENIED
         image,stats=assets.difference(self.image_path(a),self.image_path(b),action.get('box'),action.get('scale',1),
-                                      action.get('gain',4))
+                                      action.get('gain',4),mode=action.get('mode','pixels'))
         self.task.setdefault('measurements',[]).append(dict(a=a,b=b,**stats))
-        return self.add_frame(f'Difference |{a} - {b}| amplified. Black means identical. Measured: {json.dumps(stats)}',
-                              image,[a,b])
+        caption=(f'Outline difference {a} vs {b}: red edges only in {a}, green only in {b}, grey shared.'
+                 if stats['mode']=='edges' else f'Difference |{a} - {b}| amplified. Black means identical.')
+        return self.add_frame(caption+' Measured: '+json.dumps(stats),image,[a,b])
 
     def run_command(self,kind,action,name,value):
         if action.get('name') not in self.commands:

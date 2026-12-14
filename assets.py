@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import tarfile
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 
 from common import SECRET, BLOCK
 from engine import project_root
@@ -96,10 +96,22 @@ def view(path,box=None,scale=1):
     return {'type':'image_url','image_url':{'url':'data:image/png;base64,'+data}}
 
 
-def difference(path_a,path_b,box=None,scale=1,gain=4,threshold=16):
-    """Render |a-b| amplified, plus measurements, so a reviewer inspects the change rather than two similar images."""
+def outline(image,threshold=32):
+    """Binary edge map: shape and line positions without shading or colour."""
+    edges=image.convert('L').filter(ImageFilter.FIND_EDGES).point(lambda v:255 if v>threshold else 0)
+    # The filter marks the image border as an edge. Blank it so outline boxes reflect content.
+    ImageDraw.Draw(edges).rectangle((0,0,edges.width-1,edges.height-1),outline=0)
+    return edges
+
+
+def difference(path_a,path_b,box=None,scale=1,gain=4,threshold=16,mode='pixels'):
+    """Render |a-b| amplified, plus measurements, so a reviewer inspects the change rather than two similar images.
+    mode 'edges' compares outlines only: red marks edges only in a, green edges only in b, so shading changes drop
+    out and the outline boxes show which way a shape moved."""
     if type(gain) is not int or not 1<=gain<=16:
         raise ValueError('Gain must be 1 to 16')
+    if mode not in ('pixels','edges'):
+        raise ValueError('Diff mode must be pixels or edges')
     frames=[]
     for path in (path_a,path_b):
         with Image.open(io.BytesIO(image_bytes(path,box,1))) as im:
@@ -107,25 +119,47 @@ def difference(path_a,path_b,box=None,scale=1,gain=4,threshold=16):
     a,b=frames
     if a.size!=b.size:
         raise ValueError(f'Images differ in size: {a.size} and {b.size}. Crop both to the same box.')
+    if mode=='edges':
+        return edge_difference(a,b,box,scale)
     delta=ImageChops.difference(a,b)
     peak=delta.convert('L').point(lambda v:255 if v>threshold else 0)
     histogram=peak.histogram()
     changed=histogram[255]/(a.width*a.height)
     bbox=peak.getbbox()
-    stats=dict(size=list(a.size),mean_abs_difference=round(sum(ImageStat.Stat(delta).mean)/3,3),
+    stats=dict(mode='pixels',size=list(a.size),mean_abs_difference=round(sum(ImageStat.Stat(delta).mean)/3,3),
                changed_fraction=round(changed,5),changed_box=list(bbox) if bbox else None,threshold=threshold,gain=gain)
     if box:
         stats['offset']=box[:2]
-    image=delta.point(lambda v:min(255,v*gain))
-    w,h=a.width*scale,a.height*scale
+    return frame_for(delta.point(lambda v:min(255,v*gain)),scale),stats
+
+
+def edge_difference(a,b,box,scale):
+    ea,eb=outline(a),outline(b)
+    only_a=ImageChops.subtract(ea,eb)
+    only_b=ImageChops.subtract(eb,ea)
+    area=a.width*a.height
+    def bbox(image):
+        found=image.getbbox()
+        return list(found) if found else None
+    stats=dict(mode='edges',size=list(a.size),only_a_fraction=round(only_a.histogram()[255]/area,5),
+               only_b_fraction=round(only_b.histogram()[255]/area,5),a_outline_box=bbox(ea),b_outline_box=bbox(eb),
+               changed_box=bbox(ImageChops.lighter(only_a,only_b)))
+    if box:
+        stats['offset']=box[:2]
+    shared=ImageChops.multiply(ea,eb).point(lambda v:v//3)
+    image=Image.merge('RGB',(ImageChops.lighter(only_a,shared),ImageChops.lighter(only_b,shared),shared))
+    return frame_for(image,scale),stats
+
+
+def frame_for(image,scale):
+    w,h=image.width*scale,image.height*scale
     if w*h>8000000 or max(w,h)>8192:
         raise ValueError('Use a smaller crop')
     if scale!=1:
         image=image.resize((w,h),Image.Resampling.NEAREST)
     buf=io.BytesIO()
     image.save(buf,'PNG')
-    frame={'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(buf.getvalue()).decode('ascii')}}
-    return frame,stats
+    return {'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(buf.getvalue()).decode('ascii')}}
 
 
 def verdict(obj):

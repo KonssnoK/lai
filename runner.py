@@ -136,10 +136,11 @@ def compare(t):
     for i,v in enumerate(t['compare'],1):
         if v.get('diff'):
             a,b=(assets.attach(project,path,n) for n in v['diff'])
-            frame,stats=assets.difference(a,b,v.get('box'),v.get('scale',1),v.get('gain',4))
+            frame,stats=assets.difference(a,b,v.get('box'),v.get('scale',1),v.get('gain',4),mode=v.get('mode','pixels'))
             t.setdefault('measurements',[]).append(dict(view=i,a=v['diff'][0],b=v['diff'][1],**stats))
-            caption=(f"View {i}: difference |{v['diff'][0]} - {v['diff'][1]}| amplified, black means identical. "
-                     f"box={v.get('box')} measured={json.dumps(stats)}")
+            what=(f"outline difference, red edges only in {v['diff'][0]}, green only in {v['diff'][1]}, grey shared"
+                  if stats['mode']=='edges' else f"difference |{v['diff'][0]} - {v['diff'][1]}| amplified, black means identical")
+            caption=f"View {i}: {what}. box={v.get('box')} measured={json.dumps(stats)}"
         else:
             frame=assets.view(assets.attach(project,path,v['path']),v.get('box'),v.get('scale',1))
             caption=f"View {i}: {v['path']} box={v.get('box')} scale={v.get('scale',1)}"

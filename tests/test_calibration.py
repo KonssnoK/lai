@@ -191,3 +191,27 @@ class VisionBudgetTests(TestCase):
         result=lai.result(uid)
         self.assertEqual((result['status'],result['issues'],result['escalation']),('rejected',['nose longer'],None))
         self.assertEqual(lai.result(lai.retry(uid))['status'],'queued')
+
+    def test_edge_mode_ignores_shading_and_shows_direction(self):
+        from PIL import ImageDraw
+        def nose(path,length,shade):
+            im=Image.new('RGB',(64,64),(200,160,140))
+            draw=ImageDraw.Draw(im)
+            draw.rectangle((0,0,63,63),fill=(200-shade,160-shade,140-shade))
+            draw.line((32,10,32,10+length),fill=(40,20,20),width=2)
+            im.save(self.art/path)
+        nose('ref.png',20,0)
+        nose('shaded.png',20,30)
+        nose('longer.png',30,0)
+        _,shading=assets.difference(self.art/'ref.png',self.art/'shaded.png')
+        self.assertGreater(shading['changed_fraction'],.9)
+        _,edges=assets.difference(self.art/'ref.png',self.art/'shaded.png',mode='edges')
+        self.assertEqual((edges['only_a_fraction'],edges['only_b_fraction']),(0,0))
+        _,edges=assets.difference(self.art/'ref.png',self.art/'longer.png',mode='edges')
+        a,b=edges['a_outline_box'],edges['b_outline_box']
+        self.assertGreater(b[3]-b[1],a[3]-a[1])
+        self.assertGreater(edges['only_b_fraction'],0)
+        with self.assertRaises(ValueError):
+            assets.difference(self.art/'ref.png',self.art/'longer.png',mode='canny')
+        uid=lai.compare('demo','Is the nose longer?',[dict(diff=['@art/ref.png','@art/longer.png'],mode='edges')],model='qwen4-vision')
+        self.assertEqual(lai.read(lai.folder(uid)/'task.json')['compare'][0]['mode'],'edges')
