@@ -98,6 +98,19 @@ def comfy_timing(queued):
     return dict(prompts=len(queued),finished=done,unfinished=open_,gpu_seconds=round(gpu,1),queue_seconds=round(wait,1))
 
 
+def reporter(task,index,steps,name):
+    """Turn a command's LAI_PROGRESS lines into the task's progress: this step's share of the whole chain."""
+    last=[0.0]
+    def report(done,total,detail):
+        percent=round(100*(index+done/total)/steps,1)
+        task['progress']=dict(percent=percent,step=name,step_index=index+1,steps=steps,done=done,total=total,detail=detail,
+                              updated=time.time())
+        if time.time()-last[0]>=2 or done==total:  # at most every two seconds
+            last[0]=time.time()
+            store.save(task)
+    return report
+
+
 def execute(task,folder,save):
     project=CFG['projects'][task['project']]
     steps=validate(project,task['script'],task.get('args'),task.get('files'),task.get('then'),task.get('vision'))
@@ -146,6 +159,8 @@ def execute(task,folder,save):
             if out.get('result'):
                 shutil.copyfile(folder/out['result'],shelf/'result.json')
         limit=limits[i]
+        task['progress']=dict(percent=round(100*i/len(steps),1),step=name,step_index=i+1,steps=len(steps),updated=time.time())
+        store.save(task)
         if name==VISION:
             try:
                 out=vision_step(task,folder,project,images,results,i,remaining)
@@ -162,7 +177,7 @@ def execute(task,folder,save):
             continue
         try:
             out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda limit=limit:max(1,limit),
-                      cancel=remaining,live=True,keep_failed=True,step=name)[0]
+                      cancel=remaining,live=True,keep_failed=True,step=name,progress=reporter(task,i,len(steps),name))[0]
         except ValueError as error:
             # A refused export fails this step only: earlier steps' images are still kept and published.
             out=dict(exit=1,output=f'{name}: {error}',images=[])
@@ -234,6 +249,11 @@ def vision_step(task,folder,project,images,results,index,remaining):
         record=store.read(store.folder(uid)/'task.json')
         if record['status'] in ('passed','rejected','escalated','cancelled'):
             break
+        child=record.get('progress') or {}
+        if child.get('total'):
+            # Show the vision job's progress as this step's share of the whole chain.
+            steps=1+len(task.get('then') or [])
+            reporter(task,index,steps,VISION)(child['step'],child['total'],child.get('detail',''))
         time.sleep(VISION_POLL)
     report=[dict(e,task=uid) for e in record.get('images',[])]
     checked={e['file'] for e in report}

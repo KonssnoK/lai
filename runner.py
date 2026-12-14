@@ -255,7 +255,8 @@ def vision_batch(t):
             done.append(dict(file=item['name'],pass_=False,answers=[],error=str(error)))
         done[-1]['pass']=done[-1].pop('pass_')
         t['steps']=i+1
-        t['progress']=dict(step=i+1,total=len(t['vision_items']),last=item['name'],updated=time.time())
+        t['progress']=dict(step=i+1,total=len(t['vision_items']),percent=round(100*(i+1)/len(t['vision_items']),1),
+                           detail=item['name'],updated=time.time())
         save(t)
     passed=sum(e['pass'] for e in done)
     t['summary']=f'{passed} of {len(done)} images passed every question'

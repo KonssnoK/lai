@@ -31,7 +31,7 @@ class ScriptJobTests(TestCase):
         task=lai.read(lai.folder(uid)/'task.json')
         self.assertEqual((task['script'],task['context'],task['priority']),('filler',0,-1))
         seen={}
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
             seen.update(checks=spec['checks'],timeout=spec['command_timeout'],limit=remaining(),cancel=cancel is not None)
             png=folder/'render-x'/'a.png'
             png.parent.mkdir()
@@ -115,7 +115,7 @@ class ChainTests(TestCase):
         self.assertEqual(lai.result(uid)['file_names'],['jobs/r1.json'])
         self.assertNotIn('files',lai.result(uid))
         calls=[]
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
             command=spec['checks'][0]
             calls.append(dict(command=command,job=(root/'jobs/r1.json').read_text(),staged='jobs/r1.json' in files,
                               shelf=sorted(p.name for p in (folder/'inputs'/'steps'/'0').glob('*')) if (folder/'inputs').exists() else []))
@@ -191,7 +191,7 @@ class VerdictNotesTests(TestCase):
 class StepTimeoutTests(ChainTests):
     def test_per_command_timeout(self):
         seen=[]
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
             seen.append((spec['checks'][0][1],spec['command_timeout'],remaining()))
             return [dict(command=spec['checks'][0],exit=0,output='ok',images=[])]
         with patch.dict(lai.CFG['projects']['demo'],script_timeout=3600,script_timeouts={'render':14400}):
@@ -207,7 +207,7 @@ class LateFailureTests(ChainTests):
     def test_refused_export_keeps_earlier_images(self):
         uid=lai.run_script('demo','render',then=['gate'])
         task=lai.read(lai.folder(uid)/'task.json')
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
             if spec['checks'][0][1]=='render.py':
                 out=folder/'render-a'
                 out.mkdir()
@@ -238,7 +238,7 @@ class LargeResultTests(ChainTests):
             self.assertEqual(assets.unpack_images(blob.getvalue(),Path(tmp),{}),[])  # over 64 KiB is accepted now
         uid=lai.run_script('demo','render')
         task=lai.read(lai.folder(uid)/'task.json')
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
             self.assertTrue(keep_failed)
             out=folder/'render-r'
             out.mkdir()
@@ -251,3 +251,35 @@ class LargeResultTests(ChainTests):
         self.assertEqual(task['status'],'escalated')
         self.assertEqual(task['script_result']['bytes'],len(big))
         self.assertTrue(Path(task['script_result']['file']).is_file())
+
+
+class ProgressTests(ChainTests):
+    def test_progress_lines_become_chain_percent(self):
+        import sandbox
+        m=sandbox.PROGRESS.search(b'noise LAI_PROGRESS 12/68 route jas14')
+        self.assertEqual((m[1],m[2],m[3].strip()),(b'12',b'68',b'route jas14'))
+        task={'id':'x'*32}
+        with patch.object(script_job.store,'save'):
+            script_job.reporter(task,1,3,'gate')(5,10,'half')
+        self.assertEqual((task['progress']['percent'],task['progress']['step'],task['progress']['detail']),(50.0,'gate','half'))
+
+    def test_sandbox_reports_progress_while_running(self):
+        import sandbox
+        seen=[]
+        class Proc:
+            def __init__(self,*a,**k):
+                self.stdout=io.BytesIO(b'start\nLAI_PROGRESS 1/4 a\nLAI_PROGRESS 4/4 done\nend\n')
+                self.stderr=io.BytesIO(b'')
+            def __enter__(self):
+                return self
+            def __exit__(self,*a):
+                pass
+            def wait(self,timeout=None):
+                return 0
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sandbox.sp,'Popen',Proc):
+            folder=Path(tmp)/'job'
+            folder.mkdir()
+            out=sandbox.check(folder,Path(tmp),[],{'checks':[['python','x.py']],'image':'img'},lambda:60,
+                              progress=lambda d,t,msg:seen.append((d,t,msg)))
+        self.assertEqual(seen,[(1,4,'a'),(4,4,'done')])
+        self.assertTrue(out[0]['output'].endswith('end'))

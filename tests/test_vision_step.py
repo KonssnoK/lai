@@ -62,7 +62,7 @@ class VisionStepTests(TestCase):
         uid=lai.run_script('demo','render',then=['vision','sheet'],vision=self.spec)
         task=lai.read(lai.folder(uid)/'task.json')
         calls=[]
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
             n=len(calls)
             calls.append(spec['checks'][0][1])
             if n==0:
@@ -118,7 +118,7 @@ class VisionBatchTests(VisionStepTests):
     def test_failing_vision_step_keeps_renders(self):
         uid=lai.run_script('demo','render',then=['vision'],vision=self.spec)
         task=lai.read(lai.folder(uid)/'task.json')
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
             out=folder/'render-0'
             out.mkdir()
             Image.new('RGB',(16,16),'blue').save(out/'a.png')

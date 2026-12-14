@@ -83,7 +83,10 @@ def live_binds(project,command=None):
     return args
 
 
-def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed=False,step=None):
+PROGRESS=re.compile(rb'LAI_PROGRESS[ \t]+(\d{1,9})[ \t]*/[ \t]*(\d{1,9})[ \t]*([^\r\n]{0,160})')
+
+
+def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
     """Run the project's checks. cancel, when given, is called about once a second while a command runs and
     raises to stop it (script jobs pass their task clock so a cancel request ends a long command)."""
     if not project.get('checks'):
@@ -162,8 +165,19 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
                             if archive.tell()<=ceiling:
                                 archive.write(data)
                     def drain(stream,dest,limit):
-                        while data := stream.read(65536):
-                            dest.extend(data[:max(0,limit-len(dest))])
+                        tail=b''
+                        # read1 returns what is available, so progress lines are seen as they are printed.
+                        while data := stream.read1(65536):
+                            dest.extend(data)
+                            del dest[:max(0,len(dest)-limit)]  # keep the end: that is where results and errors are
+                            if progress:
+                                lines=(tail+data).split(b'\n')
+                                tail=lines.pop()[-400:]
+                                for line in lines:
+                                    if m:=PROGRESS.search(line):
+                                        done,total=int(m[1]),int(m[2])
+                                        if total:
+                                            progress(min(done,total),total,m[3].decode(errors='replace').strip())
                     reader = threading.Thread(target=drain,args=(proc.stderr if export else proc.stdout,buf,8192))
                     reader.start()
                     if export:
