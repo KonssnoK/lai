@@ -11,7 +11,7 @@ from filelock import FileLock
 
 import assets
 import workspace
-from agent import SECRET
+from common import SECRET
 from engine import CFG,project_root
 
 

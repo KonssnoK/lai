@@ -1,0 +1,111 @@
+"""Run approved validation commands in a locked-down Docker container."""
+import re
+import shutil
+import subprocess as sp
+import tempfile
+import threading
+from pathlib import Path
+
+import assets
+from common import SECRET, clean, matches, regular
+from engine import project_root
+
+
+def check(folder,root,files,project,remaining):
+    if not project.get('checks'):
+        raise ValueError('No approved validation')
+    stage = folder/'validation'
+    stage.mkdir(exist_ok=True)
+    inputs=folder/'inputs'
+    total = 0
+    for name in files:
+        src = root/name
+        if not src.is_file():
+            continue
+        total += src.stat().st_size
+        if total > 64*1024**2:
+            raise ValueError('Validation snapshot exceeds 64 MiB')
+        dest = stage/name
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(src,dest)
+    results = []
+    export=project.get('export_png',False)
+    caps=assets.limits(project)
+    ceiling=(caps['output_mib']+4)<<20
+    mounts=[]
+    for alias,spec in project.get('code_mounts',{}).items():
+        src=project_root(spec)
+        if not re.fullmatch(r'[a-zA-Z0-9_-]+',alias) or not src.is_dir():
+            raise ValueError('Invalid code mount')
+        code=Path(tempfile.mkdtemp(dir=folder,prefix='code-'+alias+'-'))
+        size=0
+        for file in src.rglob('*.py'):
+            name=file.relative_to(src).as_posix()
+            if matches(name,spec['files']) and regular(src,name):
+                size+=file.stat().st_size
+                if size>assets.LIMIT:
+                    raise ValueError('Code mount exceeds 64 MiB')
+                dest=code/name
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(file,dest)
+        mounts.extend(['--mount',f'type=bind,src={code},dst=/code/{alias},readonly'])
+    for command in project['checks']:
+        if (not isinstance(command,list) or not command or
+                not all(isinstance(s,str) and not SECRET.search(s) for s in command)):
+            raise RuntimeError('Invalid or sensitive command configuration')
+        container = 'lai-'+(folder.parent.name+'-' if folder.name.startswith('python-') else '')+folder.name
+        args = ['docker','run','--rm','--pull=never','--name',container,'--network=none',
+                '--memory=1g','--cpus=2','--pids-limit=96','--cap-drop=ALL','--user=65534',
+                '--security-opt=no-new-privileges','--read-only','--tmpfs','/tmp:size=128m',
+                '--mount',f'type=bind,src={stage},dst=/source,readonly','-w','/tmp',
+                '--entrypoint','sh',project['image'],'-c',
+                'cp -R /source/. . && exec "$@"','check',*command]
+        if mounts:
+            search=':'.join('/code/'+n for n in project['code_mounts'])
+            args[2:2]=[*mounts,'--env','PYTHONPATH='+search]
+        if inputs.is_dir():
+            args[2:2]=['--mount',f'type=bind,src={inputs},dst=/inputs,readonly']
+        if export:
+            args[args.index('--memory=1g')]=f"--memory={1024+caps['output_mib']}m"
+            args[2:2]=['--tmpfs',f"/output:size={caps['output_mib']+8}m,mode=1777"]
+            args[args.index('-c')+1]='cp -R /source/. . && "$@" >&2 && tar -C /output -cf - .'
+        try:
+            with tempfile.TemporaryFile() as archive, sp.Popen(args,stdout=sp.PIPE,stderr=sp.PIPE if export else sp.STDOUT) as proc:
+                buf = bytearray()
+                def collect():
+                    while data:=proc.stdout.read(65536):
+                        if archive.tell()<=ceiling:
+                            archive.write(data)
+                def drain(stream,dest,limit):
+                    while data := stream.read(65536):
+                        dest.extend(data[:max(0,limit-len(dest))])
+                reader = threading.Thread(target=drain,args=(proc.stderr if export else proc.stdout,buf,8192))
+                reader.start()
+                if export:
+                    collector=threading.Thread(target=collect)
+                    collector.start()
+                try:
+                    code = proc.wait(timeout=min(project.get('command_timeout',90),remaining()))
+                except BaseException:
+                    proc.kill()
+                    sp.run(['docker','rm','-f',container],capture_output=True,timeout=10)
+                    raise
+                reader.join()
+                if export:
+                    collector.join()
+                entry=dict(command=command,exit=code,output=clean(buf.decode(errors='replace'))[:2000])
+                if export and not code:
+                    if archive.tell()>ceiling:
+                        raise RuntimeError('Output budget exceeded')
+                    archive.seek(0)
+                    directory=Path(tempfile.mkdtemp(dir=folder,prefix='render-'))
+                    entry['images']=[p.relative_to(folder).as_posix() for p in assets.unpack_images(archive,directory,project)]
+                    manifest=directory/'render.json'
+                    if manifest.is_file():
+                        entry['plan']=manifest.relative_to(folder).as_posix()
+            results.append(entry)
+            if code:
+                break
+        except FileNotFoundError:
+            raise RuntimeError('Docker required') from None
+    return results

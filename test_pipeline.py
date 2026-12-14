@@ -83,7 +83,7 @@ class PipelineTests(TestCase):
               parameters={'prompt':dict(type='str',node='1',input='prompt')},
               lint=dict(command='lint',fields=['prompt']))})
         task=dict(project='demo',workflow='paint',parameters=[{},dict(prompt='bad')])
-        with patch('agent.check',return_value=[dict(exit=1,output='contradiction')]) as run,\
+        with patch('sandbox.check',return_value=[dict(exit=1,output='contradiction')]) as run,\
                 patch.object(creative,'HTTP') as http,self.assertRaisesRegex(RuntimeError,'contradiction'):
             creative.execute(task,self.folder,lai.save)
         self.assertEqual(run.call_args.args[3]['checks'][-1][-1],'["bad"]')

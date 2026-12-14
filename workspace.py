@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 
 from filelock import FileLock
+from common import SECRET, git, matches, regular  # noqa: F401 (regular is re-exported)
 from permissions import review
 
 MODES=('read_only','workspace_write','worktree')
@@ -17,20 +18,7 @@ def validate(mode,tools):
         raise ValueError('Live workspaces do not support host tools')
 
 
-def regular(repo,name):
-    from agent import safe
-    if not safe(repo,name):
-        return False
-    current=repo
-    for part in name.split('/'):
-        current=current/part
-        if current.is_reserved() or current.is_symlink() or current.is_junction():
-            return False
-    return True
-
-
 def snapshot(repo,root,project):
-    from agent import git,matches,SECRET
     before={}
     total=0
     if Path(git(repo,'rev-parse','--show-toplevel').strip()).resolve()!=repo:

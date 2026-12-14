@@ -11,6 +11,7 @@ import time
 import uuid
 
 import engine
+from common import SECRET, clean, git, matches, regular
 
 
 def scope(project):
@@ -34,7 +35,6 @@ def database(state):
 
 
 def remember(state,project,text,kind='note',task_id=None):
-    from agent import SECRET
     key=scope(project)
     if not isinstance(text,str) or not text.strip() or len(text)>1600 or SECRET.search(text):
         raise ValueError('Use a non-sensitive note of 1–1600 characters')
@@ -80,7 +80,6 @@ def compact(prior,budget):
 
 def save_handoff(state,task,project,text):
     """Persist only a complete, bounded Kilo handoff, never its prompt or reasoning."""
-    from agent import SECRET
     if not text.strip() or len(text)>1600 or SECRET.search(text):
         task['checkpoint_skipped']=True
         return
@@ -99,7 +98,6 @@ def try_checkpoint(state,t):
 
 
 def checkpoint(state,t):
-    from agent import clean
     if t.get('provider') or t.get('workflow') or (t.get('direct') and not t.get('mode')):
         return
     if t['project'] not in engine.CFG['projects']:
@@ -116,8 +114,6 @@ def checkpoint(state,t):
 
 def file_chunks(project,stats):
     """Bounded live index. Re-check the allowlist on every request."""
-    from agent import git, matches, SECRET
-    from workspace import regular
     spec=engine.CFG['projects'][project]
     root=engine.project_root(spec)
     if Path(git(root,'rev-parse','--show-toplevel').strip()).resolve()!=root:
@@ -174,7 +170,6 @@ def candidates(project,words,stats):
 
 
 def search(state,project,query='',limit=5,files=False):
-    from agent import SECRET
     key=scope(project)
     if not isinstance(query,str) or len(query)>500 or SECRET.search(query) or type(limit)!=int or not 1<=limit<=25:
         raise ValueError('Use a non-sensitive query up to 500 characters and limit 1–25')

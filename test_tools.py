@@ -8,6 +8,7 @@ import agent
 import dashboard
 import lai
 import permissions
+import sandbox
 import toolbox
 
 
@@ -38,7 +39,7 @@ class ToolTests(TestCase):
         return save
 
     def test_denial_stops_execution(self):
-        with patch.object(agent,'check') as run,self.assertRaisesRegex(RuntimeError,'denied'):
+        with patch.object(sandbox,'check') as run,self.assertRaisesRegex(RuntimeError,'denied'):
             toolbox.invoke(self.task,self.folder,self.decision(False),lambda:2,self.action)
         run.assert_not_called()
         self.assertEqual(self.task['reviews'][0]['outcome'],'denied')
@@ -68,7 +69,7 @@ class ToolTests(TestCase):
                 self.assertEqual(task['approval']['details']['code'],'print(6*7)')
                 permissions.decide(self.folder,task['approval']['id'],True)
         with patch.object(lai,'infer',side_effect=turns),patch.object(lai,'save',approve),\
-                patch.object(agent,'check',return_value=[{'exit':0,'output':'42'}]) as run:
+                patch.object(sandbox,'check',return_value=[{'exit':0,'output':'42'}]) as run:
             lai.answer(self.task)
         run.assert_called_once()
         self.assertEqual(self.task['tokens'],36)

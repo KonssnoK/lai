@@ -10,6 +10,7 @@ import tarfile
 
 from PIL import Image
 
+from common import SECRET, BLOCK
 from engine import project_root
 
 IMAGE={'.png','.jpg','.jpeg','.webp'}
@@ -34,7 +35,6 @@ def relative(name):
 
 
 def mounted(project,name):
-    from agent import SECRET, BLOCK
     prefix,sep,rel=name.partition('/')
     spec=project.get('mounts',{}).get(prefix[1:])
     if not spec or not sep or not re.fullmatch(r'@[\w-]+',prefix):

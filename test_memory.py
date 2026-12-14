@@ -53,7 +53,7 @@ class MemoryTests(unittest.TestCase):
     def test_project_files(self):
         for name,value in [('good.py','hello'),('secret.py','password=x'),('ignored.md','hello')]:
             (self.root/name).write_text(value)
-        with patch('agent.git',side_effect=[str(self.root),'good.py\0secret.py\0ignored.md\0']),\
+        with patch('memory.git',side_effect=[str(self.root),'good.py\0secret.py\0ignored.md\0']),\
                 patch.object(retrieval,'similarity',return_value=None):
             rows=lai.recall('one','hello',files=True)['results']
         self.assertEqual([r['path'] for r in rows],['good.py'])
@@ -71,7 +71,7 @@ class MemoryTests(unittest.TestCase):
     def test_file_beyond_old_chunk_limit(self):
         (self.root/'first.py').write_text('a '*200000)
         (self.root/'last.py').write_text('needle')
-        with patch('agent.git',side_effect=[str(self.root),'first.py\0last.py\0']),\
+        with patch('memory.git',side_effect=[str(self.root),'first.py\0last.py\0']),\
                 patch.object(retrieval,'similarity',return_value=None):
             result=lai.recall('one','needle',files=True)
         self.assertGreater(result['scan']['chunks'],512)

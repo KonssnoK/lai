@@ -10,7 +10,9 @@ from urllib.parse import urlsplit
 
 import psutil
 from engine import CFG, ROOT
+from common import SECRET, clean
 from permissions import review
+import sandbox
 
 
 def catalog():
@@ -115,7 +117,6 @@ def host(command,code,cwd,remaining):
 
 
 def invoke(task,folder,save,remaining,action):
-    from agent import SECRET,clean,check
     name=action['action']
     project=None if task.get('direct') and not task.get('mode') else CFG['projects'][task['project']]
     if name not in validate(task.get('tools'),project):
@@ -159,9 +160,9 @@ def invoke(task,folder,save,remaining,action):
             image=cfg.get('image','python:3.12-alpine')
             cmd=['python','-I','-c',code]
             ask(dict(image=image,command=cmd[:3],code=code,network=False))
-            sandbox=folder/('python-'+str(task['tool_calls']))
-            sandbox.mkdir()
-            out=check(sandbox,sandbox,[],dict(checks=[cmd],image=image,command_timeout=30),remaining)[0]
+            workdir=folder/('python-'+str(task['tool_calls']))
+            workdir.mkdir()
+            out=sandbox.check(workdir,workdir,[],dict(checks=[cmd],image=image,command_timeout=30),remaining)[0]
             result=f"Exit {out['exit']}\n{out['output']}"
         elif name=='host_python':
             cmd=[str(ROOT/'.venv/Scripts/python.exe'),'-I','-X','utf8','-']

@@ -8,7 +8,10 @@ import zlib
 from copy import deepcopy
 import math
 import assets
-from agent import SECRET
+from common import SECRET
+import delivery
+import permissions
+import sandbox
 from engine import training_busy
 
 from engine import CFG, HTTP
@@ -142,8 +145,7 @@ def graph(project,workflow,values,upload=False,previous=None,sources=None):
 
 
 def plan_sources(task,folder):
-    from delivery import png
-    return {entry['name']:png(task,folder,i)[0] for i,entry in enumerate(task.get('artifact_info',[]))
+    return {entry['name']:delivery.png(task,folder,i)[0] for i,entry in enumerate(task.get('artifact_info',[]))
             if entry['name'].endswith('.png')}
 
 
@@ -160,15 +162,13 @@ def execute(task, folder, save):
         return deadline-time.monotonic()
 
     guard()
-    from permissions import review
-    from agent import check
     sources={}
     if task.get('plan_source'):
         source=folder.parent/task['plan_source']
         sources=plan_sources(json.loads((source/'task.json').read_text('utf8')),source)
     steps=passes(project,task['workflow'],task.get('parameters'),sources)
     if task.get('plan_source'):
-        review(task,folder,save,guard,'render_plan',dict(source=task['plan_source'],passes=steps))
+        permissions.review(task,folder,save,guard,'render_plan',dict(source=task['plan_source'],passes=steps))
     commands=[]
     for index,(name,values) in enumerate(steps):
         guard()
@@ -177,10 +177,10 @@ def execute(task, folder, save):
         if command and command not in commands:
             commands.append(command)
     if commands:
-        review(task,folder,save,guard,'docker',dict(image=project['image'],commands=commands,
+        permissions.review(task,folder,save,guard,'docker',dict(image=project['image'],commands=commands,
                network=False,code_mounts=project.get('code_mounts',{})),project.get('permissions',{}).get('docker','ask'))
         runner=dict(project,checks=commands,export_png=False)
-        results=check(folder,folder,[],runner,guard)
+        results=sandbox.check(folder,folder,[],runner,guard)
         if results[-1]['exit']:
             raise RuntimeError('Prompt lint failed: '+results[-1]['output'][:350])
     budget=caps['output_mib']<<20
