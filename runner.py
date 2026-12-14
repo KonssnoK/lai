@@ -3,6 +3,8 @@ import json
 import subprocess as sp
 import time
 
+import httpx
+
 import assets
 import calibration
 import creative
@@ -45,6 +47,28 @@ def conversation(goal,parent_id,context):
     return messages,min(4096,budget)
 
 
+INTERRUPTION=(httpx.TransportError,ConnectionError)
+CARRIED=('inputs','parameters','shared','tools','mode','priority','plan_source','vision_check','role_hint','expected_summary','workflow')
+
+
+def requeue_once(t,reason):
+    """Queue one automatic retry of an agent job cut off by infrastructure, resuming its partial work.
+    Returns the new task ID, or None when the job is not eligible or was itself an automatic retry."""
+    if t.get('auto_retry_of') or t.get('provider') or t.get('direct') or t.get('compare') or t.get('workflow'):
+        return None
+    extra={k:t[k] for k in CARRIED if t.get(k) is not None}
+    if t.get('partial') and (folder(t['id'])/'partial.patch').is_file() and t.get('mode','worktree')=='worktree':
+        extra['resume_from']=t['id']
+    try:
+        uid=store.enqueue(t['project'],t['goal'],t['role'],t.get('model_fallback',{}).get('requested',t['model']),t['context'],
+                          t.get('reasoning_effort','off'),auto_retry_of=t['id'],**extra)
+    except (ValueError,OSError):
+        return None
+    t['retried_as']=uid
+    t['issues']=[reason+'. Retried automatically as '+uid]
+    return uid
+
+
 def fail(t,error):
     if t.get('provider'):
         gateway.notify(t,'error',(400 if isinstance(error,ValueError) else 502,
@@ -54,7 +78,10 @@ def fail(t,error):
     t.pop('approval',None)
     t['ended']=time.time()
     t['status']='cancelled' if isinstance(error,InterruptedError) else 'escalated'
-    if t['status']=='escalated':
+    if t['status']=='escalated' and isinstance(error,INTERRUPTION):
+        reason='Interrupted: the model server connection was lost ('+type(error).__name__+')'
+        t.update(escalation=reason,issues=[reason],interrupted=True)
+    elif t['status']=='escalated':
         reason = 'Git conflict or worktree error' if isinstance(error,sp.CalledProcessError) else type(error).__name__
         if isinstance(error,(RuntimeError,ValueError)):
             reason += ' '+clean(error)[:160]
@@ -170,6 +197,8 @@ def run(t):
         if snapshot.get('tokens',0)>t['tokens']:
             t.update({k:snapshot[k] for k in ('tokens','generated_tokens','cached_tokens','new_tokens') if k in snapshot})
         fail(t,error)
+        if t.get('interrupted'):
+            requeue_once(t,t['escalation'])
     t['seconds']=round(time.time()-t['start'],3)
     memory.try_checkpoint(store.S,t)
     save(t)

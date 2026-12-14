@@ -48,7 +48,14 @@ def write(path,data):
 
 
 def read(path,default=None):
-    return json.loads(path.read_text('utf8')) if path.exists() else default
+    for attempt in range(50):
+        try:
+            return json.loads(path.read_text('utf8')) if path.exists() else default
+        except PermissionError:
+            # Windows refuses a read while another thread replaces the file. It clears within milliseconds.
+            if attempt==49:
+                raise
+            time.sleep(.02)
 
 
 def folder(task_id):
@@ -66,6 +73,17 @@ _text_cache={}
 _cache_lock=threading.Lock()
 
 
+def _read_text(path):
+    for attempt in range(50):
+        try:
+            with open(path,encoding='utf8') as f:
+                return f.read()
+        except PermissionError:
+            if attempt==49:
+                raise
+            time.sleep(.02)
+
+
 def tasks():
     """All task records, oldest first. Each call returns fresh dicts that callers may change."""
     records=[]
@@ -78,6 +96,7 @@ def tasks():
         if not TASK_ID.fullmatch(entry.name):
             continue
         path=os.path.join(entry.path,'task.json')
+        cached=None
         try:
             info=os.stat(path)
             key=(info.st_ino,info.st_mtime_ns,info.st_size)
@@ -85,12 +104,16 @@ def tasks():
             if cached and cached[0]==key:
                 text=cached[1]
             else:
-                with open(path,encoding='utf8') as f:
-                    text=f.read()
+                text=_read_text(path)
                 with _cache_lock:
                     _text_cache[path]=(key,text)
         except (FileNotFoundError,NotADirectoryError):
             continue  # Dashboard removed a finished record during the scan.
+        except PermissionError:
+            # Still being replaced: use the previous text if there is one, else pick it up next scan.
+            if not cached:
+                continue
+            text=cached[1]
         seen.add(path)
         row=json.loads(text)
         if row and row.get('id')==entry.name:

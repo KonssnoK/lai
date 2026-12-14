@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from statistics import median
 import time
+import traceback
 
 from filelock import FileLock
 import psutil
@@ -11,7 +12,7 @@ import gateway
 import version
 import store
 from engine import CFG, Engine, comfy, context_for, device_choice, efforts, training_busy, tuning
-from runner import fail, run
+from runner import requeue_once, fail, run
 from store import folder, read, refresh_settings, save, tasks, write
 
 
@@ -112,6 +113,9 @@ def worker(exit_when_idle=False,wait=0):
         for t in tasks():
             if t['status']=='running' or (t.get('provider') and t['status']=='queued' and t['id'] not in gateway.pending):
                 fail(t,RuntimeError('Worker interrupted'))
+                reason='Interrupted: the worker stopped while this task ran'
+                t.update(escalation=reason,issues=[reason],interrupted=True)
+                requeue_once(t,reason)
                 save(t)
         busy = {}
         last = time.time()
@@ -119,110 +123,116 @@ def worker(exit_when_idle=False,wait=0):
         signal.touch()
         try:
             while True:
-                draining=(store.S/RESTART).exists()
-                if draining and not any(not f.done() for f in busy):
-                    (store.S/RESTART).unlink(missing_ok=True)
-                    break
-                if exit_when_idle and not busy and not any(
-                    psutil.pid_exists(int(p.stem)) for p in store.S.glob('*.client') if p.stem.isdigit()
-                ) and not any(t['status']=='queued' for t in tasks()):
-                    break
-                busy = {f:v for f,v in busy.items() if not f.done()}
-                if not busy:
-                    before=tuning()
-                    if refresh_settings() or any(before[k]!=CFG[k] for k in ('slots','context_pool','max_context')):
-                        engine.stop()
-                mode = read(store.S/'profile.json','auto')
-                if not busy and engine.key:
-                    queue=comfy() if engine.key[1]=='gpu' else None
-                    if time.time()-last>300 or (engine.key[1]=='gpu' and (
-                            mode=='creative' or training_busy() or queue or (mode=='auto' and queue is not None))):
-                        engine.stop()
-                write(store.S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),direct=True,provider_port=provider,
-                                          settings=tuning(),code=version.RUNNING,pid=os.getpid(),draining=draining,
-                                          reserved_context=sum(busy.values()),pool=CFG['context_pool']))
-                revision=signal.stat().st_mtime_ns
-                blocked=None
-                # While draining for a restart, start nothing new. The next worker takes the queue.
-                for t in [] if draining else order(tasks()):
-                    if t['status']!='queued':
-                        continue
-                    if (folder(t['id'])/'cancel').exists():
-                        fail(t,InterruptedError())
-                        save(t)
-                        continue
-                    rendering=0 in busy.values()
-                    inferring=sum(bool(v) for v in busy.values())
-                    if (provider and not t.get('workflow') and not t.get('provider') and
-                            inferring==CFG['slots']-1 and gateway.interactive_hold()):
-                        waiting(t,'Last slot reserved briefly for IDE follow-up')
-                        continue
-                    if not t.get('workflow') and (blocked or inferring>=CFG['slots']):
-                        waiting(t,blocked or 'All agent slots occupied')
-                        continue
-                    try:
-                        if t.get('workflow'):
-                            if rendering:
-                                waiting(t,'Waiting for the render lane')
-                                continue
-                            if inferring and engine.key[1]=='gpu':
-                                blocked='Yielding GPU to ComfyUI after current requests'
-                                waiting(t,blocked)
-                                continue
-                            if engine.key and engine.key[1]=='gpu':
-                                engine.stop()
-                            if training_busy() or comfy():
-                                if time.time()-t['created']>=CFG['timeout']:
-                                    raise RuntimeError('ComfyUI or training remained busy')
-                                waiting(t,'GPU training or ComfyUI busy')
-                                continue
-                            t.pop('queue_reason',None)
-                            t.update(status='running',start=time.time(),device='comfyui',allocation_reason='Approved workflow, GPU training lock absent')
-                            save(t)
-                            busy[pool.submit(run,t)] = 0
-                            continue
-                        t['context'] = context_for(t['role'],t.get('context'))
-                        if sum(busy.values())+t['context']>CFG['context_pool']:
-                            blocked='Waiting for free context tokens'
-                            waiting(t,blocked)
-                            continue
-                        fallback=None if rendering else vision_fallback(t,mode,engine.key)
-                        if fallback:
-                            t['model_fallback']=dict(requested=t['model'],model=CFG['projects'][t['project']]['vision_fallback'],
-                                                     reason=fallback)
-                            t['model']=t['model_fallback']['model']
-                            save(t)
-                        if engine.key and engine.key[0]!=t['model']:
-                            if inferring:
-                                blocked='Waiting for active agents before switching models'
-                                waiting(t,blocked)
-                                continue
-                            engine.stop()
-                        device,reason=('cpu','GPU reserved for active render') if rendering else device_choice(t['model'],mode,engine.key)
-                        key = (t['model'],device)
-                        if inferring and engine.key!=key:
-                            blocked='Waiting for active agents before switching devices'
-                            waiting(t,blocked)
-                            continue
-                        if t.get('provider'):
-                            prepare_model(engine,t,key,reason)
-                            gateway.reserve(t)
-                            if sum(busy.values())+t['context']>CFG['context_pool']:
-                                blocked='Waiting for interactive context'
-                                waiting(t,blocked)
-                                continue
-                        load_for_task(engine,t,key,reason)
-                        busy[pool.submit(run,t)] = t['context']
-                    except Exception as error:
-                        fail(t,error)
-                        save(t)
-                if busy:
-                    last=time.time()
-                # React quickly to new work without re-reading all task records every 100 ms.
-                for _ in range(10):
-                    if signal.stat().st_mtime_ns!=revision or any(f.done() for f in busy):
+                try:
+                    draining=(store.S/RESTART).exists()
+                    if draining and not any(not f.done() for f in busy):
+                        (store.S/RESTART).unlink(missing_ok=True)
                         break
-                    time.sleep(.1)
+                    if exit_when_idle and not busy and not any(
+                        psutil.pid_exists(int(p.stem)) for p in store.S.glob('*.client') if p.stem.isdigit()
+                    ) and not any(t['status']=='queued' for t in tasks()):
+                        break
+                    busy = {f:v for f,v in busy.items() if not f.done()}
+                    if not busy:
+                        before=tuning()
+                        if refresh_settings() or any(before[k]!=CFG[k] for k in ('slots','context_pool','max_context')):
+                            engine.stop()
+                    mode = read(store.S/'profile.json','auto')
+                    if not busy and engine.key:
+                        queue=comfy() if engine.key[1]=='gpu' else None
+                        if time.time()-last>300 or (engine.key[1]=='gpu' and (
+                                mode=='creative' or training_busy() or queue or (mode=='auto' and queue is not None))):
+                            engine.stop()
+                    write(store.S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),direct=True,provider_port=provider,
+                                              settings=tuning(),code=version.RUNNING,pid=os.getpid(),draining=draining,
+                                              reserved_context=sum(busy.values()),pool=CFG['context_pool']))
+                    revision=signal.stat().st_mtime_ns
+                    blocked=None
+                    # While draining for a restart, start nothing new. The next worker takes the queue.
+                    for t in [] if draining else order(tasks()):
+                        if t['status']!='queued':
+                            continue
+                        if (folder(t['id'])/'cancel').exists():
+                            fail(t,InterruptedError())
+                            save(t)
+                            continue
+                        rendering=0 in busy.values()
+                        inferring=sum(bool(v) for v in busy.values())
+                        if (provider and not t.get('workflow') and not t.get('provider') and
+                                inferring==CFG['slots']-1 and gateway.interactive_hold()):
+                            waiting(t,'Last slot reserved briefly for IDE follow-up')
+                            continue
+                        if not t.get('workflow') and (blocked or inferring>=CFG['slots']):
+                            waiting(t,blocked or 'All agent slots occupied')
+                            continue
+                        try:
+                            if t.get('workflow'):
+                                if rendering:
+                                    waiting(t,'Waiting for the render lane')
+                                    continue
+                                if inferring and engine.key[1]=='gpu':
+                                    blocked='Yielding GPU to ComfyUI after current requests'
+                                    waiting(t,blocked)
+                                    continue
+                                if engine.key and engine.key[1]=='gpu':
+                                    engine.stop()
+                                if training_busy() or comfy():
+                                    if time.time()-t['created']>=CFG['timeout']:
+                                        raise RuntimeError('ComfyUI or training remained busy')
+                                    waiting(t,'GPU training or ComfyUI busy')
+                                    continue
+                                t.pop('queue_reason',None)
+                                t.update(status='running',start=time.time(),device='comfyui',allocation_reason='Approved workflow, GPU training lock absent')
+                                save(t)
+                                busy[pool.submit(run,t)] = 0
+                                continue
+                            t['context'] = context_for(t['role'],t.get('context'))
+                            if sum(busy.values())+t['context']>CFG['context_pool']:
+                                blocked='Waiting for free context tokens'
+                                waiting(t,blocked)
+                                continue
+                            fallback=None if rendering else vision_fallback(t,mode,engine.key)
+                            if fallback:
+                                t['model_fallback']=dict(requested=t['model'],model=CFG['projects'][t['project']]['vision_fallback'],
+                                                         reason=fallback)
+                                t['model']=t['model_fallback']['model']
+                                save(t)
+                            if engine.key and engine.key[0]!=t['model']:
+                                if inferring:
+                                    blocked='Waiting for active agents before switching models'
+                                    waiting(t,blocked)
+                                    continue
+                                engine.stop()
+                            device,reason=('cpu','GPU reserved for active render') if rendering else device_choice(t['model'],mode,engine.key)
+                            key = (t['model'],device)
+                            if inferring and engine.key!=key:
+                                blocked='Waiting for active agents before switching devices'
+                                waiting(t,blocked)
+                                continue
+                            if t.get('provider'):
+                                prepare_model(engine,t,key,reason)
+                                gateway.reserve(t)
+                                if sum(busy.values())+t['context']>CFG['context_pool']:
+                                    blocked='Waiting for interactive context'
+                                    waiting(t,blocked)
+                                    continue
+                            load_for_task(engine,t,key,reason)
+                            busy[pool.submit(run,t)] = t['context']
+                        except Exception as error:
+                            fail(t,error)
+                            save(t)
+                    if busy:
+                        last=time.time()
+                    # React quickly to new work without re-reading all task records every 100 ms.
+                    for _ in range(10):
+                        if signal.stat().st_mtime_ns!=revision or any(f.done() for f in busy):
+                            break
+                        time.sleep(.1)
+                except Exception:
+                    # One bad pass (a record read mid-write, a transient OS error) must never take the worker down:
+                    # its exit would stop the model server under every running task.
+                    traceback.print_exc()
+                    time.sleep(1)
         finally:
             engine.stop()
             write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time(),stopped=True,code=version.RUNNING))
