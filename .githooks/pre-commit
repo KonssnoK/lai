@@ -1,0 +1,13 @@
+#!/bin/sh
+# Enable with: git config core.hooksPath .githooks
+# Runs the checks the README lists for each commit. Skip once with: git commit --no-verify
+set -e
+cd "$(git rev-parse --show-toplevel)"
+PY=.venv/Scripts/python.exe
+[ -x "$PY" ] || PY=.venv/bin/python
+"$PY" -m ruff check . -q
+if ! out=$("$PY" -m unittest -q 2>&1); then
+    printf '%s\n' "$out" | tail -n 40
+    exit 1
+fi
+node --test tests/kilo-plugin.test.mjs >/dev/null

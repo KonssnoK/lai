@@ -192,4 +192,4 @@ node --test tests\kilo-plugin.test.mjs
 & $p -m ruff check .
 ```
 
-Commits should leave these four checks passing.
+Commits should leave these four checks passing. To run them on each commit, enable the bundled hook with `git config core.hooksPath .githooks`.
