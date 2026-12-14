@@ -102,7 +102,7 @@ def bulk(operation,ids,scope,confirmation=None):
         active={uid for uid in selected if by_id[uid]['status'] in ('queued','running')}
         if operation=='stop':
             for uid in active:
-                lai.request_cancel(uid,'the dashboard (Stop on selected tasks)')
+                lai.request_cancel(uid,'the operator, from the dashboard (Stop on selected tasks)')
             return dict(affected=sorted(active))
         if active:
             raise ValueError('Stop running or queued items first, then wait for cancellation.')
@@ -230,7 +230,7 @@ def action(name,params):
             raise ValueError('Restart the older worker before submitting a workflow')
         return lai.submit(**params)
     if name=='cancel':
-        return lai.request_cancel(params.get('task_id'),'the dashboard (Cancel task)')
+        return lai.request_cancel(params.get('task_id'),'the operator, from the dashboard (Cancel task)')
     if name=='retry':
         return lai.retry(**params)
     if name=='profile':

@@ -141,7 +141,7 @@ A client that can run background commands should wait on the CLI instead of call
 * Loops: the agent is warned once when it reads the same file at the same offset 3 times, takes 12 steps without a write, run or check (roles that edit), or gets the same failing command output 3 times in a row. A second loop after the warning escalates the task with reason `Loop`.
 * passed means the configured checks succeeded. An optional expected_summary must also match exactly. For coding, inspect the patch and verify the tests cover the requested outcome. A passing compile check alone cannot establish semantic correctness.
 * escalated means intervention is needed. Inspect issues, validation and the relevant local trace before retrying. Repeated failed checks stop the task. Files a failed or cancelled worktree job wrote are kept in `partial.patch`, and `retry` continues from them on the same base commit, telling the agent what is already in place. A job cut off by infrastructure (the model server connection lost, or the worker stopping) has `interrupted: true`, an escalation starting with `Interrupted:` and `retried_as`, the ID of one automatic retry that resumes its partial work. That retry carries `auto_retry_of` and is not retried again.
-* cancelled means work stopped. Check local files before removing a retained worktree.
+* cancelled means work stopped. Check local files before removing a retained worktree. `cancel_reason` says who stopped it: "Cancelled by the operator, from the dashboard (Cancel task) at 17:34:51", "... (Stop on selected tasks)", "Cancelled by an MCP client at ...", or "Cancelled by its script task <id>" for vision checks. A cancel by the operator is deliberate: do not resubmit it unasked.
 
 ## Task history and retention
 

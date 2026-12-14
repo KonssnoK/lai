@@ -99,7 +99,7 @@ class CancelReasonTests(TestCase):
     def test_result_says_who_cancelled(self):
         import runner
         for asker,expected in ((lambda uid:lai.cancel(uid),'Cancelled by an MCP client at '),
-                               (lambda uid:lai.request_cancel(uid,'the dashboard (Cancel task)'),'Cancelled by the dashboard (Cancel task) at ')):
+                               (lambda uid:lai.request_cancel(uid,'the operator, from the dashboard (Cancel task)'),'Cancelled by the operator, from the dashboard (Cancel task) at ')):
             uid=lai.submit('demo','x')
             self.assertEqual(asker(uid),'requested')
             t=lai.read(lai.folder(uid)/'task.json')
