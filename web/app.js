@@ -50,7 +50,7 @@ function overview(){
   const live=m.throughput.live||{},speeds=m.history.map(x=>x.token_rate||0);
   const currentRate=(live.prompt_per_second||0)+(live.predicted_per_second||0);
   const stats=[
-    ['Active agents',m.active.length+' <span>/ '+cfg.slots+'</span>',m.queued.length+' queued'],
+    ['Active agents',m.active.length+' <span>/ '+cfg.slots+'</span>',m.queued.length+' queued'+((m.scripts||[]).length?' · '+m.scripts.length+' script'+(m.scripts.length>1?'s':'')+' running':'')],
     ['Tasks passed',num(m.passed),(m.rejected?m.rejected+' rejected · ':'')+m.escalated+' escalated · '+(m.pass_rate==null?'—':num(m.pass_rate*100,1)+'% passed')],
     ['Local tokens',num(m.local_tokens),'Across '+m.tasks.length+' tasks'],
     ['Live throughput',currentRate?num(currentRate,1)+' <span>tok/s</span>':live.active?'Pending':'Idle',
@@ -82,6 +82,9 @@ function overview(){
     line('New tokens/s',num(m.throughput.new_tokens_per_second??m.throughput.local_tokens_per_second,2))+line('Generated/s',num(m.throughput.generated_per_second,2))+'</div>';
 }
 const active=t=>['running','queued'].includes(t.status);
+// Script jobs run a registered command in Docker with no model; label them as such, not by their nominal role.
+const kind=t=>t.script?'Script · '+t.script:cap(t.role);
+const engineName=t=>t.script?'Docker, no model':t.workflow?'ComfyUI':model(t.model);
 const duration=t=>sec(t.seconds??(active(t)?(t.now??data.now)-(t.start??t.created):null));
 const phase=t=>data.pending?.includes(t.id)?'approval':t.status==='queued'&&t.loading_at?'loading':t.status;
 const tokenCount=t=>t.status==='running'&&t.live?.prompt_total?
@@ -162,7 +165,7 @@ function taskTable(rows,short=false){
   if(!rows.length)return empty('No matching tasks');
   return table(short?['Task','Model','Status','Duration']:['','Task','Model','Created','Status','Tokens','Duration','Actions'],rows.map(t=>{
     const title=(!short&&chatTitles[t.id])||t.queue_reason||t.summary||t.escalation||t.project+' · '+t.id.slice(0,8);
-    return '<tr data-id="'+esc(t.id)+'" tabindex="0">'+(short?'':'<td>'+checkbox('tasks',t.id,title)+'</td>')+'<td><strong>'+esc(cap(t.role))+' <small> · '+esc(t.project)+'</small></strong><div class="clip"><small>'+esc(title)+'</small></div></td><td>'+(t.workflow?'ComfyUI':model(t.model))+'</td>'+(short?'':'<td>'+when(t.created)+'</td>')+'<td>'+badge(phase(t))+'</td>'+(short?'':'<td>'+tokenCount(t)+'</td>')+'<td>'+duration(t)+'</td>'+(short?'':'<td><div class="actions">'+(t.chat?(!t.archived?'<a href="#chats/'+t.id+'">Open</a>':'')+chatButtons(t):'')+'</div></td>')+'</tr>';
+    return '<tr data-id="'+esc(t.id)+'" tabindex="0">'+(short?'':'<td>'+checkbox('tasks',t.id,title)+'</td>')+'<td><strong>'+esc(kind(t))+' <small> · '+esc(t.project)+'</small></strong><div class="clip"><small>'+esc(title)+'</small></div></td><td>'+engineName(t)+'</td>'+(short?'':'<td>'+when(t.created)+'</td>')+'<td>'+badge(phase(t))+'</td>'+(short?'':'<td>'+tokenCount(t)+'</td>')+'<td>'+duration(t)+'</td>'+(short?'':'<td><div class="actions">'+(t.chat?(!t.archived?'<a href="#chats/'+t.id+'">Open</a>':'')+chatButtons(t):'')+'</div></td>')+'</tr>';
   }));
 }
 function tasks(){
@@ -280,10 +283,10 @@ async function inspect(id,refresh=false){
     if(!$('inspect').open)$('inspect').showModal();
   }
   $('detailTitle').textContent=t.direct?'Chat · Turn '+(t.turn||1):'Task details';
-  $('detail').innerHTML='<div class="line"><strong>'+esc(cap(t.role))+' · '+esc(t.project)+'</strong>'+badge(phase(t))+'</div><small>'+esc(id)+'</small><p class="break">'+esc(t.goal)+'</p><div class="rule"></div>'+
+  $('detail').innerHTML='<div class="line"><strong>'+esc(kind(t))+' · '+esc(t.project)+'</strong>'+badge(phase(t))+'</div><small>'+esc(id)+'</small><p class="break">'+esc(t.goal)+'</p><div class="rule"></div>'+
     (t.history?.length?'<details><summary>Earlier messages ('+t.history.length+')</summary>'+t.history.map(m=>'<h3>'+(m.role==='user'?'You':'Model')+'</h3><p class="break">'+esc(m.content)+'</p>').join('')+'</details>':'')+
     (t.missing_history?'<small>Earlier messages unavailable. Start a new chat.</small>':'')+
-    line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':'')+(t.cached_tokens?' · '+num(t.cached_tokens)+' cached':''))+
+    line('Model',t.workflow?esc(t.workflow):engineName(t))+(t.workflow||t.script?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':'')+(t.cached_tokens?' · '+num(t.cached_tokens)+' cached':''))+
     (t.mode&&!t.workflow?line('Workspace access',esc(accessNames[t.mode])):'')+
     (t.provider?line('IDE session',esc(t.session))+'<small>Resend failed requests from your IDE.</small>':'')+
     (t.checkpoint_project?line('Handoff saved',esc(t.checkpoint_project)+' · <a href="#memory">Memory</a>'):'')+

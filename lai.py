@@ -591,7 +591,8 @@ def metrics() -> dict:
                     generated_per_second=round(sum(t.get('generated_tokens',0) for t in recent)/300,2))
     return dict(hardware=hardware(),code=version.status(server),engine=server,profile=read(store.S/'profile.json','auto'),throughput=throughput,
                 paired_usage=aggregate(store.S),synthetic_usage=aggregate(store.S/'paired'),
-                active=[(t['id'],t['role'],round(time.time()-t['start'])) for t in rows if t['status']=='running'],
+                active=[(t['id'],t['role'],round(time.time()-t['start'])) for t in rows if t['status']=='running' and not t.get('script')],
+                scripts=[(t['id'],t['script'],round(time.time()-t['start'])) for t in rows if t['status']=='running' and t.get('script')],
                 lanes=lane_estimates(rows,now),queued=[t['id'] for t in order(rows) if t['status']=='queued'],
                 passed=passed,rejected=sum(t['status']=='rejected' for t in done),
                 escalated=sum(t['status']=='escalated' for t in done),
