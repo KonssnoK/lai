@@ -1,4 +1,8 @@
 FROM python:3.12-slim
 RUN python -m pip install --no-cache-dir --only-binary=:all: numpy==2.2.6 opencv-python-headless==4.12.0.88 Pillow==12.2.0 scipy==1.16.3
-ENV PYTHONDONTWRITEBYTECODE=1
+# A virtual display with software OpenGL, for jobs that run a game headless (e.g. a Ren'Py smoke test).
+RUN apt-get update && apt-get install -y --no-install-recommends xvfb xauth libgl1 libgl1-mesa-dri libegl1 libglu1-mesa \
+    libx11-6 libxext6 libxrender1 libxi6 libxrandr2 libxcursor1 libxinerama1 libxkbcommon0 libxss1 libasound2 \
+    && rm -rf /var/lib/apt/lists/*
+ENV PYTHONDONTWRITEBYTECODE=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
 USER 65534

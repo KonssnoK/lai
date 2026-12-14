@@ -129,7 +129,8 @@ def execute(task,folder,save):
     commands=[[] if s==VISION else project['commands'][s]+(task.get('args') or [] if i==0 else []) for i,s in enumerate(steps)]
     review(task,folder,save,remaining,'docker',dict(image=project['image'],commands=commands,network=network_mode(project) or False,
            script=steps,files=sorted(task.get('files') or {}),code_mounts=project.get('code_mounts',{}),
-           live_mounts={a:m['path'] for a,m in (project.get('live_mounts') or {}).items()}),
+           live_mounts={a:m['path']+(' (writable for '+', '.join(m['writable_for'])+')' if m.get('writable_for') else ' (read-only)')
+                        for a,m in (project.get('live_mounts') or {}).items()}),
            project.get('permissions',{}).get('docker','ask'))
     live_binds(project)  # fail early on a bad live_mounts entry
     caps=assets.limits(project)
@@ -155,7 +156,7 @@ def execute(task,folder,save):
             continue
         try:
             out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda limit=limit:max(1,limit),
-                      cancel=remaining,live=True,keep_failed=True)[0]
+                      cancel=remaining,live=True,keep_failed=True,step=name)[0]
         except ValueError as error:
             # A refused export fails this step only: earlier steps' images are still kept and published.
             out=dict(exit=1,output=f'{name}: {error}',images=[])

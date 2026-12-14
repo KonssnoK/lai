@@ -71,3 +71,14 @@ class LiveMountTests(TestCase):
             for bad in ({'Bad':{'path':art}},{'art':{'path':art+'/missing'}},{'art':'x'}):
                 with self.assertRaises(ValueError):
                     sandbox.live_binds({'live_mounts':bad})
+
+
+class WritableLiveMountTests(TestCase):
+    def test_writable_only_for_listed_commands(self):
+        with tempfile.TemporaryDirectory() as game:
+            project={'live_mounts':{'game':{'path':game,'writable_for':['smoke']}}}
+            src=Path(game).resolve()
+            self.assertEqual(sandbox.live_binds(project,'smoke'),['--mount',f'type=bind,src={src},dst=/live/game'])
+            self.assertEqual(sandbox.live_binds(project,'artcheck'),['--mount',f'type=bind,src={src},dst=/live/game,readonly'])
+            with self.assertRaises(ValueError):
+                sandbox.live_binds({'live_mounts':{'game':{'path':game,'writable_for':'smoke'}}})

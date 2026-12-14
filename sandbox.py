@@ -69,18 +69,21 @@ def comfy_network(name,upstream='http://host.docker.internal:8188',queued=None):
         docker('network','rm',net)
 
 
-def live_binds(project):
-    """Docker arguments binding the project's live_mounts read-only at /live/<alias>. Only script jobs get them."""
+def live_binds(project,command=None):
+    """Docker arguments binding the project's live_mounts at /live/<alias>. Only script jobs get them. A mount is
+    read-only unless its writable_for lists the running command, e.g. a game that must write its compiled files."""
     args=[]
     for alias,spec in (project.get('live_mounts') or {}).items():
         src=project_root(spec) if isinstance(spec,dict) and spec.get('path') else None
-        if not re.fullmatch(r'[a-z0-9_]{1,32}',alias) or src is None or not src.is_dir():
-            raise ValueError('live_mounts entries need a lowercase alias and an existing folder path')
-        args+=['--mount',f'type=bind,src={src},dst=/live/{alias},readonly']
+        writable=spec.get('writable_for',[]) if isinstance(spec,dict) else []
+        if (not re.fullmatch(r'[a-z0-9_]{1,32}',alias) or src is None or not src.is_dir()
+                or not isinstance(writable,list) or not all(isinstance(c,str) for c in writable)):
+            raise ValueError('live_mounts entries need a lowercase alias, an existing folder path and optional writable_for command names')
+        args+=['--mount',f'type=bind,src={src},dst=/live/{alias}'+('' if command in writable else ',readonly')]
     return args
 
 
-def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed=False):
+def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed=False,step=None):
     """Run the project's checks. cancel, when given, is called about once a second while a command runs and
     raises to stop it (script jobs pass their task clock so a cancel request ends a long command)."""
     if not project.get('checks'):
@@ -138,7 +141,7 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
         if inputs.is_dir():
             args[2:2]=['--mount',f'type=bind,src={inputs},dst=/inputs,readonly']
         if live:
-            args[2:2]=live_binds(project)
+            args[2:2]=live_binds(project,step)
         if export:
             args[args.index('--memory=1g')]=f"--memory={1024+caps['output_mib']}m"
             args[2:2]=['--tmpfs',f"/output:size={caps['output_mib']+8}m,mode=1777"]

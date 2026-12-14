@@ -62,7 +62,7 @@ class VisionStepTests(TestCase):
         uid=lai.run_script('demo','render',then=['vision','sheet'],vision=self.spec)
         task=lai.read(lai.folder(uid)/'task.json')
         calls=[]
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
             n=len(calls)
             calls.append(spec['checks'][0][1])
             if n==0:

@@ -31,7 +31,7 @@ class ScriptJobTests(TestCase):
         task=lai.read(lai.folder(uid)/'task.json')
         self.assertEqual((task['script'],task['context'],task['priority']),('filler',0,-1))
         seen={}
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
             seen.update(checks=spec['checks'],timeout=spec['command_timeout'],limit=remaining(),cancel=cancel is not None)
             png=folder/'render-x'/'a.png'
             png.parent.mkdir()
@@ -115,7 +115,7 @@ class ChainTests(TestCase):
         self.assertEqual(lai.result(uid)['file_names'],['jobs/r1.json'])
         self.assertNotIn('files',lai.result(uid))
         calls=[]
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
             command=spec['checks'][0]
             calls.append(dict(command=command,job=(root/'jobs/r1.json').read_text(),staged='jobs/r1.json' in files,
                               shelf=sorted(p.name for p in (folder/'inputs'/'steps'/'0').glob('*')) if (folder/'inputs').exists() else []))
@@ -191,7 +191,7 @@ class VerdictNotesTests(TestCase):
 class StepTimeoutTests(ChainTests):
     def test_per_command_timeout(self):
         seen=[]
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
             seen.append((spec['checks'][0][1],spec['command_timeout'],remaining()))
             return [dict(command=spec['checks'][0],exit=0,output='ok',images=[])]
         with patch.dict(lai.CFG['projects']['demo'],script_timeout=3600,script_timeouts={'render':14400}):
@@ -207,7 +207,7 @@ class LateFailureTests(ChainTests):
     def test_refused_export_keeps_earlier_images(self):
         uid=lai.run_script('demo','render',then=['gate'])
         task=lai.read(lai.folder(uid)/'task.json')
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
             if spec['checks'][0][1]=='render.py':
                 out=folder/'render-a'
                 out.mkdir()
@@ -238,7 +238,7 @@ class LargeResultTests(ChainTests):
             self.assertEqual(assets.unpack_images(blob.getvalue(),Path(tmp),{}),[])  # over 64 KiB is accepted now
         uid=lai.run_script('demo','render')
         task=lai.read(lai.folder(uid)/'task.json')
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
             self.assertTrue(keep_failed)
             out=folder/'render-r'
             out.mkdir()

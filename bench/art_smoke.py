@@ -24,7 +24,7 @@ def main():
         engine.CFG.update(port=18190,slots=1,context_pool=16384,max_context=16384)
         engine.API='http://127.0.0.1:18190'
         Image.new('RGB',(128,128),'red').save(root/'sample.png')
-        project=dict(path=str(root/'repo'),files=['*.txt'],editable=[],image='lai-art:2',permissions=dict(docker='allow'),
+        project=dict(path=str(root/'repo'),files=['*.txt'],editable=[],image='lai-art:3',permissions=dict(docker='allow'),
                      mounts={'test':dict(path=tmp,files=['sample.png'])},export_png=True,
                      checks=[['python','-c',"import cv2,numpy,PIL; a=cv2.imread('/inputs/@test/sample.png'); "
                               "assert a.shape==(128,128,3); assert cv2.imwrite('/output/sheet.png',a)"]])
