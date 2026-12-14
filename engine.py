@@ -106,7 +106,8 @@ def role_spec(name, project=None):
         elif key not in spec:
             spec[key] = CFG.get(legacy,{}).get(name, CFG.get(legacy,{}).get(canonical))
     spec.setdefault('steps', None)
-    spec['steps'] = spec['steps'] or CFG['max_steps']
+    # 0 means no step cap: the time and token budgets and loop detection end the job instead.
+    spec['steps'] = 0 if spec['steps']==0 else spec['steps'] or CFG['max_steps']
     return dict(spec, name=canonical)
 
 

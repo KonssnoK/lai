@@ -55,13 +55,19 @@ def account(task,usage,timing=None):
     task['new_tokens']=task.get('new_tokens',0)+usage['total_tokens']-cached
 
 
+UNCAPPED_SLICE=3600  # With no time cap, one inference or command still gets at most this many seconds
+
+
 def task_clock(task,folder,limit):
-    """Time left for a task. Time spent waiting for an owner's approval (paused_seconds) is not counted."""
+    """Time left for a task. Time spent waiting for an owner's approval (paused_seconds) is not counted.
+    A limit of 0 means no cap: cancellation still works, and each call gets UNCAPPED_SLICE seconds."""
     end=time.monotonic()+limit
     base=task.get('paused_seconds',0)
     def remaining():
         if (folder/'cancel').exists():
             raise InterruptedError()
+        if not limit:
+            return UNCAPPED_SLICE
         left=end+task.get('paused_seconds',0)-base-time.monotonic()
         if left<=0:
             raise TimeoutError()

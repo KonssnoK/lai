@@ -1,0 +1,93 @@
+"""Uncapped jobs: loop detection, partial work kept on failure, retry resumes from it, progress while running."""
+import json
+import tempfile
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import patch
+
+import agent
+import common
+import lai
+import runner
+import store
+
+FIX='def add(a, b):\n    return a + b\n'
+
+
+class LoopTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d=Path(tmp.name)
+        for p in (patch.object(store,'S',self.d),
+                  patch.dict(lai.CFG['projects']['demo'],path=str(self.d/'demo'),permissions=dict(edit='allow',docker='allow'),
+                             role_steps={'developer':0},max_tokens=0,timeout=0)):
+            p.start()
+            self.addCleanup(p.stop)
+        lai.demo()
+
+    def run_task(self,uid,replies):
+        """Run through runner.run so failures are recorded the way the worker records them."""
+        task=lai.read(lai.folder(uid)/'task.json')
+        task.update(status='running',start=__import__('time').time())
+        self.prompts=[]
+        def infer(messages,limit,*a,**k):
+            self.prompts.append(json.dumps(messages))
+            return json.dumps(next(replies)),dict(total_tokens=10,prompt_tokens=8,completion_tokens=2),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            runner.run(task)
+        return lai.read(lai.folder(uid)/'task.json')
+
+    def test_repeated_read_nudges_then_escalates_and_keeps_partial_work(self):
+        uid=lai.submit('demo','fix')
+        replies=iter([dict(action='write',path='calc.py',text=FIX)]+[dict(action='read',path='calc.py')]*6)
+        task=self.run_task(uid,replies)
+        self.assertEqual(task['status'],'escalated')
+        self.assertIn('Loop',task['escalation'])
+        self.assertIn('read calc.py',task['loop_warning'])
+        self.assertTrue(any('Loop warning' in p for p in self.prompts))
+        self.assertEqual(task['partial'],['calc.py'])
+        self.assertIn('return a + b',(lai.folder(uid)/'partial.patch').read_text())
+        self.assertEqual(task['progress']['changed'],['calc.py'])
+        # Retry continues from the partial patch on the same base, and is told so.
+        again=lai.retry(uid)
+        retried=lai.read(lai.folder(again)/'task.json')
+        self.assertEqual(retried['resume_from'],uid)
+        done=self.run_task(again,iter([dict(action='finish',summary='done')]*2))
+        self.assertEqual(done['status'],'passed')
+        self.assertIn('Resumed from an earlier attempt',self.prompts[0])
+        self.assertIn('return a + b',(lai.folder(again)/'change.patch').read_text())
+        self.assertEqual(done['base'],task['base'])
+
+    def test_idle_steps_and_no_step_cap(self):
+        # 30 distinct reads with no write: one warning at 12 idle steps, the loop at 24.
+        uid=lai.submit('demo','fix')
+        task=self.run_task(uid,iter(dict(action='read',path='calc.py',offset=i) for i in range(40)))
+        self.assertIn('Loop',task['escalation'])
+        self.assertEqual(task['steps'],24)
+        # Progress without loops passes the old 12-step default.
+        uid=lai.submit('demo','fix')
+        replies=iter([*(dict(action='read',path='calc.py',offset=i % 9) for i in range(20)),
+                      dict(action='write',path='calc.py',text=FIX),dict(action='finish',summary='done')])
+        with patch.object(agent,'IDLE_STEPS',100),patch.object(agent,'REPEAT_READS',100):
+            task=self.run_task(uid,replies)
+        self.assertEqual((task['status'],task['steps']),('passed',22))
+
+    def test_repeated_failure_is_a_loop(self):
+        with patch.dict(lai.CFG['projects']['demo'],commands={'t':['python','-c','1/0']}):
+            uid=lai.submit('demo','fix')
+            task=lai.read(lai.folder(uid)/'task.json')
+            task.update(status='running',start=0)
+            replies=iter([dict(action='run',name='t')]*6)
+            def infer(messages,limit,*a,**k):
+                return json.dumps(next(replies)),dict(total_tokens=1),{}
+            with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=1,output='ZeroDivisionError')]):
+                runner.run(task)
+        self.assertIn('failed the same way 3 times',task['escalation'])
+
+    def test_uncapped_clock_still_cancels(self):
+        remaining=common.task_clock({},self.d,0)
+        self.assertEqual(remaining(),common.UNCAPPED_SLICE)
+        (self.d/'cancel').touch()
+        with self.assertRaises(InterruptedError):
+            remaining()

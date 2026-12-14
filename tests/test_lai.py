@@ -348,7 +348,7 @@ class TokenAccountingTests(TestCase):
     def test_cached_prompts_do_not_exhaust_the_budget(self):
         # Ten steps that each resend a 3000-token prompt, almost all of it cached.
         usage=dict(total_tokens=3050,prompt_tokens=3000,completion_tokens=50,prompt_tokens_details=dict(cached_tokens=2950))
-        replies=iter([dict(action='read',path='calc.py')]*9+[dict(action='write',path='calc.py',text='def add(a, b):\n    return a + b\n'),
+        replies=iter([dict(action='read',path='calc.py',offset=i) for i in range(9)]+[dict(action='write',path='calc.py',text='def add(a, b):\n    return a + b\n'),
                       dict(action='finish',summary='done')])
         task,error,_=self.run_steps(replies,usage,max_tokens=6000,max_steps=20,role_steps={})
         self.assertIsNone(error)

@@ -130,6 +130,14 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
            mode:str='worktree',priority:int=0,plan_source:str|None=None,vision_check:str|None=None) -> str:
     """Queue a registered project. Choose worktree (HEAD), read_only or workspace_write (live, approval required).
     For vision reviews, vision_check names the labelled check (see options vision_calibration) so a pass can be calibrated."""
+    return queue_job(project,goal,role,model,expected_summary,context,workflow,inputs,parameters,shared,reasoning_effort,
+                     tools,mode,priority,plan_source,vision_check)
+
+
+def queue_job(project,goal,role='developer',model='',expected_summary=None,context=None,workflow=None,inputs=None,
+              parameters=None,shared='',reasoning_effort='off',tools=None,mode='worktree',priority=0,plan_source=None,
+              vision_check=None,resume_from=None):
+    """submit, plus resume_from: an earlier task whose partial.patch the new job starts from."""
     refresh_settings()
     model = model or CFG['default_model']
     if project not in CFG['projects'] or model not in CFG['models']:
@@ -181,6 +189,8 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
     images=sum(Path(n).suffix.lower() in assets.IMAGE for n in set(inputs)) if CFG['models'][model].get('mmproj') else 0
     context = vision_context(role,images,context,CFG['projects'][project]) if not workflow else 0
     extra={'vision_check':vision_check} if vision_check else {}
+    if resume_from:
+        extra['resume_from']=resume_from
     text=sum(assets.mounted(spec,n).stat().st_size for n in set(inputs) if Path(n).suffix.lower() in assets.TEXT)
     if context and text/3>.4*context:
         # About three bytes per token for English and code.
@@ -363,7 +373,8 @@ def cancel(task_id:str) -> str:
 
 @mcp.tool()
 def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
-    """Retry a failed task in a fresh worktree, optionally with a different local model."""
+    """Retry a failed task in a fresh worktree, optionally with a different local model. If the task left a partial
+    patch, the retry starts from it on the same base commit."""
     t = read(folder(task_id)/'task.json')
     if not t:
         raise ValueError('Unknown task')
@@ -379,9 +390,11 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
     if t.get('direct'):
         return prompt(t['goal'],model or original,t['context'],effort,t.get('parent_id'),t.get('tools'),
                       t['project'] if t.get('mode') else None,t.get('mode'),mcp_chat=t.get('mcp_chat',False))
-    return submit(t['project'],t['goal'],t.get('role_hint',t['role']),model or original,t.get('expected_summary'),
-                  t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
-                  t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'),t.get('vision_check'))
+    # A job that wrote files before failing continues from them on the same base commit.
+    resume=task_id if t.get('partial') and (folder(task_id)/'partial.patch').is_file() and t.get('mode','worktree')=='worktree' else None
+    return queue_job(t['project'],t['goal'],t.get('role_hint',t['role']),model or original,t.get('expected_summary'),
+                     t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
+                     t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'),t.get('vision_check'),resume)
 
 
 @mcp.tool()

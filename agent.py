@@ -7,6 +7,7 @@ import memory
 from permissions import review
 from common import SECRET, BLOCK, account, clean, git, matches, safe, task_clock  # noqa: F401 (re-exported)
 from sandbox import check, network_mode
+import itertools
 import tempfile
 import json
 from pathlib import Path
@@ -43,6 +44,17 @@ DENIED=object()  # Unknown action or a precondition failed
 SILENT=object()  # The handler already added its own message (image views)
 DONE=object()    # The task passed
 
+# Loop detection: the same read this many times, this many steps without a write, run or check,
+# or the same failing command output this many times in a row. The first hit gets one corrective
+# message; a second hit after it ends the task with reason Loop.
+REPEAT_READS=3
+IDLE_STEPS=12
+REPEAT_FAILURES=3
+
+
+class LoopError(RuntimeError):
+    pass
+
 
 class Session:
     """One agent job: the prompt, the visible files and the state each action changes."""
@@ -57,8 +69,15 @@ class Session:
         live=self.live=mode!='worktree'
         role=self.role=('reviewer' if mode=='read_only' else 'developer') if chat else task['role']
         self.spec=role_spec(task.get('role_hint',role) if not chat else role,project)
-        self.remaining=task_clock(task,folder,CFG['timeout'])
-        base = parent['base'] if parent and not live else git(repo,'rev-parse','HEAD').strip()
+        # A project can lift the time and token caps with timeout 0 and max_tokens 0.
+        self.remaining=task_clock(task,folder,project.get('timeout',CFG['timeout']))
+        resume=None
+        if task.get('resume_from') and not live:
+            resume=json.loads((folder.parent/task['resume_from']/'task.json').read_text('utf8'))
+            if not (folder.parent/task['resume_from']/'partial.patch').is_file():
+                resume=None
+        source=parent or resume
+        base = source['base'] if source and not live else git(repo,'rev-parse','HEAD').strip()
         task['base'] = base
         self.inherited=set()
         self.before={}
@@ -72,6 +91,11 @@ class Session:
                 if not all(safe(root,n) and matches(n,project['editable']) for n in self.inherited):
                     raise RuntimeError('Workspace permissions changed. Start a new chat.')
                 git(root,'apply','--index',folder.parent/parent['id']/'change.patch')
+            elif resume:
+                self.inherited=set(resume.get('partial',[]))
+                if not all(safe(root,n) and matches(n,project['editable']) for n in self.inherited):
+                    raise RuntimeError('Workspace permissions changed. Retry from HEAD.')
+                git(root,'apply','--index',folder.parent/resume['id']/'partial.patch')
             files=set()
         for name in ([] if live else git(root,'ls-files','-z').split('\0')):
             if name and matches(name,project['files']) and safe(root,name):
@@ -94,6 +118,11 @@ class Session:
         self.changed=set()
         self.checks=None
         self.failures=0
+        self.reads={}
+        self.idle=0
+        self.last_failure=None
+        self.repeat_failure=0
+        self.nudged=False
         self.policy=project.get('permissions',{})
         self.commands=project.get('commands',{})
         self.enabled=toolbox.validate(task.get('tools'),project)
@@ -109,6 +138,10 @@ class Session:
             messages[1]['content']+='\nInputs: '+', '.join(self.attached)
         if task.get('shared'):
             messages[1]['content']+='\nShared brief: '+task['shared']
+        if resume:
+            messages[1]['content']+=('\nResumed from an earlier attempt that stopped with: '+clean(resume.get('escalation',''))[:200]+
+                                     '. Its files are already in place: '+', '.join(sorted(self.inherited))+
+                                     '. Read them once, then continue from them. Do not start over.')
         self.window=task.get('context',CFG['context'])
         if history:
             prior=memory.compact(history,int(self.window*.7)-sum(len(m['content'].encode())+32 for m in messages))
@@ -165,13 +198,87 @@ class Session:
         return check(self.folder,self.root,self.files,spec,self.remaining)
 
     def run(self):
+        try:
+            return self.loop()
+        except BaseException:
+            self.save_partial()
+            raise
+
+    def save_partial(self):
+        """Keep what a failed or cancelled job wrote, so retry can continue from it."""
+        if self.live or not (self.changed or self.inherited):
+            return
+        try:
+            names=sorted(self.changed|self.inherited)
+            git(self.root,'add','--',*names)
+            diff=git(self.root,'diff','--cached','--no-ext-diff','--no-textconv')
+        except Exception:
+            return
+        if diff and not SECRET.search(diff):
+            (self.folder/'partial.patch').write_bytes(diff.encode())
+            self.task['partial']=names
+
+    def watch(self,raw,result):
+        """Return a corrective note on the first loop, raise LoopError on the next."""
+        try:
+            action=json.loads(raw)
+            kind=action.get('action') if isinstance(action,dict) else None
+        except ValueError:
+            action,kind={},None
+        found=None
+        if kind in ('write','replace','run','check','finish'):
+            self.idle=0
+        else:
+            self.idle+=1
+        if kind=='read':
+            key=(action.get('path'),int(action.get('offset',0) or 0))
+            self.reads[key]=self.reads.get(key,0)+1
+            if self.reads[key]>=REPEAT_READS:
+                found=f"you have read {key[0]} at offset {key[1]} {self.reads[key]} times already"
+        if kind=='run' and isinstance(result,str):
+            outcome=None
+            try:
+                out=json.loads(result)
+                outcome=(action.get('name'),out['output']) if out.get('exit') else None
+            except (ValueError,TypeError,KeyError):
+                pass
+            self.repeat_failure=self.repeat_failure+1 if outcome and outcome==self.last_failure else (1 if outcome else 0)
+            self.last_failure=outcome
+            if self.repeat_failure>=REPEAT_FAILURES:
+                found=f"run {outcome[0]} failed the same way {self.repeat_failure} times"
+        if self.writable and self.idle>=IDLE_STEPS:
+            found=found or f'{self.idle} steps passed without a write, run or check'
+        if not found:
+            return ''
+        if self.nudged:
+            raise LoopError('Loop: '+found)
+        self.nudged=True
+        self.task['loop_warning']=found
+        self.reads.clear()
+        self.idle=self.repeat_failure=0
+        self.last_failure=None
+        return (f'\nLoop warning: {found}. Stop reading what you already have. '
+                'Write the file or change the approach now. A further loop ends this task.')
+
+    def progress(self,raw):
+        """What a running task is doing, for result() while it runs."""
+        try:
+            action=json.loads(raw)
+        except ValueError:
+            action=None
+        last=({k:action[k] for k in ('action','path','name','offset') if k in action}
+              if isinstance(action,dict) else 'invalid reply')
+        self.task['progress']=dict(step=self.task['steps'],last_action=last,changed=sorted(self.changed|self.inherited),
+                                   loop_warning=self.task.get('loop_warning'),updated=time.time())
+
+    def loop(self):
         task=self.task
         steps=self.spec['steps']
-        for step in range(steps):
+        for step in (itertools.count() if steps==0 else range(steps)):
             task['steps']=step+1
-            budget=self.project.get('vision_max_tokens',CFG['max_tokens']) if self.vision else CFG['max_tokens']
-            # The budget counts new work only: cached prompt tokens cost almost nothing.
-            left = budget-task.get('new_tokens',task['tokens'])
+            budget=self.project.get('vision_max_tokens',CFG['max_tokens']) if self.vision else self.project.get('max_tokens',CFG['max_tokens'])
+            # The budget counts new work only: cached prompt tokens cost almost nothing. 0 means no cap.
+            left = budget-task.get('new_tokens',task['tokens']) if budget else float('inf')
             self.prompt = self.estimate()
             if self.prompt>=self.window*.5:
                 task['checkpoint_files']=sorted(self.changed)[:20]
@@ -207,9 +314,14 @@ class Session:
             result=self.dispatch(raw)
             if result is DONE:
                 return
+            note=self.watch(raw,result)
+            self.progress(raw)
             if result is SILENT:
+                if note:
+                    self.messages.append(dict(role='user',content=note.strip()))
+                self.save(task)
                 continue
-            result = clean(result)[:3200]
+            result = clean(result)[:3200]+note
             self.log({'result':result})
             self.messages.append(dict(role='user',content=result))
             self.save(task)
@@ -396,7 +508,7 @@ class Session:
             return 'Use view before providing a verdict. Remaining: '+', '.join(sorted(missing))
         if self.vision and 'verdict' not in action:
             return 'Include a verdict object with pass, defects and confidence.'
-        if self.writable and not self.chat and not self.changed and not self.images and not self.plan:
+        if self.writable and not self.chat and not (self.changed or self.inherited) and not self.images and not self.plan:
             return 'No edits detected. Implement requested change first.'
         self.finish(action)
         return DONE
