@@ -80,7 +80,7 @@ def live_binds(project):
     return args
 
 
-def check(folder,root,files,project,remaining,cancel=None,live=False):
+def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed=False):
     """Run the project's checks. cancel, when given, is called about once a second while a command runs and
     raises to stop it (script jobs pass their task clock so a cancel request ends a long command)."""
     if not project.get('checks'):
@@ -142,7 +142,9 @@ def check(folder,root,files,project,remaining,cancel=None,live=False):
         if export:
             args[args.index('--memory=1g')]=f"--memory={1024+caps['output_mib']}m"
             args[2:2]=['--tmpfs',f"/output:size={caps['output_mib']+8}m,mode=1777"]
-            args[args.index('-c')+1]='cp -R /source/. . && "$@" >&2 && tar -C /output -cf - .'
+            # keep_failed (script jobs): export /output even when the command fails, so a check tool's report survives.
+            args[args.index('-c')+1]=('cp -R /source/. . && { "$@" >&2; code=$?; tar -C /output -cf - .; exit $code; }' if keep_failed
+                                      else 'cp -R /source/. . && "$@" >&2 && tar -C /output -cf - .')
         networked=network_mode(project)
         queued=[]
         try:
@@ -183,7 +185,7 @@ def check(folder,root,files,project,remaining,cancel=None,live=False):
                     if export:
                         collector.join()
                     entry=dict(command=command,exit=code,output=clean(buf.decode(errors='replace'))[:2000])
-                    if export and not code:
+                    if export and (not code or (keep_failed and archive.tell())):
                         if archive.tell()>ceiling:
                             raise RuntimeError('Output budget exceeded')
                         archive.seek(0)

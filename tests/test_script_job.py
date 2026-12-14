@@ -31,7 +31,7 @@ class ScriptJobTests(TestCase):
         task=lai.read(lai.folder(uid)/'task.json')
         self.assertEqual((task['script'],task['context'],task['priority']),('filler',0,-1))
         seen={}
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
             seen.update(checks=spec['checks'],timeout=spec['command_timeout'],limit=remaining(),cancel=cancel is not None)
             png=folder/'render-x'/'a.png'
             png.parent.mkdir()
@@ -115,7 +115,7 @@ class ChainTests(TestCase):
         self.assertEqual(lai.result(uid)['file_names'],['jobs/r1.json'])
         self.assertNotIn('files',lai.result(uid))
         calls=[]
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
             command=spec['checks'][0]
             calls.append(dict(command=command,job=(root/'jobs/r1.json').read_text(),staged='jobs/r1.json' in files,
                               shelf=sorted(p.name for p in (folder/'inputs'/'steps'/'0').glob('*')) if (folder/'inputs').exists() else []))
@@ -191,7 +191,7 @@ class VerdictNotesTests(TestCase):
 class StepTimeoutTests(ChainTests):
     def test_per_command_timeout(self):
         seen=[]
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
             seen.append((spec['checks'][0][1],spec['command_timeout'],remaining()))
             return [dict(command=spec['checks'][0],exit=0,output='ok',images=[])]
         with patch.dict(lai.CFG['projects']['demo'],script_timeout=3600,script_timeouts={'render':14400}):
@@ -207,7 +207,7 @@ class LateFailureTests(ChainTests):
     def test_refused_export_keeps_earlier_images(self):
         uid=lai.run_script('demo','render',then=['gate'])
         task=lai.read(lai.folder(uid)/'task.json')
-        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
             if spec['checks'][0][1]=='render.py':
                 out=folder/'render-a'
                 out.mkdir()
@@ -222,3 +222,32 @@ class LateFailureTests(ChainTests):
         self.assertIn('54 megapixels',task['issues'][0])
         self.assertEqual(task['image_names'],{'output-0.png':'a.png'})
         publish.assert_called_once()
+
+
+class LargeResultTests(ChainTests):
+    def test_large_result_is_a_file_and_failed_step_keeps_it(self):
+        import tarfile
+        import assets
+        big=json.dumps({'rows':['x'*100]*2000}).encode()
+        blob=io.BytesIO()
+        with tarfile.open(fileobj=blob,mode='w:') as tar:
+            info=tarfile.TarInfo('./result.json')
+            info.size=len(big)
+            tar.addfile(info,io.BytesIO(big))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(assets.unpack_images(blob.getvalue(),Path(tmp),{}),[])  # over 64 KiB is accepted now
+        uid=lai.run_script('demo','render')
+        task=lai.read(lai.folder(uid)/'task.json')
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False):
+            self.assertTrue(keep_failed)
+            out=folder/'render-r'
+            out.mkdir()
+            (out/'result.json').write_bytes(big)
+            return [dict(command=spec['checks'][0],exit=1,output='4178 missing',images=[],result='render-r/result.json')]
+        task.update(status='running',start=time.time())
+        with patch.object(script_job,'check',fake_check),patch.object(runner.assets,'publish'):
+            runner.run(task)
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertEqual(task['status'],'escalated')
+        self.assertEqual(task['script_result']['bytes'],len(big))
+        self.assertTrue(Path(task['script_result']['file']).is_file())

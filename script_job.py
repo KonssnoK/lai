@@ -155,7 +155,7 @@ def execute(task,folder,save):
             continue
         try:
             out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda limit=limit:max(1,limit),
-                      cancel=remaining,live=True)[0]
+                      cancel=remaining,live=True,keep_failed=True)[0]
         except ValueError as error:
             # A refused export fails this step only: earlier steps' images are still kept and published.
             out=dict(exit=1,output=f'{name}: {error}',images=[])
@@ -164,7 +164,10 @@ def execute(task,folder,save):
         step_images=[folder/n for n in out.get('images',[])]
         images+=step_images
         if out.get('result'):
-            results[name]=json.loads((folder/out['result']).read_text('utf8'))
+            path=folder/out['result']
+            size=path.stat().st_size
+            # Small results come back inline; a large one stays a file, so result() and the task record stay small.
+            results[name]=json.loads(path.read_text('utf8')) if size<=assets.RESULT_INLINE else dict(file=str(path),bytes=size)
         if out['exit']:
             break
     task['validation']=validation

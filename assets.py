@@ -176,6 +176,10 @@ def verdict(obj):
     return result
 
 
+RESULT_MAX=16<<20     # largest result.json a job may export
+RESULT_INLINE=65536   # largest result returned inline by result(); larger ones are referenced by path
+
+
 def unpack_images(blob,folder,project=None):
     """Read only flat PNG files from the sandbox. Never extract archive paths."""
     outputs=[]
@@ -197,9 +201,10 @@ def unpack_images(blob,folder,project=None):
                     json.dump(plan,f)
                 continue
             if name=='result.json' and project is not None:
-                # A job's own record of what it did, for example backlog items finished. Up to 64 KiB of JSON.
-                if not entry.isfile() or entry.sparse or not 0<entry.size<=65536:
-                    raise ValueError('Invalid result.json')
+                # A job's own record of what it did, for example backlog items finished. Up to 16 MiB of JSON;
+                # results over 64 KiB are kept as a file rather than returned inline.
+                if not entry.isfile() or entry.sparse or not 0<entry.size<=RESULT_MAX:
+                    raise ValueError(f'Export refused: result.json must be 1 byte to {RESULT_MAX>>20} MiB of JSON')
                 data=json.loads(archive.extractfile(entry).read())
                 with (folder/name).open('x',encoding='utf8') as f:
                     json.dump(data,f)
