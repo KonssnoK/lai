@@ -13,6 +13,7 @@ from filelock import Timeout
 from mcp.server.fastmcp import Context, FastMCP
 
 import assets
+import cleanup
 import creative
 import delivery
 import memory
@@ -378,6 +379,8 @@ def main(argv):
         print(json.dumps(result(argv[2]),indent=2))
     elif cmd=='profile':
         print(profile(argv[2]))
+    elif cmd=='cleanup':
+        sys.exit(cleanup.main(argv[2:]))
 
 
 if __name__=='__main__':

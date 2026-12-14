@@ -106,24 +106,31 @@ The worker waits for GPU inference and the ComfyUI queue to drain. CPU inference
 
 The shared llama.cpp server can keep model weights, allocated cache memory and reusable prompt data in RAM or VRAM. Memory use may stay high after a task finishes. The worker unloads the model after about five idle minutes.
 
-**LAI currently keeps task files until you remove them.** Under `state/<task-id>/`, `task.json` includes the goal, summary and validation results. For coding tasks, `trace.jsonl` can contain model replies, source excerpts, tool results and test output. These records are sensitive and do not guarantee an exact replay. The `tree/` directory holds a Git worktree and `validation/` holds files copied for checks. Both can grow much larger than the logs. Patches and generated images also remain in the task directory.
+**LAI keeps task files until you run cleanup.** Under `state/<task-id>/`, `task.json` includes the goal, summary and validation results. For coding tasks, `trace.jsonl` can contain model replies, source excerpts, tool results and test output. These records are sensitive and do not guarantee an exact replay. The `tree/` directory holds a Git worktree and `validation/` holds files copied for checks. Both can grow much larger than the logs. Patches and generated images also remain in the task directory.
 
 On 2026-12-13, the 15 demo tasks contained about 38 KiB of files in total. Their dashboard summaries serialized to about 6 KiB. These figures exclude filesystem overhead and shared resources. They describe a tiny demo repository and do not predict memory use or storage for larger projects.
 
-### Proposed cleanup policy
+### Cleanup
 
-These are suggested retention periods. LAI does not enforce them automatically.
+`cleanup` applies this retention policy. It never touches queued or running tasks.
 
-| Data | Proposed retention |
+| Data | Retention |
 |---|---|
-| Task records and summaries | Indefinitely |
-| Detailed logs | 30 days after completion |
-| Successful worktrees | 24 hours after review |
-| Failed worktrees | 7 days after failure |
-| Validation snapshots | Until the task finishes |
-| Patches and generated artifacts | Until explicitly deleted |
+| Task records and summaries | Kept |
+| Detailed logs (`trace.jsonl`) | 30 days after completion (`--log-days`) |
+| Successful worktrees | 24 hours after completion (`--passed-hours`) |
+| Failed or cancelled worktrees | 7 days after completion (`--failed-days`) |
+| Validation snapshots | Removed once the task finishes |
+| Patches and generated artifacts | Kept |
 
-Before removing a worktree, check for uncommitted changes and preserve any work you need. Use `git worktree remove` from the owning repository for the specific worktree. Deleting the entire task directory would also discard its history and artifacts.
+```powershell
+# Preview what would be removed and how much space it frees
+.\lai.cmd cleanup
+# Remove it
+.\lai.cmd cleanup --apply
+```
+
+Worktrees are removed with `git worktree remove` from their owning repository and then pruned, so `git worktree list` stays clean. If a worktree holds edits that are not in `change.patch`, cleanup first saves them to `recovered.patch` in the task folder. Folders left behind after a dashboard deletion count as failed work. Review a patch before the next cleanup if you still need its worktree.
 
 ## Diagnose a problem
 
