@@ -46,32 +46,19 @@
   "queue_limit": 32,
   "context_pool": 32768,
   "max_context": 32768,
-  "role_context": {"reviewer":8192,"research":16384,"creative":8192},
   "context": 16384,
   "kv": "q8_0",
   "reserve_mb": 2048,
   "timeout": 480,
   "max_steps": 12,
-  "role_steps": {"automation":32,"developer":32},
   "max_tokens": 65536,
   "roles": {
-    "developer": "Implement the requested change with minimal edits.",
-    "debugger": "Find the root cause and fix it.",
-    "reviewer": "Review repository evidence and report findings.",
-    "tester": "Develop tests and run checks.",
-    "research": "Investigate local documents and cite paths.",
-    "analyst": "Analyze data using local evidence.",
-    "creative": "Inspect ComfyUI queue or plan creative work.",
-    "automation": "Automate work in the isolated project.",
-    "generic": "Execute the assigned task."
+    "developer": {"prompt":"Implement the requested change with minimal edits.","edits":true,"steps":32},
+    "reviewer": {"prompt":"Review the evidence and report findings. Cite paths.","edits":false,"context":8192},
+    "creative": {"prompt":"Inspect the ComfyUI queue or plan creative work.","edits":false,"context":8192,"workflows":true}
   },
-  "writers": [
-    "developer",
-    "debugger",
-    "tester",
-    "automation",
-    "generic"
-  ],
+  "role_aliases": {"debugger":"developer","tester":"developer","automation":"developer","generic":"developer",
+                   "research":"reviewer","analyst":"reviewer"},
   "projects": {
     "demo": {
       "path": "state/demo",

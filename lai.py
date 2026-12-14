@@ -23,7 +23,7 @@ import toolbox
 import workspace
 from cloud_usage import aggregate
 from common import clean, git, SECRET  # noqa: F401 (re-exported)
-from engine import CFG, ROOT, context_for, efforts, hardware, project_root, vision_context
+from engine import CFG, ROOT, context_for, efforts, hardware, project_root, role_contexts, role_spec, vision_context
 # Re-exported so dashboard, benches and tests keep one import surface.
 from runner import answer, conversation, fail, history, run  # noqa: F401
 from scheduler import lane_estimates, live_rates, load_for_task, order, worker  # noqa: F401
@@ -36,6 +36,8 @@ def options() -> dict:
     """List authorized projects, roles and models."""
     refresh_settings()
     return {**{k:list(CFG[k]) for k in ('projects','models','roles')},
+            'role_aliases':CFG.get('role_aliases',{}),
+            'role_edits':{r:role_spec(r)['edits'] for r in CFG['roles']},
             'tools':toolbox.catalog(),
             'project_limits':{k:assets.limits(v) for k,v in CFG['projects'].items()},
             'workspace_modes':list(workspace.MODES),
@@ -47,8 +49,9 @@ def options() -> dict:
             'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],
             'vision_calibration':calibration.summary(store.S),
             'reasoning_effort':{m:efforts(m) for m in CFG['models']},
-            'role_steps':CFG.get('role_steps',{}),'max_steps':CFG['max_steps'],
-            'limits':{k:CFG.get(k) for k in ('context','role_context','max_context','context_pool','slots','queue_limit')}}
+            'role_steps':{r:role_spec(r)['steps'] for r in CFG['roles']},'max_steps':CFG['max_steps'],
+            'limits':{**{k:CFG.get(k) for k in ('context','max_context','context_pool','slots','queue_limit')},
+                      'role_context':role_contexts()}}
 
 
 def detect_workspace(folder):
@@ -127,12 +130,13 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
     For vision reviews, vision_check names the labelled check (see options vision_calibration) so a pass can be calibrated."""
     refresh_settings()
     model = model or CFG['default_model']
-    if project not in CFG['projects'] or role not in CFG['roles'] or model not in CFG['models']:
+    if project not in CFG['projects'] or model not in CFG['models']:
         raise ValueError('Unknown option')
+    preset=role_spec(role,CFG['projects'][project])
     if not 1<=len(goal)<=4000 or SECRET.search(goal) or (expected_summary and
             (len(expected_summary)>900 or SECRET.search(expected_summary))):
         raise ValueError('Invalid or sensitive goal')
-    if workflow is not None and (role!='creative' or not workflow or expected_summary is not None or
+    if workflow is not None and (not preset['workflows'] or not workflow or expected_summary is not None or
             workflow not in CFG['projects'][project].get('workflows',{})):
         raise ValueError('Workflow is not approved for this role and project')
     if plan_source is not None:
@@ -173,10 +177,12 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
             Path(n).suffix.lower() in assets.IMAGE for n in set(inputs))>caps['views']:
         raise ValueError('Project view limit exceeded')
     images=sum(Path(n).suffix.lower() in assets.IMAGE for n in set(inputs)) if CFG['models'][model].get('mmproj') else 0
-    context = vision_context(role,images,context) if not workflow else 0
-    return enqueue(project,goal,role,model,context,reasoning_effort=reasoning_effort,inputs=inputs,parameters=parameters,
-                   shared=shared,workflow=workflow,expected_summary=expected_summary,tools=tools,mode=mode,priority=priority,plan_source=plan_source,
-                   **({'vision_check':vision_check} if vision_check else {}))
+    context = vision_context(role,images,context,CFG['projects'][project]) if not workflow else 0
+    extra={'vision_check':vision_check} if vision_check else {}
+    if role!=preset['name']:
+        extra['role_hint']=role
+    return enqueue(project,goal,preset['name'],model,context,reasoning_effort=reasoning_effort,inputs=inputs,parameters=parameters,
+                   shared=shared,workflow=workflow,expected_summary=expected_summary,tools=tools,mode=mode,priority=priority,plan_source=plan_source,**extra)
 
 
 @mcp.tool()
@@ -328,7 +334,7 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
     if t.get('direct'):
         return prompt(t['goal'],model or t['model'],t['context'],effort,t.get('parent_id'),t.get('tools'),
                       t['project'] if t.get('mode') else None,t.get('mode'),mcp_chat=t.get('mcp_chat',False))
-    return submit(t['project'],t['goal'],t['role'],model or t['model'],t.get('expected_summary'),
+    return submit(t['project'],t['goal'],t.get('role_hint',t['role']),model or t['model'],t.get('expected_summary'),
                   t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
                   t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'),t.get('vision_check'))
 

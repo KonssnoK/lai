@@ -50,7 +50,26 @@ The scheduler shares one loaded model. Choose the same model for concurrent infe
 
 ## Select a role
 
-Developer, debugger, tester, automation and generic roles can write authorized paths. Reviewer, research, analyst and creative roles have read-only project access by default. Research uses local documents. Creative can query ComfyUI queue depth. The prototype excludes general web browsing and arbitrary host commands.
+There are three roles. Put the actual intent (debug, test, research) in the goal.
+
+| Role | Edits | Default context | Steps | Notes |
+|---|---|---|---|---|
+| developer | Yes | 16384 | 32 | The default |
+| reviewer | No | 8192 | 12 | For review or research. `mode="read_only"` also prevents edits for any role. |
+| creative | No | 8192 | 12 | Can run approved workflows and query the ComfyUI queue |
+
+The older names still work as aliases: debugger, tester, automation and generic mean developer, and research and analyst mean reviewer. `options()` lists `role_aliases`, `role_edits`, `role_steps` and `limits.role_context`. A task records the resolved role, and the name you used as `role_hint`.
+
+Configure roles in one table. A project can override context and steps per role or alias with `role_context` and `role_steps`. Older global `writers`, `role_context` and `role_steps` keys still apply.
+
+```json
+{
+  "roles": {"translator": {"prompt": "Translate the requested files.", "edits": true, "context": 16384, "steps": 20}},
+  "projects": {"game": {"role_steps": {"automation": 40, "reviewer": 64}}}
+}
+```
+
+The prototype excludes general web browsing and arbitrary host commands.
 
 ## Context and commands
 
@@ -96,7 +115,7 @@ The worker waits for GPU inference and the ComfyUI queue to drain. CPU inference
 ## Interpret results
 
 * queued means waiting for a worker, a free slot or another model to drain.
-* running means the task owns a slot. Step limits use project role_steps first, then global role_steps (32 for automation and developer), then max_steps (12 by default). Defaults allow 65536 cumulative tokens and 480 seconds of execution. Model startup is separate. The compact result reports seconds and tokens_per_second including prompt tokens and time spent in tools.
+* running means the task owns a slot. Step limits use the project's role_steps (by alias or role) first, then the role's steps (32 for developer), then max_steps (12 by default). Defaults allow 65536 cumulative tokens and 480 seconds of execution. Model startup is separate. The compact result reports seconds and tokens_per_second including prompt tokens and time spent in tools.
 * passed means the configured checks succeeded. An optional expected_summary must also match exactly. For coding, inspect the patch and verify the tests cover the requested outcome. A passing compile check alone cannot establish semantic correctness.
 * escalated means intervention is needed. Inspect issues, validation and the relevant local trace before retrying. Repeated failed checks stop the task.
 * cancelled means work stopped. Check local files before removing a retained worktree.

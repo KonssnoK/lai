@@ -137,7 +137,7 @@ Each MCP adapter starts a worker contender. One file lock owns the queue and one
 * auto uses CPU whenever that endpoint responds.
 * mixed checks queued ComfyUI work and a VRAM reserve before dispatch. Allocation changes wait for current calls. This cannot reserve memory against unrelated programs. Switch to creative and verify GPU memory before launching a large workflow.
 
-Tune gpu_mb for the actual model and KV cache. The scheduler uses a unified KV cache and reserves each job's requested context until it finishes. The default pool has 32768 tokens shared by at most two agents. Each gets 16384 by default, with overrides in role_context. A single 32768-token task can use the entire pool. Higher priority goes first, with FIFO ties. GPU rendering can overlap CPU inference. See [art pipelines, picks and installation](docs/PIPELINES.md). Queue capacity counts running and queued jobs together.
+Tune gpu_mb for the actual model and KV cache. The scheduler uses a unified KV cache and reserves each job's requested context until it finishes. The default pool has 32768 tokens shared by at most two agents. Each gets 16384 by default. The reviewer and creative roles default to 8192 (see [roles](docs/AGENTS.md#select-a-role)). A single 32768-token task can use the entire pool. Higher priority goes first, with FIFO ties. GPU rendering can overlap CPU inference. See [art pipelines, picks and installation](docs/PIPELINES.md). Queue capacity counts running and queued jobs together.
 
 Example local.json for four 16K agents or one 64K agent
 
@@ -149,7 +149,7 @@ Example local.json for four 16K agents or one 64K agent
   "max_context": 65536,
   "max_tokens": 131072,
   "queue_limit": 32,
-  "role_context": {"reviewer": 8192, "developer": 16384}
+  "roles": {"reviewer": {"context": 16384}}
 }
 ```
 

@@ -41,7 +41,7 @@ CFG=load_config()
 
 
 # Keys a running worker or MCP server picks up from config.json and local.json without a restart.
-RELOADED = dict(projects={},models={},roles={},writers=[],role_steps={},role_context={},gpu_locks=[],
+RELOADED = dict(projects={},models={},roles={},role_aliases={},writers=[],role_steps={},role_context={},gpu_locks=[],
                 max_steps=12,max_tokens=65536,timeout=480,threads=12,kv='q8_0',reserve_mb=2048,
                 interactive_hold_seconds=15,tools={},memory_days=30)
 
@@ -59,10 +59,13 @@ def refresh_catalog():
             return False
         if any(not isinstance(m,dict) or 'file' not in m for m in cfg['models'].values()):
             return False
-        if not all(isinstance(v,str) for v in cfg['roles'].values()) or not isinstance(cfg.get('writers',[]),list):
+        if not all(valid_role(v) for v in cfg['roles'].values()) or not isinstance(cfg.get('writers',[]),list):
             return False
-        roles=cfg.get('role_context',{})
-        if not isinstance(roles,dict) or any(type(v) is not int or v>CFG['max_context'] for v in roles.values()):
+        aliases=cfg.get('role_aliases',{})
+        if not isinstance(aliases,dict) or any(v not in cfg['roles'] for v in aliases.values()):
+            return False
+        contexts=[*cfg.get('role_context',{}).values(),*(v.get('context') for v in cfg['roles'].values() if isinstance(v,dict))]
+        if any(v is not None and (type(v) is not int or v>CFG['max_context']) for v in contexts):
             return False
     except (OSError,ValueError,TypeError,AttributeError):
         return False
@@ -73,6 +76,43 @@ def refresh_catalog():
     return True
 
 TUNING = ('slots','context','context_pool','max_context','queue_limit','default_model')
+
+
+def valid_role(spec):
+    """A role is a prompt string (older configs) or {prompt, edits, context, steps, workflows}."""
+    if isinstance(spec,str):
+        return True
+    return (isinstance(spec,dict) and isinstance(spec.get('prompt'),str) and not set(spec)-{'prompt','edits','context','steps','workflows'}
+            and all(type(spec.get(k,False)) is bool for k in ('edits','workflows')))
+
+
+def role_spec(name, project=None):
+    """Resolve a role or one of its aliases. Older writers, role_context and role_steps keys still apply.
+    A project's role_context and role_steps may use either the alias or the role name."""
+    canonical = CFG.get('role_aliases',{}).get(name,name)
+    if not isinstance(name,str) or canonical not in CFG['roles']:
+        raise ValueError('Unknown role. Choose one of: '+', '.join([*CFG['roles'],*CFG.get('role_aliases',{})]))
+    spec = CFG['roles'][canonical]
+    spec = dict(prompt=spec) if isinstance(spec,str) else dict(spec)
+    spec.setdefault('edits', canonical in (CFG.get('writers') or ['developer']))
+    spec.setdefault('workflows', canonical=='creative')
+    project = project or {}
+    # Precedence: the project's setting, then the role table, then older global keys.
+    for key,legacy in (('context','role_context'),('steps','role_steps')):
+        scoped = project.get(legacy,{})
+        override = next((scoped[n] for n in (name,canonical) if n in scoped),None)
+        if override is not None:
+            spec[key] = override
+        elif key not in spec:
+            spec[key] = CFG.get(legacy,{}).get(name, CFG.get(legacy,{}).get(canonical))
+    spec.setdefault('steps', None)
+    spec['steps'] = spec['steps'] or CFG['max_steps']
+    return dict(spec, name=canonical)
+
+
+def role_contexts():
+    """Default context per role, for limits and the dashboard."""
+    return {name:role_spec(name).get('context') or CFG['context'] for name in CFG['roles']}
 
 
 def tuning():
@@ -86,7 +126,7 @@ def validate_tuning(values):
                          ('context_pool',1024,131072),('max_context',1024,131072)]:
         if type(values[key]) is not int or not low<=values[key]<=high:
             raise ValueError(f'{key} must be between {low} and {high}')
-    if max([values['context'],*CFG.get('role_context',{}).values()])>values['max_context'] or values['max_context']>values['context_pool']:
+    if max([values['context'],*(c for c in role_contexts().values() if c)])>values['max_context'] or values['max_context']>values['context_pool']:
         raise ValueError('Role and default contexts must fit the maximum, and the maximum must fit the pool.')
     if values['queue_limit']<values['slots']:
         raise ValueError('Queue limit must cover every slot.')
@@ -101,18 +141,26 @@ def project_root(project):
 VIEW_TOKENS = 2600
 
 
-def vision_context(role, images, requested=None):
+def vision_context(role, images, requested=None, project=None):
     """Default context for a vision job: room for two views per image input, capped at six frames."""
     if requested is not None or not images:
-        return context_for(role, requested)
+        return context_for(role, requested, project)
     needed = 6144 + VIEW_TOKENS*min(6, 2*images)
-    base = CFG.get('role_context',{}).get(role,CFG['context'])
+    base = default_context(role, project)
     cap = min(CFG.get('context_pool',CFG['context']*CFG['slots']),CFG.get('max_context',CFG['context']))
-    return context_for(role, min(cap, max(base, -(-needed//4096)*4096)))
+    return context_for(role, min(cap, max(base, -(-needed//4096)*4096)), project)
 
 
-def context_for(role, requested=None):
-    value = CFG.get('role_context',{}).get(role,CFG['context']) if requested is None else requested
+def default_context(role, project=None):
+    """Internal task kinds (prompt, ide) are not roles and use the global default."""
+    try:
+        return role_spec(role, project).get('context') or CFG['context']
+    except ValueError:
+        return CFG.get('role_context',{}).get(role,CFG['context'])
+
+
+def context_for(role, requested=None, project=None):
+    value = default_context(role, project) if requested is None else requested
     maximum = min(CFG.get('context_pool',CFG['context']*CFG['slots']),CFG.get('max_context',CFG['context']))
     if type(value) is not int or not 1024 <= value <= maximum:
         raise ValueError(f'Context must be between 1024 and {maximum}')

@@ -284,3 +284,33 @@ class TaskCacheTests(TestCase):
             (lai.folder(uid)/'task.json').unlink()
             self.assertEqual(lai.tasks(),[])
             self.assertFalse(any(d in path for path in store._text_cache))
+
+
+class RoleTests(TestCase):
+    def test_aliases_and_project_steps(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)), \
+                patch.dict(lai.CFG['projects']['demo'],role_steps={'automation':40,'reviewer':64},role_context={'analyst':4096}):
+            uid=lai.submit('demo','automate',role='automation')
+            task=lai.read(lai.folder(uid)/'task.json')
+            self.assertEqual((task['role'],task['role_hint']),('developer','automation'))
+            self.assertEqual(engine.role_spec('automation',lai.CFG['projects']['demo'])['steps'],40)
+            self.assertEqual(engine.role_spec('developer',lai.CFG['projects']['demo'])['steps'],32)
+            self.assertEqual(engine.role_spec('research',lai.CFG['projects']['demo'])['steps'],64)
+            self.assertEqual(lai.read(lai.folder(lai.submit('demo','look',role='analyst'))/'task.json')['context'],4096)
+            with self.assertRaisesRegex(ValueError,'Unknown role'):
+                lai.submit('demo','x',role='wizard')
+            with self.assertRaisesRegex(ValueError,'not approved'):
+                lai.submit('demo','x',role='reviewer',workflow='diagnostic')
+        options=lai.options()
+        self.assertEqual(options['roles'],['developer','reviewer','creative'])
+        self.assertEqual(options['role_aliases']['tester'],'developer')
+        self.assertEqual(options['role_edits'],dict(developer=True,reviewer=False,creative=False))
+
+    def test_older_config_keys(self):
+        with patch.dict(engine.CFG,roles=dict(engine.CFG['roles'],translator='Translate files.'),writers=['translator'],
+                        role_context={'translator':4096},role_steps={'translator':5}):
+            spec=engine.role_spec('translator')
+            self.assertEqual((spec['prompt'],spec['edits'],spec['context'],spec['steps']),('Translate files.',True,4096,5))
+            self.assertFalse(engine.role_spec('reviewer')['edits'])
+            self.assertTrue(engine.valid_role('Translate files.'))
+            self.assertFalse(engine.valid_role(dict(prompt='x',edits='yes')))

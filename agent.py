@@ -1,4 +1,4 @@
-from engine import CFG, comfy, infer, project_root
+from engine import CFG, comfy, infer, project_root, role_spec
 import assets
 import calibration
 import toolbox
@@ -56,6 +56,7 @@ class Session:
         mode=self.mode=task.get('mode','worktree')
         live=self.live=mode!='worktree'
         role=self.role=('reviewer' if mode=='read_only' else 'developer') if chat else task['role']
+        self.spec=role_spec(task.get('role_hint',role) if not chat else role,project)
         self.end=time.monotonic()+CFG['timeout']
         base = parent['base'] if parent and not live else git(repo,'rev-parse','HEAD').strip()
         task['base'] = base
@@ -82,7 +83,7 @@ class Session:
                     except UnicodeError:
                         pass
         self.files=files
-        self.writable = mode!='read_only' and role in CFG['writers']
+        self.writable = mode!='read_only' and self.spec['edits']
         self.vision=bool(CFG['models'][task['model']].get('mmproj')) and not chat
         self.attached={name:assets.attach(project,folder,name) for name in task.get('inputs',[])}
         self.images={}
@@ -97,7 +98,7 @@ class Session:
         self.commands=project.get('commands',{})
         self.enabled=toolbox.validate(task.get('tools'),project)
         self.tools=self.describe_tools()
-        guidance='Read only. Do not edit.' if mode=='read_only' else CFG['roles'][role]
+        guidance='Read only. Do not edit.' if mode=='read_only' else self.spec['prompt']
         finish=('Call finish with the full answer in summary. Changes require checks.' if chat or mode=='read_only'
                 else 'Finish with a concise answer. Tests run automatically on finish.')
         messages = [dict(role='system',content=guidance+' '+clean(project.get('instructions',''))+
@@ -142,7 +143,7 @@ class Session:
                     'Registered workflows: '+str(list(project['workflows'])))
         if project.get('code_mounts'):
             tools+=' Read-only Python imports on PYTHONPATH: '+str({n:s['files'] for n,s in project['code_mounts'].items()})
-        if self.role=='creative':
+        if self.spec['workflows']:
             tools += ', comfy_queue'
         if self.enabled:
             tools+=toolbox.instructions(self.enabled)
@@ -169,7 +170,7 @@ class Session:
 
     def run(self):
         task=self.task
-        steps=self.project.get('role_steps',{}).get(self.role,CFG.get('role_steps',{}).get(self.role,CFG['max_steps']))
+        steps=self.spec['steps']
         for step in range(steps):
             task['steps']=step+1
             budget=self.project.get('vision_max_tokens',CFG['max_tokens']) if self.vision else CFG['max_tokens']
@@ -348,7 +349,7 @@ class Session:
         return 'Written. Finish when ready.'
 
     def comfy_queue(self,kind,action,name,value):
-        return str(comfy()) if self.role=='creative' else DENIED
+        return str(comfy()) if self.spec['workflows'] else DENIED
 
     def check_or_finish(self,kind,action,name,value):
         skip=kind=='finish' and not self.changed and (self.chat or self.mode=='read_only')
