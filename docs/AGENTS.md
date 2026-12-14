@@ -113,6 +113,23 @@ Start ComfyUI on 127.0.0.1 port 8188. Submit this example to test the included p
 
 The worker waits for GPU inference and the ComfyUI queue to drain. CPU inference can continue alongside the render. It validates completion, PNG structure, checksums and configured dimensions. Defaults allow eight PNGs totaling 64 MiB. See [pipeline limits and render passes](PIPELINES.md). Inspect artifacts in the returned local paths. Visual quality needs review. Cancellation stops local monitoring and never sends a global interrupt to ComfyUI. A submitted render may still complete. Use the returned prompt_id to locate it.
 
+## Wait without polling
+
+A client that can run background commands should wait on the CLI instead of calling `result` repeatedly. The command prints nothing until it returns, then prints the compact results, including `artifacts`, as a JSON list.
+
+```powershell
+.\lai.cmd wait TASK_ID [TASK_ID ...] [--any] [--timeout 3600] [--ignore-approvals]
+```
+
+| Exit | Meaning |
+|---|---|
+| 0 | Every reported task passed |
+| 1 | A reported task was rejected, escalated or cancelled |
+| 2 | Timeout, or an unknown task ID |
+| 3 | A task waits for an owner approval. Report it to the owner, then wait again with `--ignore-approvals`. |
+
+`--any` returns as soon as the first task finishes. In Claude Code, run it as a background Bash command: the harness reports its exit without spending turns. MCP notifications are not used, because clients do not turn them into model turns.
+
 ## Interpret results
 
 * queued means waiting for a worker, a free slot or another model to drain.

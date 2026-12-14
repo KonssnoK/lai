@@ -324,6 +324,34 @@ def result(task_id:str,wait_seconds:int=0) -> dict:
         time.sleep(.5)
 
 
+FINISHED=('passed','rejected','escalated','cancelled')
+
+
+def wait_tasks(task_ids,any_finished=False,timeout=3600,approvals=True,poll=1.0):
+    """Block until every task (or, with any_finished, the first) ends; return (exit code, compact results).
+
+    Exit 0 when all reported tasks passed, 1 when any was rejected, escalated or cancelled, 2 on timeout,
+    3 when a task waits for an owner approval (unless approvals is False)."""
+    if not task_ids:
+        raise ValueError('Give at least one task ID')
+    for i in task_ids:
+        if not read(folder(i)/'task.json'):
+            raise ValueError('Unknown task '+i)
+    until=time.time()+timeout
+    while True:
+        tasks={i:read(folder(i)/'task.json') for i in task_ids}
+        done=[i for i,t in tasks.items() if t['status'] in FINISHED]
+        asking=[i for i,t in tasks.items() if approvals and t.get('approval') and i not in done]
+        if asking:
+            return 3,[result(i) for i in asking]
+        if done and (any_finished or len(done)==len(tasks)):
+            out=[result(i) for i in done]
+            return (0 if all(r['status']=='passed' for r in out) else 1),out
+        if time.time()>=until:
+            return 2,[result(i) for i in task_ids]
+        time.sleep(poll)
+
+
 @mcp.tool()
 def cancel(task_id:str) -> str:
     """Cancel at the next safe step boundary."""
@@ -492,6 +520,22 @@ def main(argv):
         print(json.dumps(metrics(),indent=2))
     elif cmd=='result':
         print(json.dumps(result(argv[2]),indent=2))
+    elif cmd=='wait':
+        import argparse
+        parser=argparse.ArgumentParser(prog='lai.cmd wait',description='Block silently until tasks finish, then print their results. '
+                                       'Exit 0 all passed, 1 rejected/escalated/cancelled, 2 timeout, 3 approval pending.')
+        parser.add_argument('task_ids',nargs='+')
+        parser.add_argument('--any',action='store_true',help='return when the first task finishes')
+        parser.add_argument('--timeout',type=float,default=3600,help='seconds, default 3600')
+        parser.add_argument('--ignore-approvals',action='store_true',help='keep waiting while a task waits for the owner')
+        args=parser.parse_args(argv[2:])
+        try:
+            code,out=wait_tasks(args.task_ids,args.any,args.timeout,not args.ignore_approvals)
+        except ValueError as e:
+            print(e,file=sys.stderr)
+            sys.exit(2)
+        print(json.dumps(out,indent=2))
+        sys.exit(code)
     elif cmd=='profile':
         print(profile(argv[2]))
     elif cmd=='cleanup':
