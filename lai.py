@@ -3,6 +3,7 @@ import asyncio
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 import json
+import re
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -123,6 +124,24 @@ def recall(project:str,query:str='',limit:int=5,files:bool=False) -> dict:
     return memory.search(store.S,project,query,limit,files)
 
 
+PATH_WORD=re.compile(r'(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,6})(?![\w/-])')
+
+
+def uncommitted(spec,text):
+    """Relative paths named in text that exist in the checkout but not in its HEAD commit."""
+    if not spec.get('path'):
+        return []
+    repo=project_root(spec)
+    if not (repo/'.git').exists():
+        return []
+    names=sorted({m for m in PATH_WORD.findall(text) if not m.startswith(('.', '/')) and '..' not in m.split('/')})[:40]
+    stale=[]
+    for name in names:
+        if (repo/name).is_file() and sp.run(['git','-C',str(repo),'cat-file','-e','HEAD:'+name],capture_output=True).returncode:
+            stale.append(name)
+    return stale
+
+
 BRIEF_MAX=32000  # characters for a goal, a shared brief or a chat prompt; agent jobs also fit them to their context
 
 
@@ -146,9 +165,16 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
     if project not in CFG['projects'] or model not in CFG['models']:
         raise ValueError('Unknown option')
     preset=role_spec(role,CFG['projects'][project])
-    if not isinstance(goal,str) or not 1<=len(goal)<=BRIEF_MAX or SECRET.search(goal) or (expected_summary and
-            (len(expected_summary)>900 or SECRET.search(expected_summary))):
-        raise ValueError('Invalid or sensitive goal')
+    if not isinstance(goal,str) or not goal.strip():
+        raise ValueError('Goal is empty')
+    if len(goal)>BRIEF_MAX:
+        raise ValueError(f'Goal too long: {len(goal)} > {BRIEF_MAX} characters')
+    if SECRET.search(goal):
+        raise ValueError('Goal looks like it contains a credential (password=, token:, API key, private key or a URL with a login). Remove it.')
+    if expected_summary and len(expected_summary)>900:
+        raise ValueError(f'expected_summary too long: {len(expected_summary)} > 900 characters')
+    if expected_summary and SECRET.search(expected_summary):
+        raise ValueError('expected_summary looks like it contains a credential')
     if workflow is not None and (not preset['workflows'] or not workflow or expected_summary is not None or
             workflow not in CFG['projects'][project].get('workflows',{})):
         raise ValueError('Workflow is not approved for this role and project')
@@ -168,6 +194,11 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
         raise ValueError('Priority must be -10 to 10')
     tools=toolbox.validate(tools,spec)
     workspace.validate(mode,tools)
+    if mode=='worktree' and not workflow:
+        stale=uncommitted(spec,goal+'\n'+(shared if isinstance(shared,str) else ''))
+        if stale:
+            raise ValueError('The goal names files that are on disk but not committed at HEAD: '+', '.join(stale)+
+                             '. Agents work in a worktree at HEAD, so they cannot see them. Commit them first.')
     if workflow and mode!='worktree':
         raise ValueError('Workflows do not support live workspaces')
     if workflow and tools:

@@ -109,3 +109,40 @@ class BriefLimitTests(TestCase):
             lai.submit('demo','fix','developer',context=8192,shared=brief)
         with self.assertRaisesRegex(ValueError,'up to 32000'):
             lai.submit('demo','fix','developer',context=65536,shared='b'*32001)
+
+
+class EditVisibilityTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d=Path(tmp.name)
+        for p in (patch.object(store,'S',self.d),
+                  patch.dict(lai.CFG['projects']['demo'],path=str(self.d/'demo'),permissions=dict(edit='allow',docker='allow'))):
+            p.start()
+            self.addCleanup(p.stop)
+        lai.demo()
+
+    def test_goal_naming_an_uncommitted_file_is_refused(self):
+        (self.d/'demo'/'new_tool.py').write_text('x=1\n')
+        with self.assertRaisesRegex(ValueError,'not committed at HEAD: new_tool.py'):
+            lai.submit('demo','Fix new_tool.py so x is 2.')
+        lai.submit('demo','Create made_up.py from scratch.')  # files to be created are fine
+        with self.assertRaisesRegex(ValueError,'Goal too long: 32001'):
+            lai.submit('demo','x'*32001,context=65536)
+        with self.assertRaisesRegex(ValueError,'credential'):
+            lai.submit('demo','use password=hunter2')
+
+    def test_named_file_is_preloaded_and_missing_file_is_explained(self):
+        uid=lai.submit('demo','Fix add in calc.py.')
+        task=lai.read(lai.folder(uid)/'task.json')
+        prompts=[]
+        replies=iter([dict(action='read',path='nope.py'),dict(action='write',path='calc.py',text=FIX),
+                      dict(action='finish',summary='done'),dict(action='finish',summary='done')])
+        def infer(messages,*a,**k):
+            prompts.append([dict(m) for m in messages])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('Contents of calc.py:\ndef add',prompts[0][1]['content'])
+        self.assertIn('nope.py is not in this task',prompts[1][-1]['content'])
+        self.assertEqual(task['status'],'passed')

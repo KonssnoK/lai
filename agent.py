@@ -47,6 +47,8 @@ DONE=object()    # The task passed
 # Loop detection: the same read this many times, this many steps without a write, run or check,
 # or the same failing command output this many times in a row. The first hit gets one corrective
 # message; a second hit after it ends the task with reason Loop.
+PRELOAD=12000      # Characters of goal-named files put into the first prompt, in total
+PRELOAD_FILE=8000  # and per file
 REPEAT_READS=3
 IDLE_STEPS=12
 REPEAT_FAILURES=3
@@ -138,6 +140,17 @@ class Session:
             messages[1]['content']+='\nInputs: '+', '.join(self.attached)
         if task.get('shared'):
             messages[1]['content']+='\nShared brief: '+task['shared']
+        # Files the goal or brief names are shown up front, so a small edit needs no reads to find them.
+        named=[n for n in sorted(files) if n in task['goal'] or n in task.get('shared','')]
+        left=PRELOAD
+        for name in named:
+            if left<=0:
+                break
+            text=(root/name).read_text('utf8') if not live else (repo/name).read_text('utf8')
+            part=text[:min(left,PRELOAD_FILE)]
+            left-=len(part)
+            more=f'\n[read {name} with offset={len(part)} for the rest]' if len(part)<len(text) else ''
+            messages[1]['content']+=f'\n\nContents of {name}:\n{part}{more}'
         if resume:
             messages[1]['content']+=('\nResumed from an earlier attempt that stopped with: '+clean(resume.get('escalation',''))[:200]+
                                      '. Its files are already in place: '+', '.join(sorted(self.inherited))+
@@ -371,14 +384,16 @@ class Session:
     def search(self,kind,action,name,value):
         if not value:
             return DENIED
-        return '\n'.join(f'{n}:{i}: {line}' for n in sorted(self.files)
-                         for i,line in enumerate((self.root/n).read_text('utf8').splitlines(),1) if value in line)
+        hits='\n'.join(f'{n}:{i}: {line}' for n in sorted(self.files)
+                        for i,line in enumerate((self.root/n).read_text('utf8').splitlines(),1) if value in line)
+        return hits or f'No matches for {value!r} in the task\'s {len(self.files)} files.'
 
     def read(self,kind,action,name,value):
         if name.startswith('@') or name in self.images:
             return self.attach(kind,action,name,value)
         if name not in self.files:
-            return DENIED
+            return (f'{name} is not in this task\'s files. The task works at commit {self.task["base"][:9]}: files not '
+                    'committed there, or outside the project file patterns, do not exist here. Use list to see the files.')
         start = max(0,int(action.get('offset',0)))
         source = (self.root/name).read_text('utf8')
         if len(source)>start+3200:
