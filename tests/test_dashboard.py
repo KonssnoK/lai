@@ -218,7 +218,7 @@ class DashboardTests(unittest.TestCase):
         url='/api/prompt'
         self.assertEqual(self.client.post(url,json=dict(goal='test')).status_code,400)
         lai.write(self.state/'engine.json',dict(direct=True))
-        for goal in [' ','password=example','x'*4001]:
+        for goal in [' ','password=example','x'*32001]:
             self.assertEqual(self.client.post(url,json=dict(goal=goal)).status_code,400)
         uid=self.call('prompt',goal='hello')
         self.call('cancel',task_id=uid)
