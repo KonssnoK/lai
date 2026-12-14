@@ -209,3 +209,18 @@ class SettingsTests(TestCase):
             self.assertEqual(engine.tuning(),before)
             # Each distinct problem is reported once, not on every scheduler pass.
             self.assertEqual(sum('Ignoring' in str(c) for c in err.write.call_args_list),2)
+
+    def test_catalog_reload_includes_roles(self):
+        with tempfile.TemporaryDirectory() as d,patch.dict(engine.CFG),patch.object(engine,'_revision',None):
+            root=Path(d)
+            (root/'config.json').write_bytes((engine.ROOT/'config.json').read_bytes())
+            lai.write(root/'local.json',dict(roles={'translator':'Translate files.'},writers=['translator'],reserve_mb=1024))
+            with patch.object(engine,'ROOT',root):
+                self.assertTrue(engine.refresh_catalog())
+            self.assertIn('translator',engine.CFG['roles'])
+            self.assertIn('developer',engine.CFG['roles'])
+            self.assertEqual((engine.CFG['writers'],engine.CFG['reserve_mb']),(['translator'],1024))
+            lai.write(root/'local.json',dict(role_context={'reviewer':10**7}))
+            with patch.object(engine,'ROOT',root),patch.object(engine,'_revision',None):
+                self.assertFalse(engine.refresh_catalog())
+            self.assertEqual(engine.CFG['reserve_mb'],1024)

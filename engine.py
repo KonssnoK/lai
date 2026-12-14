@@ -39,6 +39,12 @@ _revision=revision()
 CFG=load_config()
 
 
+# Keys a running worker or MCP server picks up from config.json and local.json without a restart.
+RELOADED = dict(projects={},models={},roles={},writers=[],role_steps={},role_context={},gpu_locks=[],
+                max_steps=12,max_tokens=65536,timeout=480,threads=12,kv='q8_0',reserve_mb=2048,
+                interactive_hold_seconds=15,tools={},memory_days=30)
+
+
 def refresh_catalog():
     global _revision
     current=revision()
@@ -52,11 +58,16 @@ def refresh_catalog():
             return False
         if any(not isinstance(m,dict) or 'file' not in m for m in cfg['models'].values()):
             return False
+        if not all(isinstance(v,str) for v in cfg['roles'].values()) or not isinstance(cfg.get('writers',[]),list):
+            return False
+        roles=cfg.get('role_context',{})
+        if not isinstance(roles,dict) or any(type(v) is not int or v>CFG['max_context'] for v in roles.values()):
+            return False
     except (OSError,ValueError,TypeError,AttributeError):
         return False
-    for key in ('projects','models','role_steps','gpu_locks','max_steps','timeout','threads','tools'):
-        CFG[key]=cfg.get(key,[] if key=='gpu_locks' else {})
-    CFG['memory_days']=cfg.get('memory_days',30)
+    # Server-wide tuning (slots, context sizes, ports) changes only through dashboard settings or a restart.
+    for key,default in RELOADED.items():
+        CFG[key]=cfg.get(key,default)
     _revision=current
     return True
 
