@@ -78,7 +78,7 @@ The owner can also receive `request_delivery(task_id, kind="install")`. Inspect 
 
 ## Measuring visual review
 
-Run `.\.venv\Scripts\python.exe vision_bench.py qwen4-lora-vision --detail` while sufficient memory is available. See **Benchmarks** for scores and `state/vision-bench/<run>/<model>/result.json` for confidence groups by check. A high self-rating is not evidence of accuracy. The report flags manual review when confidence is missing or the lower 95% Wilson bound on measured accuracy is below 95%. This is a conservative reporting heuristic. Use independent, representative labels.
+Run `.\.venv\Scripts\python.exe bench\vision_bench.py qwen4-lora-vision --detail` while sufficient memory is available. See **Benchmarks** for scores and `state/vision-bench/<run>/<model>/result.json` for confidence groups by check. A high self-rating is not evidence of accuracy. The report flags manual review when confidence is missing or the lower 95% Wilson bound on measured accuracy is below 95%. This is a conservative reporting heuristic. Use independent, representative labels.
 
 For local drawn adult-art review, add `--manifest path/to/labels.jsonl`. Use one labelled case per line with one or two local images relative to the manifest. Example format only.
 

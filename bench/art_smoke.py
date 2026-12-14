@@ -1,5 +1,8 @@
 """Exercise the vision agent and Docker image using a synthetic fixture only."""
+import sys
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))  # Import LAI modules when run from bench/.
+
 import argparse
 import tempfile
 import time

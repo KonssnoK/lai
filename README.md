@@ -61,7 +61,7 @@ docker pull python:3.12-alpine
 & $p install.py engine Qwen4-35B-A3B:UD-Q4_K_M Qwen3.5-4B:Q4_K_M
 & $p install.py qwen4-lora
 & $p -m unittest -v
-& $p smoke.py qwen4-lora
+& $p bench\smoke.py qwen4-lora
 & $p register.py codex
 # Alternative client or both
 & $p register.py claude
@@ -164,15 +164,15 @@ Only use with trusted local clients and repositories. Git operations run as your
 Stop the worker before benchmarking. Results append to state/benchmark.jsonl. Compare identical workloads. Include loading time and failed cases. The quick suite measures structured responses, tool syntax and concurrent calls. Full runs add long-context retrieval and real worktree tasks. Run several repeats with fresh processes before selecting production settings.
 
 ```powershell
-& $p bench.py --models qwen4,small --devices gpu,cpu
-& $p bench.py --quick --threads 8,12,16 --contexts 16384,32768,65536 --slots 1,2 --kv q8_0,f16
+& $p bench\model_bench.py --models qwen4,small --devices gpu,cpu
+& $p bench\model_bench.py --quick --threads 8,12,16 --contexts 16384,32768,65536 --slots 1,2 --kv q8_0,f16
 & $p install.py Qwen3.5-4B:Q6_K Qwen3.5-4B:Q8_0
 & $p install.py Qwen3.8-27B:UD-Q4_K_M Qwen3-Coder-Next:Q3_K_M
-& $p repo_bench.py --models small --slots 1,2,4
-& $p repo_bench.py --models qwen4,q38,coder --slots 4 --wait 360
+& $p bench\repo_bench.py --models small --slots 1,2,4
+& $p bench\repo_bench.py --models qwen4,q38,coder --slots 4 --wait 360
 & $p bench_report.py --latest
-& $p pool_smoke.py
-& $p workflow_smoke.py
+& $p bench\pool_smoke.py
+& $p bench\workflow_smoke.py
 ```
 
 The optional q38 and coder weights require about 55 GB together. repo_bench.py uses a temporary repository populated from commit bb75418 in this checkout, so retain that Git history. It records per-task outcomes under state/repo-bench/results.jsonl on the next port above the configured server. Avoid concurrent GPU work while testing. pool_smoke.py uses CPU inference and Docker on a separate port. workflow_smoke.py needs a running, idle ComfyUI.
@@ -180,3 +180,16 @@ The optional q38 and coder weights require about 55 GB together. repo_bench.py u
 For measured savings use [paired usage records](docs/AGENTS.md#cloud-usage).
 
 Add model aliases to models before benchmarking additional files. Metrics count reported local usage. To estimate savings supply baseline_cloud_tokens per successful equivalent task in local.json and cumulative measured orchestrator tokens as a number in state/cloud_tokens.json for the same cohort. Missing data stays null. An escalation is a request for intervention, not proof of actual cloud usage.
+
+## Development
+
+Runtime modules sit at the repository root, tests in `tests/`, and benchmarks and smoke tests in `bench/`. `lai.py` holds the MCP tools and the command line. It delegates storage to `store.py`, task execution to `runner.py`, queue admission to `scheduler.py` and agent actions to `agent.py`.
+
+```powershell
+& $p -m pip install -r requirements-dev.txt
+& $p -m unittest
+node --test tests\kilo-plugin.test.mjs
+& $p -m ruff check .
+```
+
+Commits should leave these four checks passing.

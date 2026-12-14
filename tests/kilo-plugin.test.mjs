@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LaiCompaction } from './kilo-compaction.mjs';
+import { LaiCompaction } from '../kilo-compaction.mjs';
 
 const hooks = await LaiCompaction({});
 const transform = hooks['experimental.chat.system.transform'];

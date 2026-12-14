@@ -1,6 +1,9 @@
 """Submit the bundled non-generative preview through the actual queue."""
-import uuid
+import sys
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))  # Import LAI modules when run from bench/.
+
+import uuid
 import lai
 import store
 from engine import comfy, training_busy

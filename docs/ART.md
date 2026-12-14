@@ -14,12 +14,12 @@ $p = ".\.venv\Scripts\python.exe"
 & $p install.py Qwen3.5-4B:Q4_K_M Qwen3.5-4B:mmproj
 & $p install.py Qwen4-35B-A3B:mmproj
 Get-Content Dockerfile.art -Raw | docker build -t lai-art:1 -
-& $p art_smoke.py
-& $p art_smoke.py --model qwen4-vision
-& $p vision_bench.py
+& $p bench\art_smoke.py
+& $p bench\art_smoke.py --model qwen4-vision
+& $p bench\vision_bench.py
 ```
 
-The smoke tests use CPU inference on port 18190, a synthetic image and Docker. They check a color verdict and PNG export. The [vision benchmark](../MODELS.md#vision-checks) runs sequentially on port 18191 and stores reports under `state/vision-bench/`. Run it while LAI is idle to leave enough RAM for the separate server. For a non-generative preview on an idle ComfyUI instance run `& $p workflow_smoke.py`.
+The smoke tests use CPU inference on port 18190, a synthetic image and Docker. They check a color verdict and PNG export. The [vision benchmark](../MODELS.md#vision-checks) runs sequentially on port 18191 and stores reports under `state/vision-bench/`. Run it while LAI is idle to leave enough RAM for the separate server. For a non-generative preview on an idle ComfyUI instance run `& $p bench\workflow_smoke.py`.
 
 ## Register a project
 

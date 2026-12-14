@@ -1,4 +1,8 @@
 """Run independent, validated maintenance tasks against a fixed LAI revision."""
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))  # Import LAI modules when run from bench/.
+
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -16,19 +20,16 @@ REV = 'bb75418'
 CASES = [
     ('compat','register.py','In register.py commands(), use service_tier=flex instead of fast only for Codex compatibility mode. Keep other behavior.',
      """from register import commands
-from pathlib import Path
 def run(c, mode): return list(commands(c,Path('/app'),False,mode))[0]
 assert run('codex',True)[1:3]==['-c','service_tier=flex']
 assert run('codex',False)[1]=='mcp' and run('claude',True)[1]=='mcp'"""),
     ('scope','register.py','Change Claude registration in commands() to project scope for both remove and add. Leave Codex unchanged.',
      """from register import commands
-from pathlib import Path
 a=list(commands('claude', Path('/p'),True))
 assert len(a)==3 and all(c[3:5]==['--scope','project'] for c in a[:2])
 assert '--scope' not in next(commands('codex',Path('/p')))"""),
     ('download','install.py','In install.py increase the curl retry count to 6 and the metadata HTTP timeout to 60 seconds. Keep SHA256 checking.',
      """import install, hashlib
-from pathlib import Path
 from unittest.mock import patch
 with patch('urllib.request.urlopen',side_effect=TimeoutError) as url:
  try: install.metadata('test')

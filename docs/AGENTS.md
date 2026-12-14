@@ -155,7 +155,7 @@ Cloud token values stay unknown unless supplied separately. Local prompt tokens 
 An optional synthetic benchmark runs two signed-in cloud requests through a recent codex.exe supporting --ignore-user-config. It consumes account usage. Run it only when you intend to use cloud inference. Both sessions use fresh temporary working directories with the same instruction. The first gets the broken two-line function inline. For the second, the harness first delegates the same bug to the small CPU agent and runs Docker validation, then sends the verified correction for cloud review. The harness requires an exact match to the reference syntax tree for both final functions. Raw cloud events are processed in memory. Look for synthetic_usage in metrics. The hybrid time includes local startup, validation and cloud review. This narrow comparison excludes project exploration and cloud task planning.
 
 ```powershell
-& $p paired.py --use-cloud
+& $p bench\paired.py --use-cloud
 ```
 
 ### Reading throughput

@@ -142,7 +142,7 @@ def bulk(operation,ids,scope,confirmation=None):
 def standalone():
     jobs=[]
     scripts={'vision_bench.py':'Vision benchmark','repo_bench.py':'Repository benchmark',
-             'bench.py':'Model benchmark','pool_smoke.py':'Pool smoke test','art_smoke.py':'Art smoke test'}
+             'model_bench.py':'Model benchmark','pool_smoke.py':'Pool smoke test','art_smoke.py':'Art smoke test'}
     for proc in psutil.process_iter(['name']):
         if proc.info['name']!='python.exe':
             continue
@@ -153,7 +153,7 @@ def standalone():
             if not args or Path(args[0]).name not in scripts:
                 continue
             script=(Path(proc.cwd())/args[0]).resolve()
-            if script.parent==ROOT:
+            if script.parent==ROOT/'bench':
                 jobs.append(dict(name=scripts[script.name],start=proc.create_time()))
         except (psutil.Error,OSError,ValueError):
             continue

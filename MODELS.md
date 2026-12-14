@@ -34,7 +34,7 @@ On CPU the adapter changed token probabilities for a fixed poetry prompt. The qu
 
 ## Vision checks
 
-One CPU run per model with 24 threads, one 16K slot and an F16 projector. [vision_bench.py](vision_bench.py) tests shape recognition, a 4× crop, a changed quadrant and an identical pair. Throughput includes image processing and short JSON responses. It excludes server startup, agent tools and Docker.
+One CPU run per model with 24 threads, one 16K slot and an F16 projector. [bench/vision_bench.py](bench/vision_bench.py) tests shape recognition, a 4× crop, a changed quadrant and an identical pair. Throughput includes image processing and short JSON responses. It excludes server startup, agent tools and Docker.
 
 | Model ID | Correct | Startup | Four checks | Checks/min |
 |---|---:|---:|---:|---:|

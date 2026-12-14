@@ -10,7 +10,7 @@ import store
 import creative
 import cloud_usage
 import bench_report
-import paired
+from bench import paired
 
 
 class Tests(TestCase):

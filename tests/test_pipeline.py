@@ -15,7 +15,7 @@ import dashboard
 import lai
 import scheduler
 import store
-import vision_detail
+from bench import vision_detail
 
 
 class PipelineTests(TestCase):

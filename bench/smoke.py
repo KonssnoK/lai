@@ -1,6 +1,9 @@
 """Exercise the stdio MCP transport with a real client."""
-import asyncio
 import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))  # Import LAI modules when run from bench/.
+
+import asyncio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 import lai
