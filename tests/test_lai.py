@@ -314,3 +314,79 @@ class RoleTests(TestCase):
             self.assertFalse(engine.role_spec('reviewer')['edits'])
             self.assertTrue(engine.valid_role('Translate files.'))
             self.assertFalse(engine.valid_role(dict(prompt='x',edits='yes')))
+
+
+class TokenAccountingTests(TestCase):
+    def test_account_separates_cached_work(self):
+        from common import account
+        t=dict(tokens=0)
+        account(t,dict(total_tokens=1000,prompt_tokens=950,completion_tokens=50,prompt_tokens_details=dict(cached_tokens=900)))
+        account(t,dict(total_tokens=100,prompt_tokens=90,completion_tokens=10),dict(cache_n=80))
+        self.assertEqual((t['tokens'],t['cached_tokens'],t['new_tokens'],t['generated_tokens']),(1100,980,120,60))
+        summary=lai.summarize(dict(t,id='a'*32,validation=[],seconds=10))
+        self.assertEqual((summary['generated_per_second'],summary['new_tokens_per_second']),(6,12))
+        self.assertNotIn('tokens_per_second',summary)
+
+    def run_steps(self,replies,usage,**cfg):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)),patch.dict(
+                lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')), \
+                patch.dict(lai.CFG,**cfg):
+            lai.demo()
+            uid=lai.submit('demo','fix',context=8192)
+            task=lai.read(lai.folder(uid)/'task.json')
+            sent=[]
+            def infer(messages,limit,*a):
+                sent.append(limit)
+                return json.dumps(next(replies)),dict(usage),{}
+            with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+                try:
+                    agent.execute(task,lai.folder(uid),lai.save)
+                except RuntimeError as error:
+                    return task,str(error),sent
+            return task,None,sent
+
+    def test_cached_prompts_do_not_exhaust_the_budget(self):
+        # Ten steps that each resend a 3000-token prompt, almost all of it cached.
+        usage=dict(total_tokens=3050,prompt_tokens=3000,completion_tokens=50,prompt_tokens_details=dict(cached_tokens=2950))
+        replies=iter([dict(action='read',path='calc.py')]*9+[dict(action='write',path='calc.py',text='def add(a, b):\n    return a + b\n'),
+                      dict(action='finish',summary='done')])
+        task,error,_=self.run_steps(replies,usage,max_tokens=6000,max_steps=20,role_steps={})
+        self.assertIsNone(error)
+        self.assertEqual(task['status'],'passed')
+        self.assertGreater(task['tokens'],6000)
+        self.assertLess(task['new_tokens'],6000)
+
+    def test_budget_and_window_errors_are_distinct(self):
+        usage=dict(total_tokens=3050,prompt_tokens=3000,completion_tokens=50)
+        _,error,_=self.run_steps(iter([dict(action='read',path='calc.py')]*20),usage,max_tokens=7000)
+        self.assertIn('Token budget reached',error)
+        pad='x'*9000
+        _,error,_=self.run_steps(iter([dict(action='read',path='calc.py',note=pad)]*20),dict(total_tokens=5),max_tokens=10**6)
+        self.assertIn('Context window full',error)
+
+    def test_estimate_calibrates_from_server_count(self):
+        session=object.__new__(agent.Session)
+        session.messages=[dict(role='user',content='x'*2968)]
+        session.vision=False
+        session.ratio=1.0
+        self.assertEqual(session.estimate(),3000)
+        session.calibrate(dict(prompt_tokens=1000))
+        self.assertAlmostEqual(session.ratio,1.15/3,3)
+        self.assertAlmostEqual(session.estimate(),1150,0)
+        session.calibrate(dict(prompt_tokens=10))
+        self.assertEqual(session.ratio,.25)
+        session.messages.append(dict(role='user',content=[{'type':'text','text':'img'}]))
+        session.calibrate(dict(prompt_tokens=3000))
+        self.assertEqual(session.ratio,.25)
+        self.assertEqual(session.estimate(),3000*.25+2200)
+
+    def test_submit_warns_about_large_text_inputs(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)):
+            notes=Path(d)/'notes'
+            notes.mkdir()
+            (notes/'small.md').write_text('ok')
+            (notes/'big.md').write_text('word '*20000)
+            with patch.dict(lai.CFG['projects']['demo'],mounts={'notes':{'path':str(notes),'files':['*.md']}}):
+                self.assertNotIn('warnings',lai.result(lai.submit('demo','read',inputs=['@notes/small.md'],context=8192)))
+                warning,=lai.result(lai.submit('demo','read',inputs=['@notes/big.md'],context=8192))['warnings']
+            self.assertIn('over 40%',warning)

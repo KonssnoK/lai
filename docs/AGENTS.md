@@ -116,7 +116,7 @@ The worker waits for GPU inference and the ComfyUI queue to drain. CPU inference
 ## Interpret results
 
 * queued means waiting for a worker, a free slot or another model to drain.
-* running means the task owns a slot. Step limits use the project's role_steps (by alias or role) first, then the role's steps (32 for developer), then max_steps (12 by default). Defaults allow 65536 cumulative tokens and 480 seconds of execution. Model startup is separate. The compact result reports seconds and tokens_per_second including prompt tokens and time spent in tools.
+* running means the task owns a slot. Step limits use the project's role_steps (by alias or role) first, then the role's steps (32 for developer), then max_steps (12 by default). Defaults allow 65536 new tokens (uncached prompt plus generated) and 480 seconds of execution. Model startup is separate. The compact result reports `tokens` (everything sent and generated), `cached_tokens`, `new_tokens` and `generated_tokens`, plus `generated_per_second` and `new_tokens_per_second` over the task's seconds, including time spent in tools. A total-tokens rate is not reported, because it mostly measures cache reuse. `warnings` flags attached text inputs that would take more than 40% of the context.
 * passed means the configured checks succeeded. An optional expected_summary must also match exactly. For coding, inspect the patch and verify the tests cover the requested outcome. A passing compile check alone cannot establish semantic correctness.
 * escalated means intervention is needed. Inspect issues, validation and the relevant local trace before retrying. Repeated failed checks stop the task.
 * cancelled means work stopped. Check local files before removing a retained worktree.

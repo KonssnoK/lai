@@ -79,7 +79,7 @@ function overview(){
   const state=live.prompt_per_second||live.predicted_per_second?'Live':live.active?'Awaiting sample':'Idle';
   $('speed').innerHTML='<div><small>'+state+'</small>'+line('Prompt',rate(live.prompt_per_second))+line('Generation',rate(live.predicted_per_second))+'</div>'+
     chart(speeds,'mint','speedPlot',Math.max(1,...speeds))+'<div><small>Completed · 5 min average</small>'+
-    line('All tokens/s',num(m.throughput.local_tokens_per_second,2))+line('Generated/s',num(m.throughput.generated_per_second,2))+'</div>';
+    line('New tokens/s',num(m.throughput.new_tokens_per_second??m.throughput.local_tokens_per_second,2))+line('Generated/s',num(m.throughput.generated_per_second,2))+'</div>';
 }
 const active=t=>['running','queued'].includes(t.status);
 const duration=t=>sec(t.seconds??(active(t)?(t.now??data.now)-(t.start??t.created):null));
@@ -283,7 +283,7 @@ async function inspect(id,refresh=false){
   $('detail').innerHTML='<div class="line"><strong>'+esc(cap(t.role))+' · '+esc(t.project)+'</strong>'+badge(phase(t))+'</div><small>'+esc(id)+'</small><p class="break">'+esc(t.goal)+'</p><div class="rule"></div>'+
     (t.history?.length?'<details><summary>Earlier messages ('+t.history.length+')</summary>'+t.history.map(m=>'<h3>'+(m.role==='user'?'You':'Model')+'</h3><p class="break">'+esc(m.content)+'</p>').join('')+'</details>':'')+
     (t.missing_history?'<small>Earlier messages unavailable. Start a new chat.</small>':'')+
-    line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':''))+
+    line('Model',t.workflow?esc(t.workflow):model(t.model))+(t.workflow?'':line('Reasoning effort',esc(t.reasoning_effort||'off')))+line(t.status==='queued'?'Waiting':'Execution',esc(t.device||'Pending')+' · '+duration(t))+line('Tokens used',tokenCount(t)+(t.generated_tokens?' · '+num(t.generated_tokens)+' generated':'')+(t.cached_tokens?' · '+num(t.cached_tokens)+' cached':''))+
     (t.mode&&!t.workflow?line('Workspace access',esc(accessNames[t.mode])):'')+
     (t.provider?line('IDE session',esc(t.session))+'<small>Resend failed requests from your IDE.</small>':'')+
     (t.checkpoint_project?line('Handoff saved',esc(t.checkpoint_project)+' · <a href="#memory">Memory</a>'):'')+
@@ -303,7 +303,7 @@ async function inspect(id,refresh=false){
     (t.truncated?'<small>Reply reached the output limit.</small>':'')+
     (t.summary&&t.escalation?'<p>'+esc(t.escalation)+'</p>':'')+
     (t.allocation_reason?line('Device choice',esc(t.allocation_reason)):'')+
-    (t.tokens_per_second?line('Tokens / second',num(t.tokens_per_second,2)):'')+
+    (t.generated_per_second!=null?line('Generated / second',num(t.generated_per_second,2))+line('New tokens / second',num(t.new_tokens_per_second,2)):'')+
     (t.verdict?line('Visual review',(t.verdict.pass?'Pass':'Fail')+' · '+esc(t.verdict.trust||'unverified')+' · self-rated '+num((t.verdict.self_reported_confidence??t.verdict.confidence)*100)+'%')+'<p class="break">'+esc(t.verdict.defects.join(' · '))+'</p>':'')+
     t.validation.map(c=>line(c.png||'Check '+c.check,esc(c.crc||'Exit '+c.exit))).join('')+
     (t.modified.length?'<p class="break">Modified · '+esc(t.modified.join(', '))+'</p>':'');

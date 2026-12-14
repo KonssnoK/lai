@@ -39,3 +39,16 @@ def regular(repo,name):
         if current.is_reserved() or current.is_symlink() or current.is_junction():
             return False
     return True
+
+
+def account(task,usage,timing=None):
+    """Add one model call to a task. new_tokens counts work the model actually did: prompt tokens not served
+    from llama.cpp's cache, plus generated tokens. tokens keeps the full total for older readers."""
+    cached=(usage.get('prompt_tokens_details') or {}).get('cached_tokens')
+    if cached is None:
+        cached=(timing or {}).get('cache_n',0)
+    cached=min(cached or 0,usage.get('prompt_tokens',usage['total_tokens']))
+    task['tokens']=task.get('tokens',0)+usage['total_tokens']
+    task['generated_tokens']=task.get('generated_tokens',0)+usage.get('completion_tokens',0)
+    task['cached_tokens']=task.get('cached_tokens',0)+cached
+    task['new_tokens']=task.get('new_tokens',0)+usage['total_tokens']-cached

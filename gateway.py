@@ -16,6 +16,7 @@ from PIL import Image
 import engine
 import memory
 import store
+from common import account
 from engine import CFG,ROOT
 
 
@@ -292,10 +293,14 @@ def run(task,folder,save):
             if timing:
                 task['timings']=timing
             if usage:
-                task.update(tokens=usage['total_tokens'],generated_tokens=usage['completion_tokens'])
+                # One request per task, so the final usage replaces the live estimate.
+                for key in ('tokens','generated_tokens','cached_tokens','new_tokens'):
+                    task.pop(key,None)
+                account(task,usage,task.get('timings'))
             elif 'predicted_n' in timing:
                 task.update(tokens=sum(timing.get(k,0) for k in ('cache_n','prompt_n','predicted_n')),
-                            generated_tokens=timing['predicted_n'])
+                            generated_tokens=timing['predicted_n'],cached_tokens=timing.get('cache_n',0),
+                            new_tokens=timing.get('prompt_n',0)+timing['predicted_n'])
             if timing and time.monotonic()-last>1:
                 save(dict(task,live=dict(timing,at=time.time())))
                 last=time.monotonic()

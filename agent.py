@@ -5,7 +5,7 @@ import toolbox
 import workspace
 import memory
 from permissions import review
-from common import SECRET, BLOCK, clean, git, matches, safe  # noqa: F401 (re-exported)
+from common import SECRET, BLOCK, account, clean, git, matches, safe  # noqa: F401 (re-exported)
 from sandbox import check
 import tempfile
 import json
@@ -118,6 +118,8 @@ class Session:
         # System prompt, goal, history and brief survive compaction.
         self.preamble=len(messages)
         self.prompt=0
+        self.ratio=1.0
+        self.sent=0
         self.handlers={'list':self.list_files,'recall':self.recall,'search':self.search,'read':self.read,
                        'attach':self.attach,'view':self.attach,'diff':self.diff,'run':self.run_command,'write':self.write,
                        'replace':self.write,'comfy_queue':self.comfy_queue,'check':self.check_or_finish,
@@ -174,8 +176,9 @@ class Session:
         for step in range(steps):
             task['steps']=step+1
             budget=self.project.get('vision_max_tokens',CFG['max_tokens']) if self.vision else CFG['max_tokens']
-            left = budget-task['tokens']
-            self.prompt = sum(len(m['content'].encode())+32 if isinstance(m['content'],str) else 2200 for m in self.messages)
+            # The budget counts new work only: cached prompt tokens cost almost nothing.
+            left = budget-task.get('new_tokens',task['tokens'])
+            self.prompt = self.estimate()
             if self.prompt>=self.window*.5:
                 task['checkpoint_files']=sorted(self.changed)[:20]
                 memory.try_checkpoint(self.folder.parent,task)
@@ -187,14 +190,21 @@ class Session:
                 self.messages[-1]=dict(recent[-1],content=recent[-1]['content']+
                                        '\nEarlier actions compacted. Changed files '+str(sorted(self.changed))[:300])
                 task['compacted']=True
-                self.prompt=sum(len(m['content'].encode())+32 if isinstance(m['content'],str) else 2200 for m in self.messages)
-            limit = min(left-self.prompt,task.get('context',CFG['context'])-self.prompt,2048)
-            if limit < 128:
-                raise RuntimeError('Context or token budget reached')
+                self.prompt=self.estimate()
+            room=task.get('context',CFG['context'])-self.prompt
+            if room < 128:
+                raise RuntimeError(f"Context window full: the prompt needs about {round(self.prompt)} of {task.get('context',CFG['context'])} "
+                                   'tokens. Raise context, attach less or read smaller slices.')
+            # Only the part of the prompt added since the last step is new work.
+            fresh=max(0,self.prompt-self.sent)
+            if left-fresh < 128:
+                raise RuntimeError(f'Token budget reached: {budget} new tokens (uncached prompt plus generated). Raise max_tokens.')
+            limit = min(left-fresh,room,2048)
             raw,usage,timing = infer(self.messages,limit,self.remaining(),task.get('reasoning_effort','off'),
                                      token_progress(task,self.folder,self.save))
-            task['tokens'] += usage['total_tokens']
-            task['generated_tokens']=task.get('generated_tokens',0)+usage.get('completion_tokens',0)
+            account(task,usage,timing)
+            self.calibrate(usage)
+            self.sent=self.prompt
             task['timings'] = timing
             self.remaining()
             raw = clean(raw)
@@ -210,6 +220,23 @@ class Session:
             self.messages.append(dict(role='user',content=result))
             self.save(task)
         raise RuntimeError('Step limit reached')
+
+    def raw_size(self):
+        text=sum(len(m['content'].encode())+32 for m in self.messages if isinstance(m['content'],str))
+        return text,sum(isinstance(m['content'],list) for m in self.messages)
+
+    def estimate(self):
+        """Prompt tokens: UTF-8 bytes scaled by the measured tokens-per-byte ratio, plus a fixed cost per image."""
+        text,frames=self.raw_size()
+        return text*self.ratio+2200*frames
+
+    def calibrate(self,usage):
+        """Learn tokens per byte from the server's own prompt count. Starts at 1, which overestimates text about
+        threefold. Vision prompts keep 1 because image tokens cannot be separated from text."""
+        text,frames=self.raw_size()
+        if self.vision or frames or not usage.get('prompt_tokens') or not text:
+            return
+        self.ratio=min(1.0,max(.25,1.15*usage['prompt_tokens']/text))
 
     def dispatch(self,raw):
         try:

@@ -181,6 +181,11 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
     images=sum(Path(n).suffix.lower() in assets.IMAGE for n in set(inputs)) if CFG['models'][model].get('mmproj') else 0
     context = vision_context(role,images,context,CFG['projects'][project]) if not workflow else 0
     extra={'vision_check':vision_check} if vision_check else {}
+    text=sum(assets.mounted(spec,n).stat().st_size for n in set(inputs) if Path(n).suffix.lower() in assets.TEXT)
+    if context and text/3>.4*context:
+        # About three bytes per token for English and code.
+        extra['warnings']=[f'Attached text inputs hold about {text//3} tokens, over 40% of the {context}-token context. '
+                           'Reads return 3200-character slices, so name the sections the agent needs or raise context.']
     if role!=preset['name']:
         extra['role_hint']=role
     return enqueue(project,goal,preset['name'],model,context,reasoning_effort=reasoning_effort,inputs=inputs,parameters=parameters,
@@ -288,7 +293,9 @@ def summarize(task):
     if task.get('approval'):
         summary['approval']={k:task['approval'][k] for k in ('kind','expires')}
     if task.get('seconds'):
-        summary['tokens_per_second']=round(task.get('tokens',0)/task['seconds'],2)
+        # Cached prompt tokens are nearly free, so a total-tokens rate mostly measures cache reuse.
+        summary['generated_per_second']=round(task.get('generated_tokens',0)/task['seconds'],2)
+        summary['new_tokens_per_second']=round(task.get('new_tokens',task.get('tokens',0))/task['seconds'],2)
     # Older task records can contain full checks, including inline code.
     summary['validation']=[dict(check=i,exit=c['exit']) if 'exit' in c else c
                            for i,c in enumerate(task['validation'],1)]
@@ -420,6 +427,7 @@ def metrics() -> dict:
     throughput=dict(window_seconds=300,finished=len(recent),live=live_rates(rows,now),
                     validated_per_minute=sum(t['status']=='passed' for t in recent)/5,
                     local_tokens_per_second=round(sum(t['tokens'] for t in recent)/300,2),
+                    new_tokens_per_second=round(sum(t.get('new_tokens',t['tokens']) for t in recent)/300,2),
                     generated_per_second=round(sum(t.get('generated_tokens',0) for t in recent)/300,2))
     return dict(hardware=hardware(),code=version.status(server),engine=server,profile=read(store.S/'profile.json','auto'),throughput=throughput,
                 paired_usage=aggregate(store.S),synthetic_usage=aggregate(store.S/'paired'),
@@ -430,6 +438,8 @@ def metrics() -> dict:
                 pass_rate=passed/len(done) if done else None,
                 failure_rate=sum(t['status']=='escalated' for t in done)/len(done) if done else None,
                 local_tokens=sum(t['tokens'] for t in rows),cloud_tokens=cloud,
+                new_tokens=sum(t.get('new_tokens',t['tokens']) for t in rows),
+                cached_tokens=sum(t.get('cached_tokens',0) for t in rows),
                 estimated_saved=baseline*passed-cloud if baseline and cloud is not None else None,
                 latest_timings=max((t for t in done if not t.get('workflow') and t.get('tokens')),
                     key=lambda t:t.get('start',0)+t.get('seconds',0),default={}).get('timings',{}))

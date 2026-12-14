@@ -11,7 +11,7 @@ import memory
 import store
 import toolbox
 from agent import execute, token_progress
-from common import clean
+from common import account, clean
 from engine import CFG, infer
 from store import folder, read, save, write
 
@@ -86,9 +86,8 @@ def answer(t):
                 raise RuntimeError('Tool context exhausted')
             return left
         for _ in range(CFG['tools'].get('max_calls',6)):
-            raw,usage,_=infer(messages,min(2048,available()),remaining(),'off',token_progress(t,path,save))
-            t['tokens']+=usage['total_tokens']
-            t['generated_tokens']=t.get('generated_tokens',0)+usage['completion_tokens']
+            raw,usage,timing=infer(messages,min(2048,available()),remaining(),'off',token_progress(t,path,save))
+            account(t,usage,timing)
             action=json.loads(raw)
             if not isinstance(action,dict) or not isinstance(action.get('action'),str):
                 raise ValueError('Expected a JSON tool action')
@@ -107,7 +106,8 @@ def answer(t):
                                 token_progress(t,path,save),plain=True,preview=preview)
     finally:
         (path/'partial.json').unlink(missing_ok=True)
-    t.update(tokens=t['tokens']+usage['total_tokens'],generated_tokens=t.get('generated_tokens',0)+usage['completion_tokens'],timings=timing)
+    account(t,usage,timing)
+    t['timings']=timing
     if (path/'cancel').exists():
         raise InterruptedError()
     if not text or not text.strip():
@@ -146,8 +146,8 @@ def compare(t):
         content+=[dict(type='text',text=caption),frame]
     messages=[dict(role='system',content=COMPARE_SYSTEM),dict(role='user',content=content)]
     raw,usage,timing=infer(messages,512,remaining(),t.get('reasoning_effort','off'),token_progress(t,path,save))
-    t.update(tokens=t['tokens']+usage['total_tokens'],generated_tokens=t.get('generated_tokens',0)+usage['completion_tokens'],
-             timings=timing,steps=1)
+    account(t,usage,timing)
+    t.update(timings=timing,steps=1)
     try:
         verdict=assets.verdict(json.loads(raw))
     except (ValueError,TypeError) as error:
@@ -179,7 +179,7 @@ def run(t):
     except Exception as error:
         snapshot=read(folder(t['id'])/'task.json',{})
         if snapshot.get('tokens',0)>t['tokens']:
-            t.update(tokens=snapshot['tokens'],generated_tokens=snapshot.get('generated_tokens',0))
+            t.update({k:snapshot[k] for k in ('tokens','generated_tokens','cached_tokens','new_tokens') if k in snapshot})
         fail(t,error)
     t['seconds']=round(time.time()-t['start'],3)
     memory.try_checkpoint(store.S,t)

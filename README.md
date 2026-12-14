@@ -153,7 +153,7 @@ Example local.json for four 16K agents or one 64K agent
 }
 ```
 
-The pool is allocated at server startup. Context reservations change without reloading weights. max_context limits individual requests and max_tokens limits cumulative usage across iterations. The agent budgets conservatively using UTF-8 bytes before inference. A long prompt can hit this estimate before the token window fills. Use a recent llama.cpp build with --kv-unified-per-slot. The moe setting keeps routed experts on CPU. Set cpu_layers to offload only a subset to CPU and layers to limit GPU layers. An idle server releases weights after five minutes.
+The pool is allocated at server startup. Context reservations change without reloading weights. max_context limits individual requests. max_tokens limits the new work a task does across iterations: prompt tokens not served from llama.cpp's cache, plus generated tokens. Resent history that hits the cache does not count. The agent starts by estimating one token per UTF-8 byte. After each step it calibrates from the server's own prompt count, so text-heavy tasks can use more of the window. Vision tasks keep the conservative estimate. Errors say whether the context window or the token budget ran out. Use a recent llama.cpp build with --kv-unified-per-slot. The moe setting keeps routed experts on CPU. Set cpu_layers to offload only a subset to CPU and layers to limit GPU layers. An idle server releases weights after five minutes.
 
 ## Trust boundaries
 
