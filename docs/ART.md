@@ -13,7 +13,7 @@ $p = ".\.venv\Scripts\python.exe"
 & $p -m pip install -r requirements.txt
 & $p install.py Qwen3.5-4B:Q4_K_M Qwen3.5-4B:mmproj
 & $p install.py Qwen4-35B-A3B:mmproj
-Get-Content Dockerfile.art -Raw | docker build -t lai-art:1 -
+Get-Content Dockerfile.art -Raw | docker build -t lai-art:2 -
 & $p bench\art_smoke.py
 & $p bench\art_smoke.py --model qwen4-vision
 & $p bench\vision_bench.py
@@ -38,7 +38,7 @@ Merge this example into ignored `local.json`. Adjust repository, input and train
         "art": {"path": "../studio/art/out", "files": ["approved/*.png", "notes/*.md"]}
       },
       "output_dir": "state/exports/studio",
-      "image": "lai-art:1",
+      "image": "lai-art:2",
       "export_png": true,
       "commands": {"pipeline": ["python", "tools/lai_job.py"]},
       "checks": [["python", "-m", "compileall", "-q", "."]]

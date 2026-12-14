@@ -23,7 +23,7 @@ Project examples below are fragments for the project's entry in ignored `local.j
 
 Check `options().project_limits`. Defaults are 32 inputs, 8 outputs, 64 MiB in each direction and 6 views. Each limit accepts integers 1–1024. The per-image caps remain 32 MiB for mounted inputs and 64 MiB for outputs. Allow disk space for intermediate copies. Docker export uses temporary storage and spools the archive to disk. LAI accepts flat PNGs and an optional render plan. Individual commands and the final task output are both bounded.
 
-Each code mount snapshots matching Python files under `/code/<alias>` read-only and adds that directory to PYTHONPATH. Trust and review these modules. Avoid mounting repositories with secrets. Use exact filenames for narrow access. Scripts can import the modules and use their functions on approved inputs. Python isolated mode ignores PYTHONPATH.
+Each code mount snapshots the files matching its patterns under `/code/<alias>` read-only and adds that directory to PYTHONPATH. Data files such as style presets can sit beside the modules, so a module that resolves `Path(__file__).parents[1]/"styles"` finds a mount aliased `styles`. Trust and review these modules. Avoid mounting repositories with secrets. Use exact filenames for narrow access. Scripts can import the modules and use their functions on approved inputs. Python isolated mode ignores PYTHONPATH.
 
 Vision steps keep a rolling set of up to six images, releasing older frames under context pressure. Under the same pressure, earlier text turns are compacted while the retained image frames stay. Without an explicit `context`, a vision task's context grows to fit two views per image input, up to six frames and the configured maximum. Use adjacent views for comparisons.
 
@@ -69,7 +69,7 @@ By default every Docker command runs with `--network=none`. For a project whose 
 {"network": {"comfyui": true}, "command_timeout": 900}
 ```
 
-Each command run then gets its own internal Docker network. The only other member is a proxy container started from `comfy_proxy.py` on the stock Python image. The job reaches ComfyUI at `COMFYUI_URL` (`http://comfyui:8188`). The internal network has no route to the host, other services or the internet. The proxy forwards only these calls to `host.docker.internal:8188`:
+Each command run then gets its own internal Docker network. The only other member is a proxy container started from `comfy_proxy.py` on the stock Python image. The job reaches ComfyUI at `COMFYUI_URL` (`http://comfyui:8188`), also set as `COMFY_URL`. The internal network has no route to the host, other services or the internet. The proxy forwards only these calls to `host.docker.internal:8188`:
 
 | Method | Paths (also under `/api/`) |
 |---|---|

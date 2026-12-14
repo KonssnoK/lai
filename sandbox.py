@@ -78,9 +78,9 @@ def check(folder,root,files,project,remaining):
             raise ValueError('Invalid code mount')
         code=Path(tempfile.mkdtemp(dir=folder,prefix='code-'+alias+'-'))
         size=0
-        for file in src.rglob('*.py'):
+        for file in src.rglob('*'):
             name=file.relative_to(src).as_posix()
-            if matches(name,spec['files']) and regular(src,name):
+            if file.is_file() and matches(name,spec['files']) and regular(src,name):
                 size+=file.stat().st_size
                 if size>assets.LIMIT:
                     raise ValueError('Code mount exceeds 64 MiB')
@@ -113,7 +113,7 @@ def check(folder,root,files,project,remaining):
             with comfy_network(container) if networked else nullcontext() as net:
                 if net:
                     args[args.index('--network=none')]='--network='+net
-                    args[2:2]=['--env','COMFYUI_URL=http://comfyui:8188']
+                    args[2:2]=['--env','COMFYUI_URL=http://comfyui:8188','--env','COMFY_URL=http://comfyui:8188']
                 with tempfile.TemporaryFile() as archive, sp.Popen(args,stdout=sp.PIPE,stderr=sp.PIPE if export else sp.STDOUT) as proc:
                     buf = bytearray()
                     def collect():
