@@ -16,7 +16,7 @@ from agent import git, matches, safe
 from common import SECRET, task_clock
 from engine import CFG, HTTP, project_root
 from permissions import review
-from sandbox import check, network_mode
+from sandbox import check, live_binds, network_mode
 
 MAX_ARGS=32
 MAX_FILES=16
@@ -98,8 +98,10 @@ def execute(task,folder,save):
         files.add(rel)
     commands=[project['commands'][s]+(task.get('args') or [] if i==0 else []) for i,s in enumerate(steps)]
     review(task,folder,save,remaining,'docker',dict(image=project['image'],commands=commands,network=network_mode(project) or False,
-           script=steps,files=sorted(task.get('files') or {}),code_mounts=project.get('code_mounts',{})),
+           script=steps,files=sorted(task.get('files') or {}),code_mounts=project.get('code_mounts',{}),
+           live_mounts={a:m['path'] for a,m in (project.get('live_mounts') or {}).items()}),
            project.get('permissions',{}).get('docker','ask'))
+    live_binds(project)  # fail early on a bad live_mounts entry
     caps=assets.limits(project)
     images,results,queued,validation=[],{},[],[]
     out,step_images=None,[]
@@ -112,7 +114,8 @@ def execute(task,folder,save):
                 shutil.copyfile(p,shelf/p.name)
             if out.get('result'):
                 shutil.copyfile(folder/out['result'],shelf/'result.json')
-        out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda:max(1,limit),cancel=remaining)[0]
+        out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda:max(1,limit),cancel=remaining,
+                  live=True)[0]
         validation.append(dict(check=i+1,step=name,exit=out['exit']))
         queued+=out.get('prompts',[])
         step_images=[folder/n for n in out.get('images',[])]

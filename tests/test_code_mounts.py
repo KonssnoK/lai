@@ -52,3 +52,22 @@ class CodeMountTests(TestCase):
         self.assertIn('PYTHONPATH=/code/rules:/code/styles',args)
         self.assertIn('COMFY_URL=http://comfyui:8188',args)
         self.assertIn('--network=lai-task-net',args)
+
+
+class LiveMountTests(TestCase):
+    def run_check(self,project,live):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)/'task'
+            folder.mkdir()
+            with patch.object(sandbox.sp,'Popen',FakeProc):
+                sandbox.check(folder,Path(tmp),[],project,lambda:60,live=live)
+        return [a for a in FakeProc.args if '/live/' in a]
+
+    def test_bound_read_only_for_script_jobs_only(self):
+        with tempfile.TemporaryDirectory() as art:
+            project={'checks':[['python','-c','pass']],'image':'img','live_mounts':{'art':{'path':art}}}
+            self.assertEqual(self.run_check(project,True),[f'type=bind,src={Path(art).resolve()},dst=/live/art,readonly'])
+            self.assertEqual(self.run_check(project,False),[])
+            for bad in ({'Bad':{'path':art}},{'art':{'path':art+'/missing'}},{'art':'x'}):
+                with self.assertRaises(ValueError):
+                    sandbox.live_binds({'live_mounts':bad})

@@ -90,6 +90,8 @@ Options:
 * `files`: up to 16 small text files (64 KiB each, 256 KiB in total) written into this job's copy of the repo at the given relative paths. A data round then needs no commit. `result` lists `file_names` only.
 * `then`: up to three more registered commands run in order after the first, for example `["gate", "sheet"]`. Each later step sees every earlier step's PNGs and `result.json` read-only under `/inputs/steps/<n>/`, with n counting from 0. The chain stops at the first non-zero exit. `script_result` then maps each step name to its result.
 
+A project can also give script jobs live read-only folders: `"live_mounts": {"art": {"path": "D:/art/out"}}` binds the folder at `/live/art`. Nothing is copied, so size does not matter and files added during the job are visible. Jobs still write only to `/output`. Agent tasks and their checks never get live mounts. Grant one only for folders without secrets, because a networked job can send what it reads to ComfyUI.
+
 When a job queued prompts through the proxy, `result` also reports `comfy`: the prompts queued and finished, the `gpu_seconds` they ran and the `queue_seconds` they waited, from ComfyUI's history.
 
 Use it for plain loops, such as a backlog that queues one render whenever ComfyUI's queue is empty. The script itself decides when to yield, for example by reading `/queue` through the proxy. LAI does not preempt anything for it. Priority orders the queue only, and a running job never gives up its slot. Exit before `script_timeout`, for example when the backlog is empty or after a fixed time, and resubmit to continue. A worker restart waits for running script jobs too. A job cut off by a worker stop is queued once more automatically.

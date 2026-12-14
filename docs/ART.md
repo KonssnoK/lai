@@ -49,7 +49,7 @@ Merge this example into ignored `local.json`. Adjust repository, input and train
 
 Root paths can be checkout-relative or absolute like `D:/projects/studio`. Match slash-separated relative names with case-sensitive Python fnmatch. A single star crosses directories. `tools/*.py` matches both `tools/a.py` and `tools/render/a.py`. The extra slash in `tools/**/*.py` requires at least one nested directory. A mount has its own root. Never authorize a parent containing private material. All project agents can attach any matching file by name.
 
-Use `@art/approved/run/a.png` in a task. The agent can attach additional known names and read mounted text. Inputs are copied into private task state and exposed read-only at `/inputs/@art/approved/run/a.png` in Docker. No live directory bind is granted. Default limits are 32 inputs and 64 MiB of snapshots. See [batch configuration, pipelines and review](PIPELINES.md). Keep files unchanged during a batch. Shared briefs and input lists save client repetition. Every task still reads and processes its own data.
+Use `@art/approved/run/a.png` in a task. The agent can attach additional known names and read mounted text. Inputs are copied into private task state and exposed read-only at `/inputs/@art/approved/run/a.png` in Docker. No live directory bind is granted to agent tasks. Script jobs can opt in to one, see [live mounts](PIPELINES.md#script-jobs). Default limits are 32 inputs and 64 MiB of snapshots. See [batch configuration, pipelines and review](PIPELINES.md). Keep files unchanged during a batch. Shared briefs and input lists save client repetition. Every task still reads and processes its own data.
 
 ## Review a photo or compare images
 
