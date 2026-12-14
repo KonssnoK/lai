@@ -428,6 +428,8 @@ function navigate(){
   for(const key of Object.keys(pageNames))$(key).hidden=key!==page;
   for(const a of document.querySelectorAll('nav a'))a.classList.toggle('selected',a.hash.split('/')[0]==='#'+page);
   $('title').textContent=cap(page);$('subtitle').textContent=pageNames[page];
+  // Page ids double as hash routes, so the browser jumps to the section and hides the header. Start each page at the top.
+  window.scrollTo(0,0);
   if(page==='settings'&&data)renderSettings();
   if(page==='benchmarks')benchTime=0;
   render().catch(error=>toast(error.message));
