@@ -153,3 +153,23 @@ class PipelineTests(TestCase):
         row=dict(case='fleck',correct=True,confidence=.99)
         self.assertTrue(vision_detail.calibration([row])['fleck']['high']['manual_review'])
         self.assertFalse(vision_detail.calibration([row]*100)['fleck']['high']['manual_review'])
+
+    def test_install_patterns_and_expiry(self):
+        self.spec['install']={'patterns':{'sheet*.png':'images/characters/','*.png':'images/other/'},'approval_minutes':60}
+        self.request('install')
+        task=lai.read(self.folder/'task.json')
+        self.assertEqual([f['path'] for f in task['approval']['details']['files']],['images/characters/sheet.png'])
+        self.assertGreater(task['approval']['expires']-time.time(),3500)
+        task.pop('approval')
+        lai.save(task)
+        self.spec['install']={'paths':{'sheet.png':'images/exact.png'},'patterns':{'*.png':'images/other/'}}
+        self.request('install')
+        task=lai.read(self.folder/'task.json')
+        self.assertEqual(task['approval']['details']['files'][0]['path'],'images/exact.png')
+        task.pop('approval')
+        lai.save(task)
+        for bad in ({'patterns':{'*.png':'images/no-slash'}},{'patterns':{'*.png':'../up/'}},
+                    {'paths':{'sheet.png':'a.png'},'approval_minutes':0}):
+            self.spec['install']=bad
+            with self.assertRaises(ValueError):
+                self.request('install')

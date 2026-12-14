@@ -63,18 +63,20 @@ To request rendering from offline Docker, write the array to `/output/render.jso
 
 Open a passed task's details and choose **Request pick** beside a sheet, or call `request_delivery(task_id, kind="pick", index=0)` with its zero-based artifact index, including any patch. The owner has 24 hours to download and inspect the sheet and record a choice in Tools. Read the resulting `picks` in `result`. The selection, sheet path, hash and timestamp remain in task state. The architect maintains the project approval registry and picks log separately. LAI's pick action never writes APPROVED.md.
 
-To enable **Review install**, declare exact source names and relative destination paths. Unmapped outputs are skipped. Example placeholders require local replacement.
+To enable **Review install**, map output names to relative destinations. `paths` maps exact names to files. `patterns` maps glob patterns to folders ending in `/`, and the file keeps its name. An exact path takes precedence over a pattern, and the first matching pattern wins. Unmapped outputs are skipped. The approval lists every resolved destination. Example placeholders require local replacement.
 
 ```json
 {
   "install":{
     "paths":{"hero.png":"game/images/hero.png"},
+    "patterns":{"face_*.png":"game/images/characters/hero/"},
+    "approval_minutes":60,
     "post_commands":[["C:/approved/python.exe","-I","tools/generate.py"],["C:/approved/engine.exe",".","lint"]]
   }
 }
 ```
 
-The owner can also receive `request_delivery(task_id, kind="install")`. Inspect the file list, replacement hashes and commands in Tools. This decision expires in five minutes. Installation rechecks the plan and hashes. Only mapped PNGs are copied. Files are replaced individually. Failure can leave partial changes. Check `reviews[].installed` and `exits`. Fixed post-commands run sequentially on the host in the project root with a 180-second timeout each and your full account privileges. Trust the executable, scripts, imported modules and checkout before approving. Omit post_commands when unnecessary. A pick is independent of permission to install.
+The owner can also receive `request_delivery(task_id, kind="install")`. Inspect the file list, replacement hashes and commands in Tools. This decision expires after `approval_minutes` (default 5, at most 1440). Installation rechecks the plan and hashes. Only mapped PNGs are copied. Files are replaced individually. Failure can leave partial changes. Check `reviews[].installed` and `exits`. Fixed post-commands run sequentially on the host in the project root with a 180-second timeout each and your full account privileges. Trust the executable, scripts, imported modules and checkout before approving. Omit post_commands when unnecessary. A pick is independent of permission to install.
 
 ## Measuring visual review
 

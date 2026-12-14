@@ -1,4 +1,5 @@
 """Human-only decisions for completed jobs, independent of inference slots."""
+import fnmatch
 import hashlib
 from pathlib import Path
 import re
@@ -32,6 +33,29 @@ def png(task,folder,index):
     return path,info
 
 
+def install_target(spec,name):
+    """Exact paths win. Otherwise the first matching pattern places the file in its destination folder."""
+    exact=spec.get('paths',{})
+    if name in exact:
+        return exact[name]
+    patterns=spec.get('patterns',{})
+    if not isinstance(patterns,dict):
+        raise ValueError('install.patterns must map name patterns to folders')
+    for pattern,dest in patterns.items():
+        if not isinstance(pattern,str) or not isinstance(dest,str) or not dest.endswith('/'):
+            raise ValueError('Install pattern destinations must be folders ending with /')
+        if fnmatch.fnmatchcase(name,pattern):
+            return dest+name
+    return None
+
+
+def approval_seconds(project):
+    minutes=project.get('install',{}).get('approval_minutes',5)
+    if type(minutes) is not int or not 1<=minutes<=1440:
+        raise ValueError('install.approval_minutes must be 1 to 1440')
+    return minutes*60
+
+
 def install_plan(task,folder):
     project=CFG['projects'][task['project']]
     spec=project.get('install',{})
@@ -42,7 +66,7 @@ def install_plan(task,folder):
         name=info['name']
         if not name.endswith('.png'):
             continue
-        target=spec.get('paths',{}).get(name)
+        target=install_target(spec,name)
         if target is None:
             continue
         assets.relative(target)
@@ -82,9 +106,10 @@ def request(uid,kind,index=0):
             details=dict(sheet=str(path),index=index,sha256=info['sha256'])
         elif kind=='install':
             details=install_plan(task,folder)
+            approval_seconds(CFG['projects'][task['project']])
         else:
             raise ValueError('Expected pick or install')
-        task['approval']=dict(id=uuid.uuid4().hex,kind=kind,details=details,expires=time.time()+(86400 if kind=='pick' else 300))
+        task['approval']=dict(id=uuid.uuid4().hex,kind=kind,details=details,expires=time.time()+(86400 if kind=='pick' else approval_seconds(CFG['projects'][task['project']])))
         store.save(task)
         return 'Awaiting dashboard '+kind
 
