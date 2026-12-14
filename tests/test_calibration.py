@@ -132,3 +132,44 @@ class VisionBudgetTests(TestCase):
             agent.execute(task,lai.folder(uid),lai.save)
         self.assertEqual(task['status'],'passed')
         self.assertTrue(task['compacted'])
+
+    def test_difference_view(self):
+        Image.new('RGB',(64,64),(200,0,0)).save(self.art/'b.png')
+        im=Image.new('RGB',(64,64),(200,0,0))
+        im.paste((0,0,0),(40,10,44,30))
+        im.save(self.art/'c.png')
+        same,stats=assets.difference(self.art/'a.png',self.art/'b.png')
+        self.assertEqual((stats['changed_fraction'],stats['changed_box']),(0,None))
+        _,stats=assets.difference(self.art/'a.png',self.art/'c.png',[32,0,64,64],2,8)
+        self.assertEqual(stats['changed_box'],[8,10,12,30])
+        self.assertAlmostEqual(stats['changed_fraction'],80/(32*64),5)
+        Image.new('RGB',(32,32)).save(self.art/'small.png')
+        with self.assertRaisesRegex(ValueError,'differ in size'):
+            assets.difference(self.art/'a.png',self.art/'small.png')
+        uid=lai.compare('demo','Same?',[dict(diff=['@art/a.png','@art/c.png'],gain=8),dict(path='@art/a.png')],model='qwen4-vision')
+        task=lai.read(lai.folder(uid)/'task.json')
+        task.update(status='running',start=time.time())
+        seen=[]
+        def infer(messages,*args):
+            seen.append(messages)
+            return json.dumps({'pass':False,'defects':['dark bar'],'confidence':.7}),dict(total_tokens=9,completion_tokens=3),{}
+        with patch.object(runner,'infer',infer):
+            lai.run(task)
+        self.assertIn('changed_box',seen[0][1]['content'][1]['text'])
+        with self.assertRaises(ValueError):
+            lai.compare('demo','Same?',[dict(diff=['@art/a.png'])],model='qwen4-vision')
+
+    def test_agent_diff_action(self):
+        uid=lai.submit('demo','Compare',role='reviewer',model='qwen4-vision',inputs=['@art/a.png','@art/b.png'])
+        task=lai.read(lai.folder(uid)/'task.json')
+        task.update(status='running',start=time.time())
+        replies=iter([dict(action='diff',a='@art/a.png',b='@art/b.png',scale=2),
+                      dict(action='finish',summary='same',verdict={'pass':True,'defects':[],'confidence':.9})])
+        seen=[]
+        def infer(messages,*a):
+            seen.append(list(messages))
+            return json.dumps(next(replies)),dict(total_tokens=5),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertEqual(task['status'],'passed')
+        self.assertIn('Difference',seen[-1][-1]['content'][0]['text'])

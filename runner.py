@@ -134,9 +134,15 @@ def compare(t):
         return end-time.monotonic()
     content=[dict(type='text',text=t['goal'])]
     for i,v in enumerate(t['compare'],1):
-        image=assets.attach(project,path,v['path'])
-        content+=[dict(type='text',text=f"View {i}: {v['path']} box={v.get('box')} scale={v.get('scale',1)}"),
-                  assets.view(image,v.get('box'),v.get('scale',1))]
+        if v.get('diff'):
+            a,b=(assets.attach(project,path,n) for n in v['diff'])
+            frame,stats=assets.difference(a,b,v.get('box'),v.get('scale',1),v.get('gain',4))
+            caption=(f"View {i}: difference |{v['diff'][0]} - {v['diff'][1]}| amplified, black means identical. "
+                     f"box={v.get('box')} measured={json.dumps(stats)}")
+        else:
+            frame=assets.view(assets.attach(project,path,v['path']),v.get('box'),v.get('scale',1))
+            caption=f"View {i}: {v['path']} box={v.get('box')} scale={v.get('scale',1)}"
+        content+=[dict(type='text',text=caption),frame]
     messages=[dict(role='system',content=COMPARE_SYSTEM),dict(role='user',content=content)]
     raw,usage,timing=infer(messages,512,remaining(),t.get('reasoning_effort','off'),token_progress(t,path,save))
     t.update(tokens=t['tokens']+usage['total_tokens'],generated_tokens=t.get('generated_tokens',0)+usage['completion_tokens'],

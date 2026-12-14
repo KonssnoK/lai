@@ -221,7 +221,9 @@ def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off
 def compare(project:str,question:str,views:list[dict],model:str='',vision_check:str|None=None,
             reasoning_effort:str='off',priority:int=0) -> str:
     """Single-shot visual check: every view in one prompt, one JSON verdict, no agent loop or steps.
-    views: up to 6 of {"path":"@alias/file.png","box":[left,top,right,bottom],"scale":1-4}. Use result to read the verdict."""
+    views: up to 6 of {"path":"@alias/file.png","box":[left,top,right,bottom],"scale":1-4}, or
+    {"diff":["@alias/a.png","@alias/b.png"],"box":...,"scale":...,"gain":1-16} for |a-b| amplified with measurements.
+    Use result to read the verdict."""
     refresh_settings()
     model=model or next((m for m in CFG['models'] if m==CFG['default_model'] and CFG['models'][m].get('mmproj')),
                         next((m for m in CFG['models'] if CFG['models'][m].get('mmproj')),''))
@@ -239,19 +241,26 @@ def compare(project:str,question:str,views:list[dict],model:str='',vision_check:
         raise ValueError(f"Give 1 to {min(6,caps['views'])} views")
     clean_views=[]
     for v in views:
-        if not isinstance(v,dict) or set(v)-{'path','box','scale'} or not isinstance(v.get('path'),str):
-            raise ValueError('Each view needs path and optional box and scale')
+        pair=v.get('diff') if isinstance(v,dict) else None
+        if not isinstance(v,dict) or set(v)-{'path','diff','box','scale','gain'} or ('path' in v)==('diff' in v) or (
+                pair is None and not isinstance(v.get('path'),str)) or (pair is not None and (
+                not isinstance(pair,list) or len(pair)!=2 or not all(isinstance(n,str) for n in pair))):
+            raise ValueError('Each view needs path, or diff with two paths, and optional box, scale and gain')
+        gain=v.get('gain',4)
+        if type(gain) is not int or not 1<=gain<=16:
+            raise ValueError('gain must be 1 to 16')
         box,scale=v.get('box'),v.get('scale',1)
         if box is not None and (not isinstance(box,list) or len(box)!=4 or not all(type(n) is int and n>=0 for n in box)):
             raise ValueError('box must be four non-negative integers')
         if type(scale) is not int or not 1<=scale<=4:
             raise ValueError('scale must be 1 to 4')
-        if Path(assets.mounted(spec,v['path'])).suffix.lower() not in assets.IMAGE:
+        names=pair or [v['path']]
+        if any(Path(assets.mounted(spec,n)).suffix.lower() not in assets.IMAGE for n in names):
             raise ValueError('Views must be images')
-        clean_views.append(dict(path=v['path'],box=box,scale=scale))
+        clean_views.append(dict(diff=pair,box=box,scale=scale,gain=gain) if pair else dict(path=v['path'],box=box,scale=scale))
     context=context_for('reviewer',min(CFG['max_context'],max(4096,-(-(2048*len(views)+3072)//1024)*1024)))
     return enqueue(project,question,'reviewer',model,context,reasoning_effort=reasoning_effort,workflow=None,
-                   compare=clean_views,mode='read_only',priority=priority,inputs=sorted({v['path'] for v in clean_views}),
+                   compare=clean_views,mode='read_only',priority=priority,inputs=sorted({n for v in clean_views for n in v.get('diff') or [v['path']]}),
                    **({'vision_check':vision_check} if vision_check else {}))
 
 

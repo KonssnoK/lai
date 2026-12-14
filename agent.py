@@ -118,7 +118,7 @@ class Session:
         self.preamble=len(messages)
         self.prompt=0
         self.handlers={'list':self.list_files,'recall':self.recall,'search':self.search,'read':self.read,
-                       'attach':self.attach,'view':self.attach,'run':self.run_command,'write':self.write,
+                       'attach':self.attach,'view':self.attach,'diff':self.diff,'run':self.run_command,'write':self.write,
                        'replace':self.write,'comfy_queue':self.comfy_queue,'check':self.check_or_finish,
                        'finish':self.check_or_finish}
 
@@ -128,8 +128,9 @@ class Session:
         if project.get('mounts'):
             tools+=', attach(path) for @alias/file at /inputs/@alias/file in Docker. Aliases: '+', '.join(project['mounts'])
         if self.vision:
-            tools+=(', view(path,box=[left,top,right,bottom],scale=1) optional crop. After viewing, finish with summary and '
-                    'verdict object containing pass boolean, defects array of strings and confidence number 0 to 1')
+            tools+=(', view(path,box=[left,top,right,bottom],scale=1) optional crop, diff(a,b,box,scale,gain=4) shows |a-b| '
+                    'amplified with measured changed pixels (use it for small shape or position changes). After viewing, finish '
+                    'with summary and verdict object containing pass boolean, defects array of strings and confidence number 0 to 1')
         if self.writable:
             tools += ', write(path,text) replacing entire file, replace(path,old,text) replacing one unique substring'
         if self.commands:
@@ -267,19 +268,39 @@ class Session:
         return 'Attached '+name
 
     def view(self,name,path,action):
+        image=assets.view(path,action.get('box'),action.get('scale',1))
+        return self.add_frame('Review '+name,image,[name])
+
+    def add_frame(self,caption,image,names):
         if len(self.viewed)>=self.caps['views']:
             raise RuntimeError('Image limit reached')
-        image=assets.view(path,action.get('box'),action.get('scale',1))
         frames=[m for m in self.messages if isinstance(m['content'],list)]
         while frames and (len(frames)>=6 or self.prompt+2600>self.task.get('context',CFG['context'])):
             frame=frames.pop(0)
             frame['content']=frame['content'][0]['text']+' (earlier view released)'
             self.prompt+=len(frame['content'].encode())+32-2200
-        self.messages.append(dict(role='user',content=[{'type':'text','text':'Review '+name},image]))
-        self.viewed.append(name)
-        self.log({'view':name})
+        self.messages.append(dict(role='user',content=[{'type':'text','text':caption},image]))
+        self.viewed.extend(names)
+        self.log({'view':names})
         self.save(self.task)
         return SILENT
+
+    def image_path(self,name):
+        if name in self.images:
+            return self.images[name]
+        if name not in self.attached:
+            self.attached[name]=assets.attach(self.project,self.folder,name)
+            self.checks=None
+        return self.attached[name]
+
+    def diff(self,kind,action,name,value):
+        a,b=action.get('a'),action.get('b')
+        if not self.vision or not all(isinstance(n,str) and (n.startswith('@') or n in self.images) for n in (a,b)):
+            return DENIED
+        image,stats=assets.difference(self.image_path(a),self.image_path(b),action.get('box'),action.get('scale',1),
+                                      action.get('gain',4))
+        return self.add_frame(f'Difference |{a} - {b}| amplified. Black means identical. Measured: {json.dumps(stats)}',
+                              image,[a,b])
 
     def run_command(self,kind,action,name,value):
         if action.get('name') not in self.commands:

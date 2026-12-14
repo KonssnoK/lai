@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import tarfile
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 from common import SECRET, BLOCK
 from engine import project_root
@@ -94,6 +94,38 @@ def image_bytes(path,box=None,scale=1,alpha=False):
 def view(path,box=None,scale=1):
     data=base64.b64encode(image_bytes(path,box,scale)).decode('ascii')
     return {'type':'image_url','image_url':{'url':'data:image/png;base64,'+data}}
+
+
+def difference(path_a,path_b,box=None,scale=1,gain=4,threshold=16):
+    """Render |a-b| amplified, plus measurements, so a reviewer inspects the change rather than two similar images."""
+    if type(gain) is not int or not 1<=gain<=16:
+        raise ValueError('Gain must be 1 to 16')
+    frames=[]
+    for path in (path_a,path_b):
+        with Image.open(io.BytesIO(image_bytes(path,box,1))) as im:
+            frames.append(im.convert('RGB'))
+    a,b=frames
+    if a.size!=b.size:
+        raise ValueError(f'Images differ in size: {a.size} and {b.size}. Crop both to the same box.')
+    delta=ImageChops.difference(a,b)
+    peak=delta.convert('L').point(lambda v:255 if v>threshold else 0)
+    histogram=peak.histogram()
+    changed=histogram[255]/(a.width*a.height)
+    bbox=peak.getbbox()
+    stats=dict(size=list(a.size),mean_abs_difference=round(sum(ImageStat.Stat(delta).mean)/3,3),
+               changed_fraction=round(changed,5),changed_box=list(bbox) if bbox else None,threshold=threshold,gain=gain)
+    if box:
+        stats['offset']=box[:2]
+    image=delta.point(lambda v:min(255,v*gain))
+    w,h=a.width*scale,a.height*scale
+    if w*h>8000000 or max(w,h)>8192:
+        raise ValueError('Use a smaller crop')
+    if scale!=1:
+        image=image.resize((w,h),Image.Resampling.NEAREST)
+    buf=io.BytesIO()
+    image.save(buf,'PNG')
+    frame={'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(buf.getvalue()).decode('ascii')}}
+    return frame,stats
 
 
 def verdict(obj):
