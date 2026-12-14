@@ -95,6 +95,7 @@ class VisionStepTests(TestCase):
         report={e['file']:e['pass'] for e in task['script_result']['vision']['images']}
         self.assertEqual(report,{'a.png':True,'b.png':False})  # the mask was skipped
         self.assertEqual({e['file'] for e in calls[2]['images']},{'a.png','b.png'})  # sheet saw the vision result
+        self.assertEqual(calls[2]['finalists'],['a.png'])  # passed vision (no gate in this chain)
         job=lai.read(lai.folder(task['vision_task'])/'task.json')
         self.assertEqual(job['vision_items'][0]['views'][0]['label'],'reference /live/art/ref.png')
 
@@ -132,3 +133,36 @@ class VisionBatchTests(VisionStepTests):
         self.assertIn('Queue full',task['issues'][0])
         self.assertEqual(task['image_names'],{'output-0.png':'a.png'})
         publish.assert_called_once()
+
+
+class ReviewLoopTests(VisionStepTests):
+    def test_region_questions_are_asked_on_their_crop(self):
+        qs=[{'q':'Whole figure ok?','pass_if':'yes'},{'q':'Fingers normal?','pass_if':'yes','check':'hands','box':[0,0,16,16],'scale':2}]
+        uid=store.enqueue('demo','v','reviewer',self.vision_model,4096,'off',internal=True,mode='read_only',
+                          vision_items=[dict(name='a.png',views=[dict(file=str(self.art/'ref.png'),label='candidate a.png')],questions=qs)])
+        task=lai.read(lai.folder(uid)/'task.json')
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append(messages[1]['content'])
+            return json.dumps({'answers':[{'answer':'yes','confidence':.9}]}),{'total_tokens':1},{}
+        with patch.object(runner,'infer',infer):
+            runner.vision_batch(task)
+        self.assertEqual(len(prompts),2)  # one prompt for the whole image, one for the crop
+        self.assertIn('crop [0, 0, 16, 16] x2',json.dumps(prompts[1]))
+        self.assertEqual([a['box'] for a in task['images'][0]['answers']],[None,[0,0,16,16]])
+        self.assertEqual(task['images'][0]['answers'][1]['check'],'hands')
+
+    def test_labels_become_calibration_samples(self):
+        uid=store.enqueue('demo','v','reviewer',self.vision_model,4096,'off',internal=True,mode='read_only',vision_items=[])
+        t=lai.read(lai.folder(uid)/'task.json')
+        t.update(status='passed',images=[{'file':f'{n}.png','pass':True,'answers':[{'q':'Nude below the waist?','check':'nude_lower',
+                 'answer':'yes','self_reported_confidence':.95}]} for n in 'abc'])
+        lai.save(t)
+        out=lai.label_vision('demo',[{'task':uid,'image':f'{n}.png','check':'nude_lower','correct_answer':'no' if n!='c' else 'yes'}
+                                     for n in 'abc'])
+        high=out['checks'][self.vision_model]['nude_lower']['high']
+        self.assertEqual((out['recorded'],high['count'],round(high['accuracy'],2),high['manual_review']),(3,3,.33,True))
+        lai.label_vision('demo',[{'task':uid,'image':'a.png','check':'nude_lower','correct_answer':'yes'}])  # corrected verdict replaces
+        self.assertEqual(len(__import__('calibration').labels(store.S,'demo')),3)
+        with self.assertRaisesRegex(ValueError,'Label 1'):
+            lai.label_vision('demo',[{'task':uid,'image':'zzz.png','check':'nude_lower','correct_answer':'no'}])

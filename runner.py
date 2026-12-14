@@ -218,7 +218,7 @@ def ask_questions(t,path,content,questions,remaining):
             confidence=a['confidence']
             if said not in ('yes','no') or type(confidence) not in (int,float) or not 0<=confidence<=1:
                 raise ValueError('answer shape')
-            entry=dict(q=q['q'],answer=said,pass_if=q.get('pass_if','yes'),ok=said==q.get('pass_if','yes'),
+            entry=dict(q=q['q'],check=q.get('check'),answer=said,pass_if=q.get('pass_if','yes'),ok=said==q.get('pass_if','yes'),
                        self_reported_confidence=confidence,notes=clean(str(a.get('notes','')))[:300])
             entry.update(calibration.trust(store.S,t['model'],t['project'],q.get('check'),confidence))
             out.append(entry)
@@ -245,11 +245,19 @@ def vision_batch(t):
     remaining=task_clock(t,path,project.get('timeout',CFG['timeout']))
     done=t.setdefault('images',[])
     for i,item in enumerate(t['vision_items'][len(done):],len(done)):
-        content=[dict(type='text',text='')]
-        for v in item['views']:
-            content+=[dict(type='text',text=v['label']),assets.view(Path(v['file']))]
         try:
-            answers=ask_questions(t,path,content,item['questions'],remaining)
+            # Questions with a box are asked about that crop (of every view), the rest about the whole images.
+            groups={}
+            for n,q in enumerate(item['questions']):
+                groups.setdefault((tuple(q['box']) if q.get('box') else None,q.get('scale',1)),[]).append((n,q))
+            answers=[None]*len(item['questions'])
+            for (box,scale),group in groups.items():
+                content=[dict(type='text',text='')]
+                for v in item['views']:
+                    content+=[dict(type='text',text=v['label']+(f' crop {list(box)} x{scale}' if box else '')),
+                              assets.view(Path(v['file']),list(box) if box else None,scale)]
+                for (n,_q),a in zip(group,ask_questions(t,path,content,[q for _,q in group],remaining),strict=True):
+                    answers[n]=dict(a,box=list(box) if box else None)
             done.append(dict(file=item['name'],pass_=all(a['ok'] for a in answers),answers=answers))
         except RuntimeError as error:
             done.append(dict(file=item['name'],pass_=False,answers=[],error=str(error)))

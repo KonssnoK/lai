@@ -9,8 +9,51 @@ def band(confidence):
     return 'high' if confidence>=.9 else 'medium' if confidence>=.7 else 'low'
 
 
+def bands(rows):
+    """Accuracy per check and confidence band, with a Wilson 95% lower bound. Same rule as bench/vision_detail.py."""
+    groups={}
+    for row in rows:
+        c=row.get('confidence')
+        groups.setdefault(row['case'],{}).setdefault('unscored' if c is None else band(c),[]).append(row)
+    for by_band in groups.values():
+        for name,items in by_band.items():
+            n=len(items)
+            accuracy=sum(r['correct'] for r in items)/n
+            avg=None if name=='unscored' else sum(r['confidence'] for r in items)/n
+            lower=(accuracy+1.96**2/(2*n)-1.96*((accuracy*(1-accuracy)+1.96**2/(4*n))/n)**.5)/(1+1.96**2/n)
+            by_band[name]=dict(count=n,accuracy=accuracy,mean_confidence=avg,wilson_lower_95=round(max(0,lower),4),
+                               manual_review=avg is None or lower<.95)
+    return groups
+
+
+def labels(state,project):
+    """Verdicts an owner or client gave on real vision answers, one JSON object per line."""
+    path=state/'vision-labels'/f'{project}.jsonl'
+    rows=[]
+    if path.is_file():
+        for line in path.read_text('utf8').splitlines():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                pass
+    return rows
+
+
+def add_labels(state,project,rows):
+    """Append verdicts, replacing an earlier verdict on the same task, image and check."""
+    key=lambda r:(r['task'],r['image'],r['case'])
+    keep={key(r):r for r in labels(state,project)}
+    for r in rows:
+        keep[key(r)]=r
+    path=state/'vision-labels'/f'{project}.jsonl'
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text(''.join(json.dumps(r)+'\n' for r in keep.values()),encoding='utf8')
+    return list(keep.values())
+
+
 def latest(state):
-    """Newest calibrated report per (model, project). Untagged reports use project '*'."""
+    """Newest calibrated report per (model, project). Untagged reports use project '*'. Labelled real answers
+    (vision-labels/<project>.jsonl) add their checks, replacing a bench check of the same name."""
     found={}
     for path in (state/'vision-bench').glob('*/*/result.json'):
         try:
@@ -22,6 +65,13 @@ def latest(state):
             continue
         if isinstance(calibration,dict) and (key not in found or when>found[key]['time']):
             found[key]=dict(run=path.parent.parent.name,time=when,checks=calibration)
+    for path in (state/'vision-labels').glob('*.jsonl'):
+        rows=labels(state,path.stem)
+        for model in {r['model'] for r in rows}:
+            key=(model,path.stem)
+            base=found.get(key,dict(run='labels',time=0,checks={}))
+            found[key]=dict(run=base['run']+'+labels' if base['run']!='labels' else 'labels',time=max(base['time'],path.stat().st_mtime),
+                            checks={**base['checks'],**bands([r for r in rows if r['model']==model])})
     return found
 
 

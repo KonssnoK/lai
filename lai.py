@@ -542,6 +542,44 @@ def events(project:str,since:int=0,wait_seconds:int=0) -> dict:
 
 
 @mcp.tool()
+def label_vision(project:str,labels:list[dict]) -> dict:
+    """Record your verdicts on vision answers as calibration samples, so checks you review anyway become measured.
+    labels: up to 200 of {"task": vision or script task ID, "image": file name, "check": check name (or the
+    "question" text), "correct_answer": "yes"|"no", "note": optional}. Returns per-check accuracy so far."""
+    refresh_settings()
+    if project not in CFG['projects']:
+        raise ValueError('Unknown project')
+    if not isinstance(labels,list) or not 1<=len(labels)<=200:
+        raise ValueError('Give 1 to 200 labels')
+    rows=[]
+    for n,label in enumerate(labels,1):
+        try:
+            t=read(folder(label['task'])/'task.json')
+            if t and t.get('vision_task'):
+                t=read(folder(t['vision_task'])/'task.json')
+            if not t or t['project']!=project:
+                raise ValueError('unknown task for this project')
+            entries=t.get('images') or [dict(file=label.get('image'),answers=t.get('answers',[]))]
+            entry=next(e for e in entries if e.get('file')==label['image'])
+            wanted=label.get('check'),label.get('question')
+            answer=next(a for a in entry['answers'] if (wanted[0] and a.get('check')==wanted[0]) or (wanted[1] and a.get('q')==wanted[1])
+                        or (not any(wanted) and len(entry['answers'])==1))
+            check=answer.get('check') or label.get('check')
+            truth=str(label['correct_answer']).strip().lower()
+            if truth not in ('yes','no') or not check or not calibration.CHECK.fullmatch(check):
+                raise ValueError('needs correct_answer yes or no, and a check name')
+        except (KeyError,StopIteration,TypeError,ValueError) as error:
+            raise ValueError(f'Label {n}: {error if isinstance(error,ValueError) else "no matching task, image or answer"}') from None
+        rows.append(dict(case=check,confidence=answer['self_reported_confidence'],correct=answer['answer']==truth,
+                         model=t['model'],project=project,task=t['id'],image=label['image'],
+                         note=clean(str(label.get('note','')))[:300],time=time.time()))
+    calibration.add_labels(store.S,project,rows)
+    report=calibration.summary(store.S)
+    return dict(recorded=len(rows),checks={m:report[m][project]['checks'] for m in {r['model'] for r in rows}
+                                           if project in report.get(m,{})})
+
+
+@mcp.tool()
 def cancel(task_id:str) -> str:
     """Cancel at the next safe step boundary. result() then shows cancel_reason with who asked and when."""
     return request_cancel(task_id,'an MCP client')

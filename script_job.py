@@ -41,8 +41,12 @@ def validate_vision(project,spec,required):
     questions=spec.get('questions')
     if (not isinstance(questions,list) or not 1<=len(questions)<=8 or not all(
             isinstance(q,dict) and isinstance(q.get('q'),str) and 0<len(q['q'])<=300 and q.get('pass_if','yes') in ('yes','no')
-            and set(q)<={'q','pass_if','check'} and (q.get('check') is None or isinstance(q['check'],str)) for q in questions)):
-        raise ValueError('vision.questions must be 1 to 8 of {"q": text, "pass_if": "yes"|"no", "check": name}')
+            and set(q)<={'q','pass_if','check','box','scale'} and (q.get('check') is None or isinstance(q['check'],str))
+            and (q.get('box') is None or (isinstance(q['box'],list) and len(q['box'])==4 and all(type(n) is int and n>=0 for n in q['box'])
+                                          and q['box'][0]<q['box'][2] and q['box'][1]<q['box'][3]))
+            and q.get('scale',1) in (1,2,3,4) for q in questions)):
+        raise ValueError('vision.questions must be 1 to 8 of {"q": text, "pass_if": "yes"|"no", "check": name, '
+                         '"box": [left,top,right,bottom], "scale": 1-4}')
     if spec.get('reference'):
         live_path(project,spec['reference'])
     model=spec.get('model') or project.get('vision_model') or 'qwen4-lora-vision'
@@ -262,9 +266,16 @@ def vision_step(task,folder,project,images,results,index,remaining):
     for entry in report:
         if 'pass_' in entry:
             entry['pass']=entry.pop('pass_')
+    # Finalists passed every vision question and every earlier step that judged the same file (e.g. a gate).
+    verdicts={}
+    for r in results.values():
+        for e in (r.get('images') if isinstance(r,dict) and isinstance(r.get('images'),list) else []):
+            if isinstance(e,dict) and isinstance(e.get('file'),str) and isinstance(e.get('pass'),bool):
+                verdicts.setdefault(e['file'],[]).append(e['pass'])
+    finalists=[e['file'] for e in report if e['pass'] and all(verdicts.get(e['file'],[True]))]
     shelf=folder/f'vision-{index}'
     shelf.mkdir(exist_ok=True)
-    (shelf/'result.json').write_text(json.dumps(dict(images=report),indent=1),encoding='utf8')
+    (shelf/'result.json').write_text(json.dumps(dict(images=report,finalists=finalists),indent=1),encoding='utf8')
     passed=sum(e['pass'] for e in report)
     failed_runs=[e for e in report if e.get('error')]
     return dict(exit=1 if failed_runs and len(failed_runs)==len(report) else 0,
