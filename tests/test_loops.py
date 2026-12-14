@@ -91,3 +91,21 @@ class LoopTests(TestCase):
         (self.d/'cancel').touch()
         with self.assertRaises(InterruptedError):
             remaining()
+
+
+class BriefLimitTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p=patch.object(store,'S',Path(tmp.name))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_brief_scales_with_context(self):
+        brief='b'*12000
+        uid=lai.submit('demo','fix','developer',context=16384,shared=brief)  # 12k chars fit 16k tokens
+        self.assertEqual(len(lai.read(lai.folder(uid)/'task.json')['shared']),12000)
+        with self.assertRaisesRegex(ValueError,'Raise context'):
+            lai.submit('demo','fix','developer',context=8192,shared=brief)
+        with self.assertRaisesRegex(ValueError,'up to 32000'):
+            lai.submit('demo','fix','developer',context=65536,shared='b'*32001)

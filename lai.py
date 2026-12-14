@@ -123,6 +123,9 @@ def recall(project:str,query:str='',limit:int=5,files:bool=False) -> dict:
     return memory.search(store.S,project,query,limit,files)
 
 
+BRIEF_MAX=32000  # characters for a goal, a shared brief or a chat prompt; agent jobs also fit them to their context
+
+
 @mcp.tool()
 def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None,
            context:int|None=None,workflow:str|None=None,inputs:list[str]|None=None,
@@ -143,7 +146,7 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
     if project not in CFG['projects'] or model not in CFG['models']:
         raise ValueError('Unknown option')
     preset=role_spec(role,CFG['projects'][project])
-    if not 1<=len(goal)<=4000 or SECRET.search(goal) or (expected_summary and
+    if not isinstance(goal,str) or not 1<=len(goal)<=BRIEF_MAX or SECRET.search(goal) or (expected_summary and
             (len(expected_summary)>900 or SECRET.search(expected_summary))):
         raise ValueError('Invalid or sensitive goal')
     if workflow is not None and (not preset['workflows'] or not workflow or expected_summary is not None or
@@ -169,8 +172,8 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
         raise ValueError('Workflows do not support live workspaces')
     if workflow and tools:
         raise ValueError('Workflows do not accept additional tools')
-    if not isinstance(shared,str) or len(shared)>4000 or SECRET.search(shared):
-        raise ValueError('Invalid shared brief')
+    if not isinstance(shared,str) or len(shared)>BRIEF_MAX or SECRET.search(shared):
+        raise ValueError(f'Invalid shared brief (up to {BRIEF_MAX} characters)')
     if inputs is None:
         inputs=[]
     if not isinstance(inputs,list) or len(inputs)>caps['inputs'] or not all(isinstance(n,str) for n in inputs):
@@ -191,6 +194,11 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
     extra={'vision_check':vision_check} if vision_check else {}
     if resume_from:
         extra['resume_from']=resume_from
+    if context and len(goal)+len(shared)>context:
+        # The goal and brief sit in the first message, which every step resends and compaction keeps.
+        # At about four characters per token, this holds them to a quarter of the window.
+        raise ValueError(f'Goal and shared brief hold {len(goal)+len(shared)} characters; a {context}-token job takes up to '
+                         f'{context}. Raise context, or attach the material as an input file the agent reads in slices.')
     text=sum(assets.mounted(spec,n).stat().st_size for n in set(inputs) if Path(n).suffix.lower() in assets.TEXT)
     if context and text/3>.4*context:
         # About three bytes per token for English and code.
@@ -218,8 +226,8 @@ def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off
     model=model or CFG['default_model']
     if model not in CFG['models']:
         raise ValueError('Unknown model')
-    if not isinstance(goal,str) or not goal.strip() or len(goal)>4000 or SECRET.search(goal):
-        raise ValueError('Enter a non-sensitive prompt of up to 4000 characters')
+    if not isinstance(goal,str) or not goal.strip() or len(goal)>BRIEF_MAX or SECRET.search(goal):
+        raise ValueError(f'Enter a non-sensitive prompt of up to {BRIEF_MAX} characters')
     context=context_for('prompt',context)
     messages,_=conversation(goal,parent_id,context)
     if parent_id:
