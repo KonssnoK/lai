@@ -240,7 +240,11 @@ class Session:
         except ValueError:
             action,kind={},None
         found=None
-        if kind in ('write','replace','run','check','finish'):
+        # Progress is a write that landed, a command that ran, or a check after an edit. Refused writes and
+        # repeated checks of an unchanged tree do not count, or a job could loop on them forever.
+        text=result if isinstance(result,str) else ''
+        if ((kind in ('write','replace') and text.startswith('Written')) or (kind=='run' and text.startswith('{'))
+                or (kind in ('check','finish') and (self.changed or self.inherited))):
             self.idle=0
         else:
             self.idle+=1
@@ -478,9 +482,18 @@ class Session:
 
     def write(self,kind,action,name,value):
         root,project=self.root,self.project
-        if not (self.writable and safe(root,name) and matches(name,project['editable']) and (
-                name in self.files or not (root/name).exists()) and isinstance(action['text'],str) and not SECRET.search(value)):
+        if not self.writable:
             return DENIED
+        # Say exactly why a write is refused: a bare "denied" makes the model retry the same write forever.
+        if not safe(root,name) or not matches(name,project['editable']):
+            return (f'Not written: {name} is not editable in this project. Editable paths match: '
+                    f'{", ".join(project["editable"])}. Use a matching path, or finish and report that the path is not allowed.')
+        if name not in self.files and (root/name).exists():
+            return f'Not written: {name} exists but is outside this task\'s files.'
+        if not isinstance(action['text'],str):
+            return DENIED
+        if SECRET.search(value):
+            return 'Not written: the text looks like it contains a credential. Remove it.'
         if kind=='replace':
             old = action['old']
             current = (root/name).read_text('utf8') if name in self.files else ''

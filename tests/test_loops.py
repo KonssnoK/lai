@@ -176,3 +176,20 @@ class ReplyCapTests(EditVisibilityTests):
         with patch.dict(lai.CFG['projects']['demo'],files=['*.py']):
             with self.assertRaisesRegex(ValueError,r'notes/plan.txt \(outside the project file patterns\)'):
                 lai.submit('demo','Follow notes/plan.txt.')
+
+
+class RefusedWriteTests(EditVisibilityTests):
+    def test_refused_writes_are_explained_and_do_not_count_as_progress(self):
+        with patch.dict(lai.CFG['projects']['demo'],editable=['lai_*.py']):
+            with self.assertRaisesRegex(ValueError,r'tools/extra.py \(new file, but not editable'):
+                lai.submit('demo','Create tools/extra.py.')
+            uid=lai.submit('demo','Fix add.')
+            task=lai.read(lai.folder(uid)/'task.json')
+            seen=[]
+            def infer(messages,*a,**k):
+                seen.append(messages[-1]['content'])
+                return json.dumps(dict(action='write',path='calc.py',text=FIX)),dict(total_tokens=1),{}
+            with patch.object(agent,'infer',infer),self.assertRaisesRegex(RuntimeError,'Loop'):
+                agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('calc.py is not editable in this project. Editable paths match: lai_*.py',seen[1])
+        self.assertEqual(task['steps'],24)  # warned at 12, ended at 24: refused writes are not progress

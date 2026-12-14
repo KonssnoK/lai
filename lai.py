@@ -128,7 +128,7 @@ def recall(project:str,query:str='',limit:int=5,files:bool=False) -> dict:
 PATH_WORD=re.compile(r'(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,6})(?![\w/-])')
 
 
-def uncommitted(spec,text):
+def uncommitted(spec,text,writes=False):
     """Relative paths named in text that exist in the checkout but that agents cannot see: not in the HEAD commit,
     or outside the project's file patterns."""
     if not spec.get('path'):
@@ -139,6 +139,11 @@ def uncommitted(spec,text):
     names=sorted({m for m in PATH_WORD.findall(text) if not m.startswith(('.', '/')) and '..' not in m.split('/')})[:40]
     stale=[]
     for name in names:
+        if not (repo/name).exists():
+            # A file the job would create: it must be one the agent may write.
+            if writes and '/' in name and not matches(name,spec.get('editable',[])) and matches(name,spec.get('files',[])+['*.py']):
+                stale.append(name+' (new file, but not editable: editable paths match '+', '.join(spec.get('editable',[]))+')')
+            continue
         if not (repo/name).is_file():
             continue
         if sp.run(['git','-C',str(repo),'cat-file','-e','HEAD:'+name],capture_output=True).returncode:
@@ -201,7 +206,7 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
     tools=toolbox.validate(tools,spec)
     workspace.validate(mode,tools)
     if mode=='worktree' and not workflow:
-        stale=uncommitted(spec,goal+'\n'+(shared if isinstance(shared,str) else ''))
+        stale=uncommitted(spec,goal+'\n'+(shared if isinstance(shared,str) else ''),writes=preset['edits'])
         if stale:
             raise ValueError('The goal names files agents cannot see: '+', '.join(stale)+'. Agents work in a worktree at HEAD '
                              'and see only files matching the project file patterns. Commit the file, or ask the LAI '
