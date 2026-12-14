@@ -77,13 +77,14 @@ class VisionStepTests(TestCase):
         def answer_jobs():
             for _ in range(200):
                 kids=[t for t in lai.tasks() if t.get('parent_task')==uid]
-                if len(kids)==2:
+                if kids:
                     break
                 time.sleep(.05)
-            for t in kids:
-                ok=t['compare'][-1]['label'].endswith('a.png')
-                t.update(status='passed' if ok else 'rejected',answers=[{'q':'Is the arm raised?','answer':'yes' if ok else 'no','ok':ok}])
-                lai.save(t)
+            job=kids[0]
+            self.assertEqual((len(kids),job['priority'],job['internal']),(1,-5,True))  # one low-priority job for all images
+            self.assertEqual([i['name'] for i in job['vision_items']],['a.png','b.png'])
+            job.update(status='passed',images=[{'file':'a.png','pass':True,'answers':[]},{'file':'b.png','pass':False,'answers':[]}])
+            lai.save(job)
         threading.Thread(target=answer_jobs).start()
         task.update(status='running',start=time.time())
         with patch.object(script_job,'check',fake_check),patch.object(script_job,'VISION_POLL',.05),patch.object(runner.assets,'publish'):
@@ -94,5 +95,40 @@ class VisionStepTests(TestCase):
         report={e['file']:e['pass'] for e in task['script_result']['vision']['images']}
         self.assertEqual(report,{'a.png':True,'b.png':False})  # the mask was skipped
         self.assertEqual({e['file'] for e in calls[2]['images']},{'a.png','b.png'})  # sheet saw the vision result
-        kid=lai.read(lai.folder(task['vision_tasks']['a.png'])/'task.json')
-        self.assertEqual(kid['compare'][0]['label'],'reference /live/art/ref.png')
+        job=lai.read(lai.folder(task['vision_task'])/'task.json')
+        self.assertEqual(job['vision_items'][0]['views'][0]['label'],'reference /live/art/ref.png')
+
+
+class VisionBatchTests(VisionStepTests):
+    def test_batch_checks_every_image_and_skips_queue_limit(self):
+        items=[dict(name=n,views=[dict(file=str(self.art/'ref.png'),label='candidate '+n)],questions=self.spec['questions']) for n in ('a.png','b.png')]
+        with patch.dict(lai.CFG,queue_limit=1):
+            lai.submit('demo','fill the queue')
+            with self.assertRaises(ValueError):
+                lai.submit('demo','client job over the limit')
+            uid=store.enqueue('demo','v','reviewer',self.vision_model,4096,'off',vision_items=items,internal=True,mode='read_only')
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([{'answers':[{'answer':'yes','confidence':.9},{'answer':'no','confidence':.9}]},
+                      {'answers':[{'answer':'no','confidence':.6},{'answer':'no','confidence':.9}]}])
+        with patch.object(runner,'infer',side_effect=lambda *a,**k:(json.dumps(next(replies)),{'total_tokens':5},{})):
+            runner.vision_batch(task)
+        self.assertEqual([(e['file'],e['pass']) for e in task['images']],[('a.png',True),('b.png',False)])
+        self.assertEqual(task['summary'],'1 of 2 images passed every question')
+
+    def test_failing_vision_step_keeps_renders(self):
+        uid=lai.run_script('demo','render',then=['vision'],vision=self.spec)
+        task=lai.read(lai.folder(uid)/'task.json')
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None):
+            out=folder/'render-0'
+            out.mkdir()
+            Image.new('RGB',(16,16),'blue').save(out/'a.png')
+            return [dict(command=spec['checks'][0],exit=0,output='ok',images=['render-0/a.png'])]
+        task.update(status='running',start=time.time())
+        with patch.object(script_job,'check',fake_check),patch.object(store,'enqueue',side_effect=ValueError('Queue full')), \
+                patch.object(runner.assets,'publish') as publish:
+            runner.run(task)
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertEqual(task['status'],'escalated')
+        self.assertIn('Queue full',task['issues'][0])
+        self.assertEqual(task['image_names'],{'output-0.png':'a.png'})
+        publish.assert_called_once()

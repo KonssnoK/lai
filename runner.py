@@ -201,14 +201,13 @@ QUESTIONS_SYSTEM=('You are a strict visual reviewer. Answer each numbered questi
                   '"confidence":number 0 to 1,"notes":"one short sentence on what you saw"}]} with one entry per question, in order.')
 
 
-def answer_questions(t,path,content,remaining):
-    """Yes/no questions about one candidate image: per-question answers, a pass when every answer matches its pass_if."""
-    questions=t['questions']
-    content[0]=dict(type='text',text='\n'.join(f"{i}. {q['q']}" for i,q in enumerate(questions,1)))
+def ask_questions(t,path,content,questions,remaining):
+    """Ask yes/no questions about the last image in content. Returns per-question answers with pass and trust."""
+    content=[dict(type='text',text='\n'.join(f"{i}. {q['q']}" for i,q in enumerate(questions,1))),*content[1:]]
     messages=[dict(role='system',content=QUESTIONS_SYSTEM),dict(role='user',content=content)]
     raw,usage,timing=infer(messages,160+120*len(questions),remaining(),t.get('reasoning_effort','off'),token_progress(t,path,save))
     account(t,usage,timing)
-    t.update(timings=timing,steps=1)
+    t['timings']=timing
     try:
         answers=json.loads(raw)['answers']
         if not isinstance(answers,list) or len(answers)!=len(questions):
@@ -225,11 +224,42 @@ def answer_questions(t,path,content,remaining):
             out.append(entry)
     except (ValueError,TypeError,KeyError) as error:
         raise RuntimeError('Model returned no valid answers') from error
+    return out
+
+
+def answer_questions(t,path,content,remaining):
+    """Yes/no questions about one candidate image: per-question answers, a pass when every answer matches its pass_if."""
+    out=ask_questions(t,path,content,t['questions'],remaining)
+    t['steps']=1
     t['answers']=out
     failed=[a for a in out if not a['ok']]
     t['summary']=clean(('Pass' if not failed else 'Fail: '+'; '.join(f"{a['q']} -> {a['answer']}" for a in failed))[:900])
     t.update(status='rejected' if failed else 'passed',issues=[a['q'] for a in failed],
              confidence='self-reported; per-answer trust in answers')
+
+
+def vision_batch(t):
+    """The vision step's single job: every image in turn, in one agent slot, saving progress after each."""
+    path=folder(t['id'])
+    project=CFG['projects'][t['project']]
+    remaining=task_clock(t,path,project.get('timeout',CFG['timeout']))
+    done=t.setdefault('images',[])
+    for i,item in enumerate(t['vision_items'][len(done):],len(done)):
+        content=[dict(type='text',text='')]
+        for v in item['views']:
+            content+=[dict(type='text',text=v['label']),assets.view(Path(v['file']))]
+        try:
+            answers=ask_questions(t,path,content,item['questions'],remaining)
+            done.append(dict(file=item['name'],pass_=all(a['ok'] for a in answers),answers=answers))
+        except RuntimeError as error:
+            done.append(dict(file=item['name'],pass_=False,answers=[],error=str(error)))
+        done[-1]['pass']=done[-1].pop('pass_')
+        t['steps']=i+1
+        t['progress']=dict(step=i+1,total=len(t['vision_items']),last=item['name'],updated=time.time())
+        save(t)
+    passed=sum(e['pass'] for e in done)
+    t['summary']=f'{passed} of {len(done)} images passed every question'
+    t.update(status='passed',confidence='self-reported; per-answer trust in images')
 
 
 def run(t):
@@ -245,6 +275,8 @@ def run(t):
             script_job.execute(t,folder(t['id']),save)
         elif t.get('workflow'):
             creative.execute(t,folder(t['id']),save)
+        elif t.get('vision_items'):
+            vision_batch(t)
         elif t.get('compare'):
             compare(t)
         else:

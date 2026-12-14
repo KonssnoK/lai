@@ -147,7 +147,13 @@ def execute(task,folder,save):
                 shutil.copyfile(folder/out['result'],shelf/'result.json')
         limit=limits[i]
         if name==VISION:
-            out=vision_step(task,folder,project,images,results,i,remaining)
+            try:
+                out=vision_step(task,folder,project,images,results,i,remaining)
+            except (ValueError,RuntimeError,OSError) as error:
+                # A vision failure fails this step only: the renders of earlier steps are still kept and published.
+                validation.append(dict(check=i+1,step=name,exit=1))
+                out=dict(exit=1,output=f'{name}: {error}',images=[])
+                break
             validation.append(dict(check=i+1,step=name,exit=out['exit']))
             results[name]=json.loads((folder/out['result']).read_text('utf8'))
             step_images=[]
@@ -204,41 +210,43 @@ def vision_step(task,folder,project,images,results,index,remaining):
     validate_vision(project,base,True)
     skip=spec.get('skip',SKIP)
     picked=[p for p in images if p.suffix.lower()=='.png' and not matches(p.name,skip)][:int(spec.get('max_images',MAX_VISION_IMAGES))]
-    jobs={}
+    items=[]
+    model=base.get('model') or project.get('vision_model') or 'qwen4-lora-vision'
     for p in picked:
         own=dict(base,**(by_image.get(p.name) or {}))
         validate_vision(project,own,True)
         views=([dict(file=str(live_path(project,own['reference'])),label='reference '+own['reference'])] if own.get('reference') else [])
         views.append(dict(file=str(p),label='candidate '+p.name))
-        model=own.get('model') or project.get('vision_model') or 'qwen4-lora-vision'
-        context=context_for('reviewer',min(CFG['max_context'],max(4096,-(-(2048*len(views)+3072)//1024)*1024)))
-        jobs[p.name]=store.enqueue(task['project'],f"Vision check of {p.name} for script task {task['id'][:8]}",'reviewer',model,context,
-                                   reasoning_effort='off',compare=views,questions=own['questions'],internal=True,mode='read_only',
-                                   priority=task.get('priority',0),parent_task=task['id'],inputs=[])
-    task['vision_tasks']=jobs
+        items.append(dict(name=p.name,views=views,questions=own['questions']))
+    context=context_for('reviewer',min(CFG['max_context'],max(4096,-(-(2048*max([len(i['views']) for i in items] or [1])+3072)//1024)*1024)))
+    # One internal job checks every image in turn: one queue entry and one agent slot, below ordinary work.
+    uid=store.enqueue(task['project'],f"Vision step of script task {task['id'][:8]}: {len(items)} images",'reviewer',model,context,
+                      reasoning_effort='off',vision_items=items,internal=True,mode='read_only',
+                      priority=max(-10,min(task.get('priority',0),0)-5),parent_task=task['id'],inputs=[])
+    task['vision_task']=uid
     store.save(task)
     while True:
         try:
             remaining()
         except InterruptedError:
-            for uid in jobs.values():
-                store.write(store.folder(uid)/'cancel',dict(by=f"its script task {task['id'][:8]}, which was cancelled",time=time.time()))
+            store.write(store.folder(uid)/'cancel',dict(by=f"its script task {task['id'][:8]}, which was cancelled",time=time.time()))
             raise
-        records={name:store.read(store.folder(uid)/'task.json') for name,uid in jobs.items()}
-        if all(r['status'] in ('passed','rejected','escalated','cancelled') for r in records.values()):
+        record=store.read(store.folder(uid)/'task.json')
+        if record['status'] in ('passed','rejected','escalated','cancelled'):
             break
         time.sleep(VISION_POLL)
-    report=[]
-    for name,r in records.items():
-        report.append(dict(file=name,task=r['id'],status=r['status'],pass_=r['status']=='passed',
-                           answers=r.get('answers',[]),error=r.get('escalation')))
+    report=[dict(e,task=uid) for e in record.get('images',[])]
+    checked={e['file'] for e in report}
+    report+=[dict(file=i['name'],task=uid,pass_=False,answers=[],error=record.get('escalation') or record['status']) for i in items
+             if i['name'] not in checked]
     for entry in report:
-        entry['pass']=entry.pop('pass_')
+        if 'pass_' in entry:
+            entry['pass']=entry.pop('pass_')
     shelf=folder/f'vision-{index}'
     shelf.mkdir(exist_ok=True)
     (shelf/'result.json').write_text(json.dumps(dict(images=report),indent=1),encoding='utf8')
     passed=sum(e['pass'] for e in report)
-    failed_runs=[e for e in report if e['status'] in ('escalated','cancelled')]
+    failed_runs=[e for e in report if e.get('error')]
     return dict(exit=1 if failed_runs and len(failed_runs)==len(report) else 0,
                 output=f'Vision: {passed} of {len(report)} images passed every question'+
                        (f'; {len(failed_runs)} checks failed to run' if failed_runs else ''),

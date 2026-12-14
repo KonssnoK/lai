@@ -140,7 +140,8 @@ def enqueue(project,goal,role,model,context,reasoning_effort,exchange=None,pendi
         raise ValueError('Supported reasoning effort: '+', '.join(allowed))
     with FileLock(S/'queue.lock'):
         rows=tasks()
-        if sum(t['status'] in ('queued','running') for t in rows)>=CFG['queue_limit']:
+        # LAI's own internal jobs (the vision step's batch) never fill the queue that clients share.
+        if not extra.get('internal') and sum(t['status'] in ('queued','running') and not t.get('internal') for t in rows)>=CFG['queue_limit']:
             raise ValueError('Queue full')
         if extra.get('parent_id'):
             root=chat_index(rows)[extra['parent_id']]
