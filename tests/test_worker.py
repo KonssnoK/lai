@@ -175,3 +175,37 @@ class ReplacementWorkerTests(TestCase):
             lai.main(['lai.py','worker','--exit-when-idle','--wait','5'])
         run.assert_called_once_with(exit_when_idle=True,wait=5.0)
         spawn.assert_not_called()
+
+
+class HandoverTests(TestCase):
+    def setUp(self):
+        self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store,'S',self.state))
+        self.enterContext(patch.dict(lai.CFG['projects']['demo'],image='img',commands={'filler':['python','loop.py']}))
+
+    def test_draining_worker_hands_over_while_its_script_runs(self):
+        from filelock import FileLock
+        uid=lai.run_script('demo','filler')
+        started,release=threading.Event(),threading.Event()
+        def run(task):
+            started.set()
+            release.wait(10)
+            task['status']='passed'
+            lai.save(task)
+        with patch.object(scheduler,'run',run):
+            thread=threading.Thread(target=lai.worker)
+            thread.start()
+            self.assertTrue(started.wait(10))
+            self.assertEqual(lai.read(lai.folder(uid)/'task.json')['worker_pid'],__import__('os').getpid())
+            scheduler.request_restart()
+            for _ in range(100):
+                if (lai.read(self.state/'engine.json') or {}).get('handed_off_scripts'):
+                    break
+                time.sleep(.1)
+            # The lock is free while the script still runs, so a successor can take the queue.
+            with FileLock(self.state/'worker.lock',timeout=2):
+                self.assertEqual(lai.result(uid)['status'],'running')
+            release.set()
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(lai.result(uid)['status'],'passed')

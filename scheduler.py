@@ -1,5 +1,6 @@
 """The worker loop: admit queued tasks by slot, context pool, model and device."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_all
+from contextlib import ExitStack
 import os
 from statistics import median
 import time
@@ -77,7 +78,7 @@ def prepare_model(engine,t,key,reason):
 
 def load_for_task(engine,t,key,reason):
     prepare_model(engine,t,key,reason)
-    t.update(status='running',start=time.time())
+    t.update(status='running',start=time.time(),worker_pid=os.getpid())
     save(t)
 
 
@@ -109,9 +110,17 @@ def worker(exit_when_idle=False,wait=0):
     """Dispatch queued tasks. With exit_when_idle, stop once no client, job or queued task remains.
     wait is how long to wait for a previous worker to release the lock (used by restart)."""
     engine = Engine()
-    with FileLock(store.S/'worker.lock',timeout=wait),gateway.serve(store.S) as provider,ThreadPoolExecutor(max(8,CFG['slots']+1+SCRIPT_SLOTS)) as pool:
+    handed_off=False
+    # held (the worker lock and the IDE port) is released before the pool, so a draining worker can hand the
+    # queue to its successor while it still watches its own script jobs.
+    with ThreadPoolExecutor(max(8,CFG['slots']+1+SCRIPT_SLOTS)) as pool,ExitStack() as held:
+        held.enter_context(FileLock(store.S/'worker.lock',timeout=wait))
+        provider=held.enter_context(gateway.serve(store.S))
         (store.S/RESTART).unlink(missing_ok=True)  # A restart request was for the previous worker.
         for t in tasks():
+            owner=t.get('worker_pid')
+            if t['status']=='running' and owner and owner!=os.getpid() and psutil.pid_exists(owner):
+                continue  # A previous worker that handed over the queue is still finishing this script job.
             if t['status']=='running' or (t.get('provider') and t['status']=='queued' and t['id'] not in gateway.pending):
                 fail(t,RuntimeError('Worker interrupted'))
                 reason='Interrupted: the worker stopped while this task ran'
@@ -128,8 +137,18 @@ def worker(exit_when_idle=False,wait=0):
                 try:
                     draining=(store.S/RESTART).exists()
                     scripts = {f for f in scripts if not f.done()}
-                    if draining and not any(not f.done() for f in busy) and not scripts:
-                        (store.S/RESTART).unlink(missing_ok=True)
+                    if draining and not any(not f.done() for f in busy):
+                        if scripts:
+                            # Only script jobs remain. They need no model, so hand over now instead of holding the
+                            # queue for hours: stop the model, free the lock and port, then wait for them here.
+                            engine.stop()
+                            write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time(),stopped=True,code=version.RUNNING,
+                                                              handed_off_scripts=len(scripts)))
+                            handed_off=True
+                            held.close()
+                            wait_all(scripts)
+                        else:
+                            (store.S/RESTART).unlink(missing_ok=True)
                         break
                     if exit_when_idle and not busy and not scripts and not any(
                         psutil.pid_exists(int(p.stem)) for p in store.S.glob('*.client') if p.stem.isdigit()
@@ -152,7 +171,10 @@ def worker(exit_when_idle=False,wait=0):
                     revision=signal.stat().st_mtime_ns
                     blocked=None
                     # While draining for a restart, start nothing new. The next worker takes the queue.
-                    for t in [] if draining else order(tasks()):
+                    rows=[] if draining else order(tasks())
+                    # Script jobs of any worker count, including one still finishing after a handover.
+                    running_scripts=sum(1 for r in rows if r['status']=='running' and r.get('script'))
+                    for t in rows:
                         if t['status']!='queued':
                             continue
                         if (folder(t['id'])/'cancel').exists():
@@ -160,13 +182,15 @@ def worker(exit_when_idle=False,wait=0):
                             save(t)
                             continue
                         if t.get('script'):
-                            if len(scripts)>=SCRIPT_SLOTS:
+                            if max(len(scripts),running_scripts)>=SCRIPT_SLOTS:
                                 waiting(t,'All script slots occupied')
                                 continue
                             t.pop('queue_reason',None)
-                            t.update(status='running',start=time.time(),device='docker',allocation_reason='Script job, no model')
+                            t.update(status='running',start=time.time(),device='docker',worker_pid=os.getpid(),
+                                     allocation_reason='Script job, no model')
                             save(t)
                             scripts.add(pool.submit(run,t))
+                            running_scripts+=1
                             continue
                         rendering=0 in busy.values()
                         inferring=sum(bool(v) for v in busy.values())
@@ -194,7 +218,8 @@ def worker(exit_when_idle=False,wait=0):
                                     waiting(t,'GPU training or ComfyUI busy')
                                     continue
                                 t.pop('queue_reason',None)
-                                t.update(status='running',start=time.time(),device='comfyui',allocation_reason='Approved workflow, GPU training lock absent')
+                                t.update(status='running',start=time.time(),device='comfyui',worker_pid=os.getpid(),
+                                         allocation_reason='Approved workflow, GPU training lock absent')
                                 save(t)
                                 busy[pool.submit(run,t)] = 0
                                 continue
@@ -247,5 +272,6 @@ def worker(exit_when_idle=False,wait=0):
                     time.sleep(1)
         finally:
             engine.stop()
-            write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time(),stopped=True,code=version.RUNNING))
+            if not handed_off:  # after a handover, engine.json belongs to the next worker
+                write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time(),stopped=True,code=version.RUNNING))
 
