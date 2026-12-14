@@ -14,7 +14,7 @@ button,input,textarea,select,.profile{font:inherit;background:#181e28;color:var(
 button,select{cursor:pointer}button{font-weight:600}button:hover,select:hover{border-color:var(--mint)}.primary{background:var(--mint);color:#08241f;border-color:transparent}.primary:hover{background:#93f6d8}.primary b{font-size:18px;line-height:14px;margin-right:4px}button:disabled{opacity:.55;cursor:wait}
 .profile{padding:0 6px 0 13px;font-size:13px}.profile select{border:0;font-size:14px;font-weight:600;padding-left:9px}
 .grid{display:grid;gap:18px}.four{grid-template-columns:repeat(4,minmax(0,1fr))}.two{grid-template-columns:repeat(2,minmax(0,1fr))}.lower{grid-template-columns:minmax(0,2fr) minmax(290px,1fr)}
-section>*,#benchmarks>*,#overview>*{margin-bottom:18px}
+section>*,#page-benchmarks>*,#page-overview>*{margin-bottom:18px}
 article,dialog{background:var(--panel);border:1px solid var(--edge);border-radius:14px;min-width:0;overflow:hidden}
 .heading{padding:18px 22px;font-size:13px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
 .resources .heading{border:0;padding-bottom:14px}small,footer{font-size:12px}.card{padding:18px 21px;position:relative}
@@ -46,10 +46,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:315px;overflow:auto;c
 #reviewBanner{margin-bottom:16px;width:100%}#review{width:min(840px,96vw)}
 .toolChoices{display:flex;gap:12px;flex-wrap:wrap;padding-top:8px}
 .toolChoices label{display:flex;align-items:center;color:var(--ink)}.toolChoices input{width:auto;accent-color:var(--mint)}
-summary{cursor:pointer;color:var(--mint)}#permissions .line{flex-wrap:wrap}#catalog b{overflow-wrap:anywhere}
+summary{cursor:pointer;color:var(--mint)}#page-permissions .line{flex-wrap:wrap}#catalog b{overflow-wrap:anywhere}
 #review pre{max-height:46vh;unicode-bidi:plaintext}#review .warnText{color:var(--orange)}
 #review .actions{margin-top:16px}.bar nav{overflow-x:auto;white-space:nowrap}
-#chats{display:grid;grid-template-columns:minmax(230px,26%) minmax(0,1fr);gap:16px;height:max(570px,calc(100dvh - 220px))}
+#page-chats{display:grid;grid-template-columns:minmax(230px,26%) minmax(0,1fr);gap:16px;height:max(570px,calc(100dvh - 220px))}
 .threads,.conversation{display:flex;flex-direction:column;min-height:0}
 .chatViews{display:flex;gap:4px;padding:10px 12px 2px}
 .chatViews button{flex:1;background:transparent;color:var(--muted);border-color:transparent}
@@ -81,7 +81,7 @@ summary{cursor:pointer;color:var(--mint)}#permissions .line{flex-wrap:wrap}#cata
 #promptForm select,#promptForm input{padding:8px}#chatTitle{max-width:65%}
 @media(max-width:850px){
   .selectThread{min-width:224px}
-  #chats{grid-template-columns:1fr;grid-template-rows:auto minmax(520px,75dvh);height:auto}
+  #page-chats{grid-template-columns:1fr;grid-template-rows:auto minmax(520px,75dvh);height:auto}
   #chatList{display:flex;gap:6px}.thread{min-width:190px;max-width:220px;padding:8px}
   #chatList .empty{padding:6px}#chatActions{gap:4px}#promptForm{padding:12px}
   .bar nav{gap:10px;overflow:auto;white-space:nowrap}.bar nav a{font-size:12px}

@@ -425,7 +425,7 @@ function navigate(){
   ++chatVersion;
   if($('inspect').open)$('inspect').close();
   page=Object.hasOwn(pageNames,hash)?hash:'overview';
-  for(const key of Object.keys(pageNames))$(key).hidden=key!==page;
+  for(const key of Object.keys(pageNames))$('page-'+key).hidden=key!==page;
   for(const a of document.querySelectorAll('nav a'))a.classList.toggle('selected',a.hash.split('/')[0]==='#'+page);
   $('title').textContent=cap(page);$('subtitle').textContent=pageNames[page];
   // Page ids double as hash routes, so the browser jumps to the section and hides the header. Start each page at the top.

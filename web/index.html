@@ -12,7 +12,7 @@
 <div id="notice" hidden></div>
 <div id="standalone" class="pad" hidden></div>
 <button id="reviewBanner" class="warn" hidden></button>
-<section id="memory" hidden>
+<section id="page-memory" hidden>
 <article><div class="heading"><h2>Project memory</h2><small id="retention"></small></div>
 <form class="pad" id="findNotes">
 <div class="grid two"><label>Project<select id="noteProject"></select></label>
@@ -25,20 +25,20 @@
 <textarea required id="noteText" rows="7" maxlength="1600" placeholder="Record decisions, evidence and next steps"></textarea>
 <div class="actions"><button class="primary">Save note</button></div></form></article></div>
 </section>
-<section id="permissions" hidden>
+<section id="page-permissions" hidden>
 <article><div class="heading"><h2>Approvals</h2></div><div class="pad" id="reviewList"></div></article>
 <article><div class="heading"><h2>Available tools</h2></div><div class="pad">
 <p>Enable tools in a chat or task. Each call needs your approval. Denying a request ends the task. Approval expires after five minutes or when the task times out.</p>
 <div id="catalog"></div><p>Workspace write changes your checkout after approval. Isolated edits stay in a Git worktree. Checks run in offline Docker. Review project permissions and external MCP commands in local.json.</p></div></article>
 </section>
-<section id="overview">
+<section id="page-overview">
 <div id="kpis" class="grid four"></div>
 <article class="resources"><div class="heading"><h2>System resources</h2><small id="span">Live samples</small></div><div class="grid four" id="hardware"></div></article>
 <div class="lower grid"><article><div class="heading"><h2>Recent tasks</h2><a href="#tasks">View all →</a></div><div id="recent"></div></article>
 <article><div class="heading"><h2>Inference</h2><a href="#settings">Configure →</a></div><div id="engine"></div></article></div>
 <article><div class="heading"><h2>Token throughput</h2><small>Live inference · completed averages over 5 min</small></div><div id="speed"></div></article>
 </section>
-<section id="chats" hidden>
+<section id="page-chats" hidden>
 <article class="threads"><div class="heading"><h2>Conversations</h2><button id="newChat">＋ New</button></div>
 <div class="chatViews"><button id="recentChats" aria-pressed="true">Recent</button><button id="archivedChats" aria-pressed="false">Archived</button></div>
 <div id="chatsBulk" class="bulk"></div><div id="chatList"></div></article>
@@ -58,13 +58,13 @@
 <button id="sendChat" class="primary">Send →</button></div>
 <small id="chatHint">Enter to send · Shift + Enter for a new line · Saved locally</small>
 </form></article></section>
-<section id="tasks" hidden><article><div class="heading filters"><input type="search" id="query" placeholder="Search task, role or model" aria-label="Search tasks"><select id="status" aria-label="Task status"><option value="">All statuses</option><option>running</option><option>queued</option><option>passed</option><option>escalated</option><option>cancelled</option></select><select id="taskScope" aria-label="Task view"><option value="all">All tasks</option><option value="chat">Chats</option><option value="ide">IDE requests</option><option value="archived">Archived chats</option></select><small id="count"></small></div><div id="tasksBulk" class="bulk"></div><div id="queue"></div></article></section>
-<section id="benchmarks" hidden>
+<section id="page-tasks" hidden><article><div class="heading filters"><input type="search" id="query" placeholder="Search task, role or model" aria-label="Search tasks"><select id="status" aria-label="Task status"><option value="">All statuses</option><option>running</option><option>queued</option><option>passed</option><option>escalated</option><option>cancelled</option></select><select id="taskScope" aria-label="Task view"><option value="all">All tasks</option><option value="chat">Chats</option><option value="ide">IDE requests</option><option value="archived">Archived chats</option></select><small id="count"></small></div><div id="tasksBulk" class="bulk"></div><div id="queue"></div></article></section>
+<section id="page-benchmarks" hidden>
 <article><div class="heading"><h2>Vision benchmarks</h2></div><div id="visionReports"></div></article>
 <article><div class="heading"><h2>Repository throughput</h2><select id="rate" aria-label="Benchmark metric"><option value="warm_per_minute">Validated / min · warm</option><option value="cold_per_minute">Validated / min · cold</option><option value="generation_tps">Decode tokens / s</option><option value="prompt_tps">Prompt tokens / s</option><option value="output_tps">Batch output / s</option></select></div><div id="ranking"></div></article>
 <div id="cloud" class="grid two"></div><article><div class="heading"><h2>Benchmark history</h2><small>Latest first</small></div><div id="history"></div></article>
 </section>
-<section id="settings" hidden><div class="grid two"><article><div class="heading"><h2>Worker settings</h2></div>
+<section id="page-settings" hidden><div class="grid two"><article><div class="heading"><h2>Worker settings</h2></div>
 <form id="limits" class="pad"><label>Default model<select name="default_model"></select></label><div class="grid two">
 <label>Concurrent agents<input name="slots" type="number" min="1" max="8" required></label>
 <label>Queue capacity<input name="queue_limit" type="number" min="1" max="128" required></label>
