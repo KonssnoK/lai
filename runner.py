@@ -249,7 +249,9 @@ def run(t):
             compare(t)
         else:
             execute(t,folder(t['id']),save)
-        if t['status']=='passed' and not t.get('provider') and not t.get('direct') and t.get('mode')!='read_only':
+        # A script chain that failed late still publishes the images its earlier steps made.
+        if ((t['status']=='passed' or (t.get('script') and t.get('artifacts'))) and not t.get('provider')
+                and not t.get('direct') and t.get('mode')!='read_only'):
             assets.publish(t,folder(t['id']),CFG['projects'][t['project']])
     except Exception as error:
         snapshot=read(folder(t['id'])/'task.json',{})

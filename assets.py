@@ -206,13 +206,18 @@ def unpack_images(blob,folder,project=None):
                 continue
             if (not entry.isfile() or not re.fullmatch(r'[\w-]{1,100}\.png',name)
                     or len(outputs)>=caps['outputs'] or not 0<entry.size<=min(budget,LIMIT) or entry.sparse):
-                raise ValueError('Invalid PNG archive or project limit exceeded')
+                why=(f'{name} is not a flat .png name' if not re.fullmatch(r'[\w-]{1,100}\.png',name) else
+                     f'more than {caps["outputs"]} PNGs' if len(outputs)>=caps['outputs'] else
+                     f'{name} is {entry.size>>20} MiB; the limit is {min(budget,LIMIT)>>20} MiB left of the output budget'
+                     if entry.size>min(budget,LIMIT) else f'{name} is not a regular file')
+                raise ValueError('Export refused: '+why)
             budget-=entry.size
             relative(name)
             content=archive.extractfile(entry).read()
             with Image.open(io.BytesIO(content),formats=['PNG']) as im:
                 if im.width*im.height>32000000:
-                    raise ValueError('Output too large')
+                    raise ValueError(f'Export refused: {name} is {im.width}x{im.height} ({im.width*im.height/1e6:.0f} megapixels); '
+                                     'the limit is 32 megapixels per image. Split it into pages.')
                 im.verify()
             target=folder/name
             with target.open('xb') as f:

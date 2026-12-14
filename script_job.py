@@ -153,8 +153,12 @@ def execute(task,folder,save):
             if out['exit']:
                 break
             continue
-        out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda limit=limit:max(1,limit),cancel=remaining,
-                  live=True)[0]
+        try:
+            out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda limit=limit:max(1,limit),
+                      cancel=remaining,live=True)[0]
+        except ValueError as error:
+            # A refused export fails this step only: earlier steps' images are still kept and published.
+            out=dict(exit=1,output=f'{name}: {error}',images=[])
         validation.append(dict(check=i+1,step=name,exit=out['exit']))
         queued+=out.get('prompts',[])
         step_images=[folder/n for n in out.get('images',[])]

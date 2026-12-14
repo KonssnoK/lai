@@ -201,3 +201,24 @@ class StepTimeoutTests(ChainTests):
             with patch.object(script_job,'check',fake_check),patch.object(runner.assets,'publish'):
                 runner.run(task)
         self.assertEqual(seen,[('render.py',14400,14400),('gate.py',3600,3600)])
+
+
+class LateFailureTests(ChainTests):
+    def test_refused_export_keeps_earlier_images(self):
+        uid=lai.run_script('demo','render',then=['gate'])
+        task=lai.read(lai.folder(uid)/'task.json')
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False):
+            if spec['checks'][0][1]=='render.py':
+                out=folder/'render-a'
+                out.mkdir()
+                (out/'a.png').write_bytes(b'png')
+                return [dict(command=spec['checks'][0],exit=0,output='ok',images=['render-a/a.png'])]
+            raise ValueError('Export refused: sheet.png is 6000x9000 (54 megapixels); the limit is 32 megapixels per image.')
+        task.update(status='running',start=time.time())
+        with patch.object(script_job,'check',fake_check),patch.object(runner.assets,'publish') as publish:
+            runner.run(task)
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertEqual(task['status'],'escalated')
+        self.assertIn('54 megapixels',task['issues'][0])
+        self.assertEqual(task['image_names'],{'output-0.png':'a.png'})
+        publish.assert_called_once()
