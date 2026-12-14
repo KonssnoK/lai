@@ -27,6 +27,7 @@ Call `options` before delegating in the active workspace. Use `current_project` 
 | submit | Queue project and goal with optional priority (-10 to 10), plan_source, mode (default worktree), role, model, context, reasoning_effort, inputs, shared brief, tools, workflow, parameters and expected_summary. Returns a task ID. |
 | parallel | Submit up to eight jobs. For one project pass shared (brief text) and inputs (read-only names) once. Each job takes its own snapshots at execution time and uses its own token budget. Earlier jobs may queue if a later entry is invalid. |
 | result | Get status and concise evidence by task_id. Set wait_seconds from 0 to 60 to reduce polling. A pending approval returns immediately. |
+| compare | Single-shot visual check of up to six crops in one prompt with one verdict. See [pipelines](PIPELINES.md). |
 | request_delivery | Ask the owner for a pick by artifact index or approval to install declared PNG targets. See [pipelines](PIPELINES.md). |
 | detail | Retrieve up to 3000 characters by task_id, kind (log or patch) and offset. Review sensitive material locally. |
 | cancel | Request cancellation at the next safe step. A running inference or command can take time to finish. |

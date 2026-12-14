@@ -23,7 +23,7 @@ import toolbox
 import workspace
 from cloud_usage import aggregate
 from common import clean, git, SECRET  # noqa: F401 (re-exported)
-from engine import CFG, ROOT, context_for, efforts, hardware, project_root
+from engine import CFG, ROOT, context_for, efforts, hardware, project_root, vision_context
 # Re-exported so dashboard, benches and tests keep one import surface.
 from runner import answer, conversation, fail, history, run  # noqa: F401
 from scheduler import lane_estimates, live_rates, load_for_task, order, worker  # noqa: F401
@@ -172,7 +172,8 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
     if CFG['models'][model].get('mmproj') and sum(
             Path(n).suffix.lower() in assets.IMAGE for n in set(inputs))>caps['views']:
         raise ValueError('Project view limit exceeded')
-    context = context_for(role,context) if not workflow else 0
+    images=sum(Path(n).suffix.lower() in assets.IMAGE for n in set(inputs)) if CFG['models'][model].get('mmproj') else 0
+    context = vision_context(role,images,context) if not workflow else 0
     return enqueue(project,goal,role,model,context,reasoning_effort=reasoning_effort,inputs=inputs,parameters=parameters,
                    shared=shared,workflow=workflow,expected_summary=expected_summary,tools=tools,mode=mode,priority=priority,plan_source=plan_source,
                    **({'vision_check':vision_check} if vision_check else {}))
@@ -214,6 +215,44 @@ def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off
         raise ValueError('Choose a project for this workspace mode')
     return enqueue(project or 'Local',goal,'prompt',model,context,direct=True,workflow=None,tools=tools,mode=mode,mcp_chat=mcp_chat,
                    parent_id=parent_id,turn=parent.get('turn',1)+1 if parent_id else 1,reasoning_effort=reasoning_effort)
+
+
+@mcp.tool()
+def compare(project:str,question:str,views:list[dict],model:str='',vision_check:str|None=None,
+            reasoning_effort:str='off',priority:int=0) -> str:
+    """Single-shot visual check: every view in one prompt, one JSON verdict, no agent loop or steps.
+    views: up to 6 of {"path":"@alias/file.png","box":[left,top,right,bottom],"scale":1-4}. Use result to read the verdict."""
+    refresh_settings()
+    model=model or next((m for m in CFG['models'] if m==CFG['default_model'] and CFG['models'][m].get('mmproj')),
+                        next((m for m in CFG['models'] if CFG['models'][m].get('mmproj')),''))
+    if project not in CFG['projects'] or not CFG['models'].get(model,{}).get('mmproj'):
+        raise ValueError('Choose a registered project and a vision model')
+    if not isinstance(question,str) or not 1<=len(question)<=2000 or SECRET.search(question):
+        raise ValueError('Enter a non-sensitive question of up to 2000 characters')
+    if vision_check is not None and (not isinstance(vision_check,str) or not calibration.CHECK.fullmatch(vision_check)):
+        raise ValueError('vision_check must be a check name from the vision calibration')
+    if type(priority)!=int or not -10<=priority<=10:
+        raise ValueError('Priority must be -10 to 10')
+    spec=CFG['projects'][project]
+    caps=assets.limits(spec)
+    if not isinstance(views,list) or not 1<=len(views)<=min(6,caps['views']):
+        raise ValueError(f"Give 1 to {min(6,caps['views'])} views")
+    clean_views=[]
+    for v in views:
+        if not isinstance(v,dict) or set(v)-{'path','box','scale'} or not isinstance(v.get('path'),str):
+            raise ValueError('Each view needs path and optional box and scale')
+        box,scale=v.get('box'),v.get('scale',1)
+        if box is not None and (not isinstance(box,list) or len(box)!=4 or not all(type(n) is int and n>=0 for n in box)):
+            raise ValueError('box must be four non-negative integers')
+        if type(scale) is not int or not 1<=scale<=4:
+            raise ValueError('scale must be 1 to 4')
+        if Path(assets.mounted(spec,v['path'])).suffix.lower() not in assets.IMAGE:
+            raise ValueError('Views must be images')
+        clean_views.append(dict(path=v['path'],box=box,scale=scale))
+    context=context_for('reviewer',min(CFG['max_context'],max(4096,-(-(2048*len(views)+3072)//1024)*1024)))
+    return enqueue(project,question,'reviewer',model,context,reasoning_effort=reasoning_effort,workflow=None,
+                   compare=clean_views,mode='read_only',priority=priority,inputs=sorted({v['path'] for v in clean_views}),
+                   **({'vision_check':vision_check} if vision_check else {}))
 
 
 @mcp.tool()
@@ -275,6 +314,8 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
     if t['status'] not in ('escalated','cancelled'):
         raise ValueError('Not retryable')
     effort=t.get('reasoning_effort','off') if reasoning_effort is None else reasoning_effort
+    if t.get('compare'):
+        return compare(t['project'],t['goal'],t['compare'],model or t['model'],t.get('vision_check'),effort,t.get('priority',0))
     if t.get('direct'):
         return prompt(t['goal'],model or t['model'],t['context'],effort,t.get('parent_id'),t.get('tools'),
                       t['project'] if t.get('mode') else None,t.get('mode'),mcp_chat=t.get('mcp_chat',False))

@@ -97,6 +97,20 @@ def project_root(project):
     return (ROOT / Path(os.path.expandvars(project['path'])).expanduser()).resolve()
 
 
+# Each retained image view costs up to 2048 model tokens plus its caption. Agents keep at most six frames.
+VIEW_TOKENS = 2600
+
+
+def vision_context(role, images, requested=None):
+    """Default context for a vision job: room for two views per image input, capped at six frames."""
+    if requested is not None or not images:
+        return context_for(role, requested)
+    needed = 6144 + VIEW_TOKENS*min(6, 2*images)
+    base = CFG.get('role_context',{}).get(role,CFG['context'])
+    cap = min(CFG.get('context_pool',CFG['context']*CFG['slots']),CFG.get('max_context',CFG['context']))
+    return context_for(role, min(cap, max(base, -(-needed//4096)*4096)))
+
+
 def context_for(role, requested=None):
     value = CFG.get('role_context',{}).get(role,CFG['context']) if requested is None else requested
     maximum = min(CFG.get('context_pool',CFG['context']*CFG['slots']),CFG.get('max_context',CFG['context']))

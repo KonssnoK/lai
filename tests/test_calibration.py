@@ -10,6 +10,7 @@ import agent
 import assets
 import calibration
 import lai
+import runner
 import store
 from bench import vision_detail
 
@@ -78,3 +79,56 @@ class CalibrationTests(TestCase):
         self.assertEqual(task['status'],'passed')
         self.assertEqual(task['verdict']['trust'],'calibrated')
         self.assertEqual(task['verdict']['self_reported_confidence'],.96)
+
+
+class VisionBudgetTests(TestCase):
+    def setUp(self):
+        self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store,'S',self.state))
+        self.art=self.state/'art'
+        self.art.mkdir()
+        for name in ('a.png','b.png'):
+            Image.new('RGB',(64,64),(200,0,0)).save(self.art/name)
+        self.enterContext(patch.dict(lai.CFG['projects']['demo'],path=str(self.state/'demo'),
+                                     mounts={'art':{'path':str(self.art),'files':['*.png']}},
+                                     permissions=dict(edit='allow',docker='allow')))
+        self.enterContext(patch.dict(lai.CFG,max_context=65536,context_pool=65536))
+        lai.demo()
+
+    def test_compare_single_shot(self):
+        views=[dict(path='@art/a.png',box=[0,0,32,32],scale=2),dict(path='@art/b.png')]
+        with self.assertRaises(ValueError):
+            lai.compare('demo','Same?',[dict(path='@art/a.png',scale=9)],model='qwen4-vision')
+        with self.assertRaises(ValueError):
+            lai.compare('demo','Same?',views,model='small')
+        uid=lai.compare('demo','Is the nose the same length?',views,model='qwen4-vision',vision_check='nose')
+        task=lai.read(lai.folder(uid)/'task.json')
+        task.update(status='running',start=time.time())
+        seen=[]
+        def infer(messages,*args):
+            seen.append(messages)
+            return json.dumps({'pass':False,'defects':['nose longer'],'confidence':.8}),dict(total_tokens=9,completion_tokens=3),{}
+        with patch.object(runner,'infer',infer):
+            lai.run(task)
+        result=lai.result(uid)
+        self.assertEqual(len(seen),1)
+        self.assertEqual(sum(p['type']=='image_url' for p in seen[0][1]['content']),2)
+        self.assertEqual(result['status'],'escalated')
+        self.assertEqual(result['verdict']['defects'],['nose longer'])
+        self.assertEqual(result['verdict']['trust'],'unverified')
+        self.assertEqual(lai.result(lai.retry(uid))['compare'],task['compare'])
+
+    def test_vision_context_and_compaction(self):
+        uid=lai.submit('demo','Compare',role='reviewer',model='qwen4-vision',inputs=['@art/a.png','@art/b.png'])
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertGreaterEqual(task['context'],6144+2600*4)
+        task.update(status='running',start=time.time(),context=16384)
+        pad='x'*3000
+        replies=iter([dict(action='view',path='@art/a.png'),dict(action='view',path='@art/b.png')]+
+                     [dict(action='read',path='calc.py',note=pad)]*5+
+                     [dict(action='finish',summary='same',verdict={'pass':True,'defects':[],'confidence':.9})])
+        with patch.object(agent,'infer',side_effect=lambda *a:(json.dumps(next(replies)),dict(total_tokens=5),{})), \
+                patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertEqual(task['status'],'passed')
+        self.assertTrue(task['compacted'])

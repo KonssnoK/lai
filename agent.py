@@ -177,14 +177,15 @@ class Session:
             if self.prompt>=self.window*.5:
                 task['checkpoint_files']=sorted(self.changed)[:20]
                 memory.try_checkpoint(self.folder.parent,task)
-            if self.prompt>=self.window*.85 and len(self.messages)>self.preamble+2 and not self.vision:
-                # Keep system, goal, approved brief and most recent complete action/result.
+            if self.prompt>=self.window*.85 and len(self.messages)>self.preamble+2:
+                # Keep system, goal, approved brief, image frames still under review and the latest action/result.
                 recent=self.messages[-2:]
-                self.messages=self.messages[:self.preamble]+recent
+                frames=[m for m in self.messages[self.preamble:-2] if self.vision and isinstance(m['content'],list)]
+                self.messages=self.messages[:self.preamble]+frames+recent
                 self.messages[-1]=dict(recent[-1],content=recent[-1]['content']+
                                        '\nEarlier actions compacted. Changed files '+str(sorted(self.changed))[:300])
                 task['compacted']=True
-                self.prompt=sum(len(m['content'].encode())+32 for m in self.messages)
+                self.prompt=sum(len(m['content'].encode())+32 if isinstance(m['content'],str) else 2200 for m in self.messages)
             limit = min(left-self.prompt,task.get('context',CFG['context'])-self.prompt,2048)
             if limit < 128:
                 raise RuntimeError('Context or token budget reached')
