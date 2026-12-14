@@ -149,6 +149,24 @@ class Tests(TestCase):
             self.assertIn('return a + b',lai.detail(uid,'patch'))
             self.assertIn('return a - b',(lai.S/'demo/calc.py').read_text())
 
+    def test_compaction_after_replace(self):
+        """A replace edit must not break later history compaction."""
+        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(
+                lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')):
+            lai.demo()
+            uid=lai.submit('demo','fix',context=4096)
+            task=lai.read(lai.folder(uid)/'task.json')
+            pad='x'*1500
+            replies=iter([dict(action='replace',path='calc.py',old='a - b',text='a + b',note=pad),
+                          dict(action='read',path='calc.py',note=pad),
+                          dict(action='finish',summary='Fixed addition')])
+            with patch.object(agent,'infer',side_effect=lambda *a:(json.dumps(next(replies)),dict(total_tokens=5),{})),patch.object(
+                    agent,'check',return_value=[dict(exit=0,output='ok')]):
+                agent.execute(task,lai.folder(uid),lai.save)
+            self.assertEqual(task['status'],'passed')
+            self.assertTrue(task['compacted'])
+            self.assertIn('return a + b',lai.detail(uid,'patch'))
+
     def test_retry_model(self):
         with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)):
             uid=lai.submit('demo','fix',model='small',context=8192)

@@ -351,10 +351,10 @@ def _execute(task,folder,save,history,parent,root):
                     name in files or not (root/name).exists()) and isinstance(action['text'],str) and not SECRET.search(value):
                 if kind=='replace':
                     old = action['old']
-                    original = (root/name).read_text('utf8') if name in files else ''
-                    if not old or original.count(old)!=1:
+                    current = (root/name).read_text('utf8') if name in files else ''
+                    if not old or current.count(old)!=1:
                         raise KeyError('Unique original substring required')
-                    value = original.replace(old,value,1)
+                    value = current.replace(old,value,1)
                     if SECRET.search(value):
                         raise RuntimeError('Sensitive edit')
                 if live:
