@@ -1,6 +1,7 @@
 from engine import CFG, comfy, infer, project_root, role_spec
 import assets
 import calibration
+import access as permissions_access
 import toolbox
 import workspace
 import memory
@@ -64,7 +65,19 @@ class Session:
 
     def __init__(self,task,folder,save,history,parent,root):
         self.task,self.folder,self.save,self.root=task,folder,save,root
-        project=self.project=CFG['projects'][task['project']]
+        project=CFG['projects'][task['project']]
+        pending=(task.get('access') or {}).get('pending')
+        if pending:
+            # Beyond the project's ceiling: the owner decides once, before the task reads anything.
+            review(task,folder,save,task_clock(task,folder,project.get('timeout',CFG['timeout'])),'access',
+                   dict(project=task['project'],mode=task.get('mode','worktree'),**pending),'ask')
+            granted=task['access'].setdefault('granted',{})
+            for key,items in pending.items():
+                granted[key]=sorted({*granted.get(key,[]),*items})
+            task['access']['pending']={}
+            task['access']['approved']=True
+            save(task)
+        project=self.project=permissions_access.effective(project,task)
         repo=self.repo=project_root(project)
         self.caps=assets.limits(project)
         chat=self.chat=bool(task.get('direct'))
@@ -101,7 +114,7 @@ class Session:
                 git(root,'apply','--index',folder.parent/resume['id']/'partial.patch')
             files=set()
         for name in ([] if live else git(root,'ls-files','-z').split('\0')):
-            if name and matches(name,project['files']) and safe(root,name):
+            if name and matches(name,project['files']) and safe(root,name) and not permissions_access.denied(project,name):
                 path = root/name
                 if path.is_file() and path.stat().st_size < 512000:
                     try:
@@ -485,9 +498,12 @@ class Session:
         if not self.writable:
             return DENIED
         # Say exactly why a write is refused: a bare "denied" makes the model retry the same write forever.
+        if permissions_access.denied(project,name):
+            return f'Not written: {name} is on the deny list (secrets, keys, .git).'
         if not safe(root,name) or not matches(name,project['editable']):
-            return (f'Not written: {name} is not editable in this project. Editable paths match: '
-                    f'{", ".join(project["editable"])}. Use a matching path, or finish and report that the path is not allowed.')
+            return (f'Not written: {name} is not editable in this task. Editable paths match: '
+                    f'{", ".join(project["editable"])}. Use a matching path, or finish and report that this task needs '
+                    'access={"write": [...]} for it.')
         if name not in self.files and (root/name).exists():
             return f'Not written: {name} exists but is outside this task\'s files.'
         if not isinstance(action['text'],str):

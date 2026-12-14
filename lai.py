@@ -10,7 +10,7 @@ import sys
 import time
 import os
 
-from filelock import Timeout
+from filelock import FileLock, Timeout
 from mcp.server.fastmcp import Context, FastMCP
 
 import assets
@@ -19,6 +19,7 @@ import cleanup
 import creative
 import delivery
 import memory
+import access as permissions_access
 import script_job
 import store
 import toolbox
@@ -49,6 +50,8 @@ def options() -> dict:
             'parameters':{p:{w:v.get('parameters',{}) for w,v in spec.get('workflows',{}).items()}
                           for p,spec in CFG['projects'].items()},
             'mounts':{p:list(spec.get('mounts',{})) for p,spec in CFG['projects'].items()},
+            'access':{p:dict(**permissions_access.ceiling(spec),deny=permissions_access.DENY+list((spec.get('access') or {}).get('deny',[])))
+                      for p,spec in CFG['projects'].items()},
             'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],
             'vision_calibration':calibration.summary(store.S),
             'code':version.status(engine_record()),
@@ -160,16 +163,20 @@ BRIEF_MAX=32000  # characters for a goal, a shared brief or a chat prompt; agent
 def submit(project:str,goal:str,role:str='developer',model:str='',expected_summary:str|None=None,
            context:int|None=None,workflow:str|None=None,inputs:list[str]|None=None,
            parameters:dict|list[dict]|None=None,shared:str='',reasoning_effort:str='off',tools:list[str]|None=None,
-           mode:str='worktree',priority:int=0,plan_source:str|None=None,vision_check:str|None=None) -> str:
+           mode:str='worktree',priority:int=0,plan_source:str|None=None,vision_check:str|None=None,
+           access:dict|None=None) -> str:
     """Queue a registered project. Choose worktree (HEAD), read_only or workspace_write (live, approval required).
-    For vision reviews, vision_check names the labelled check (see options vision_calibration) so a pass can be calibrated."""
+    For vision reviews, vision_check names the labelled check (see options vision_calibration) so a pass can be calibrated.
+    access={"read": [patterns], "write": [patterns]} asks for extra paths for this task. Inside the project's ceiling
+    (options().access) they are granted at once; beyond it the owner approves when the task starts. Write grants apply
+    to worktree tasks. result() shows what was granted."""
     return queue_job(project,goal,role,model,expected_summary,context,workflow,inputs,parameters,shared,reasoning_effort,
-                     tools,mode,priority,plan_source,vision_check)
+                     tools,mode,priority,plan_source,vision_check,access=access)
 
 
 def queue_job(project,goal,role='developer',model='',expected_summary=None,context=None,workflow=None,inputs=None,
               parameters=None,shared='',reasoning_effort='off',tools=None,mode='worktree',priority=0,plan_source=None,
-              vision_check=None,resume_from=None):
+              vision_check=None,resume_from=None,access=None):
     """submit, plus resume_from: an earlier task whose partial.patch the new job starts from."""
     refresh_settings()
     model = model or CFG['default_model']
@@ -205,12 +212,17 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
         raise ValueError('Priority must be -10 to 10')
     tools=toolbox.validate(tools,spec)
     workspace.validate(mode,tools)
+    request=permissions_access.validate(access)
+    granted,pending=permissions_access.resolve(spec,request)
     if mode=='worktree' and not workflow:
-        stale=uncommitted(spec,goal+'\n'+(shared if isinstance(shared,str) else ''),writes=preset['edits'])
+        # Check against what the task will be allowed once its access is settled, so a path it cannot reach fails here.
+        view=permissions_access.effective(spec,dict(mode=mode,access=dict(granted={k:granted.get(k,[])+pending.get(k,[])
+                                                                          for k in ('read','write')})))
+        stale=uncommitted(view,goal+'\n'+(shared if isinstance(shared,str) else ''),writes=preset['edits'])
         if stale:
             raise ValueError('The goal names files agents cannot see: '+', '.join(stale)+'. Agents work in a worktree at HEAD '
-                             'and see only files matching the project file patterns. Commit the file, or ask the LAI '
-                             'maintainer to add its pattern.')
+                             'and see only committed files their access allows. Commit the file, or pass '
+                             'access={"read": [...], "write": [...]} for it.')
     if workflow and mode!='worktree':
         raise ValueError('Workflows do not support live workspaces')
     if workflow and tools:
@@ -237,6 +249,8 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
     extra={'vision_check':vision_check} if vision_check else {}
     if resume_from:
         extra['resume_from']=resume_from
+    if request:
+        extra['access']=dict(requested=request,granted=granted,pending=pending)
     if context and len(goal)+len(shared)>context:
         # The goal and brief sit in the first message, which every step resends and compaction keeps.
         # At about four characters per token, this holds them to a quarter of the window.
@@ -495,7 +509,8 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
     resume=task_id if t.get('partial') and (folder(task_id)/'partial.patch').is_file() and t.get('mode','worktree')=='worktree' else None
     return queue_job(t['project'],t['goal'],t.get('role_hint',t['role']),model or original,t.get('expected_summary'),
                      t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
-                     t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'),t.get('vision_check'),resume)
+                     t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'),t.get('vision_check'),resume,
+                     access=(t.get('access') or {}).get('requested'))
 
 
 @mcp.tool()
@@ -615,6 +630,19 @@ def main(argv):
         # 'auto' is the older spelling, still sent by clients started before the flag existed.
         idle=any(a in ('--exit-when-idle','auto') for a in argv[2:])
         wait=float(argv[argv.index('--wait')+1]) if '--wait' in argv[2:] else 0
+        if wait:
+            # A replacement worker loaded its code when it was started, but takes over only when the previous one
+            # has drained, maybe much later. If the checkout changed meanwhile, start fresh instead of running stale code.
+            try:
+                with FileLock(store.S/'worker.lock',timeout=wait):
+                    pass
+            except Timeout:
+                return
+            if version.fingerprint()!=version.RUNNING['fingerprint']:
+                with (store.S/'worker.log').open('ab') as log:
+                    sp.Popen([sys.executable,ROOT/'lai.py','worker',*(['--exit-when-idle'] if idle else [])],
+                             cwd=ROOT,stdin=sp.DEVNULL,stdout=log,stderr=log)
+                return
         try:
             worker(exit_when_idle=idle,wait=wait)
         except Timeout:

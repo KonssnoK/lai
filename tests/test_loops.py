@@ -191,5 +191,5 @@ class RefusedWriteTests(EditVisibilityTests):
                 return json.dumps(dict(action='write',path='calc.py',text=FIX)),dict(total_tokens=1),{}
             with patch.object(agent,'infer',infer),self.assertRaisesRegex(RuntimeError,'Loop'):
                 agent.execute(task,lai.folder(uid),lai.save)
-        self.assertIn('calc.py is not editable in this project. Editable paths match: lai_*.py',seen[1])
+        self.assertIn('calc.py is not editable in this task. Editable paths match: lai_*.py',seen[1])
         self.assertEqual(task['steps'],24)  # warned at 12, ended at 24: refused writes are not progress
