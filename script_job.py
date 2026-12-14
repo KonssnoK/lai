@@ -10,11 +10,13 @@ commands with `then`: each later step sees every earlier step's PNGs and result.
 """
 import json
 import shutil
+import time
 
 import assets
 from agent import git, matches, safe
 from common import SECRET, task_clock
-from engine import CFG, HTTP, project_root
+import store
+from engine import CFG, HTTP, context_for, project_root
 from permissions import review
 from sandbox import check, live_binds, network_mode
 
@@ -23,13 +25,51 @@ MAX_FILES=16
 FILE_BYTES=65536
 FILES_BYTES=262144
 MAX_STEPS=4
+VISION='vision'      # built-in chain step: yes/no questions per image, answered by the vision model
+MAX_VISION_IMAGES=64
+VISION_POLL=2.0     # seconds between checks on the queued vision jobs
+SKIP=['*_mask.png','*_sheet.png','*mask*.png']
 
 
-def validate(project,command,args,files,then):
+def live_path(project,name):
+    """Host path for /live/<alias>/<relative path>, which must stay inside that live mount."""
+    parts=name.split('/') if isinstance(name,str) else []
+    mounts=project.get('live_mounts') or {}
+    if len(parts)<4 or parts[:2]!=['','live'] or parts[2] not in mounts or any(x in ('','.','..') for x in parts[3:]):
+        raise ValueError('reference must be a /live/<alias>/... path of a live mount')
+    root=project_root(mounts[parts[2]]).resolve()
+    path=(root/'/'.join(parts[3:])).resolve()
+    if root not in path.parents or not path.is_file():
+        raise ValueError('reference not found inside the live mount: '+name)
+    return path
+
+
+def validate_vision(project,spec,required):
+    """The vision step's settings: questions [{q, pass_if yes|no, check?}], optional reference and model."""
+    if spec is None:
+        return None
+    if not isinstance(spec,dict) or set(spec)-{'questions','reference','model','skip','max_images'}:
+        raise ValueError('vision must be {"questions": [{"q", "pass_if", "check"}], "reference", "model"}')
+    questions=spec.get('questions')
+    if (not isinstance(questions,list) or not 1<=len(questions)<=8 or not all(
+            isinstance(q,dict) and isinstance(q.get('q'),str) and 0<len(q['q'])<=300 and q.get('pass_if','yes') in ('yes','no')
+            and set(q)<={'q','pass_if','check'} and (q.get('check') is None or isinstance(q['check'],str)) for q in questions)):
+        raise ValueError('vision.questions must be 1 to 8 of {"q": text, "pass_if": "yes"|"no", "check": name}')
+    if spec.get('reference'):
+        live_path(project,spec['reference'])
+    model=spec.get('model') or project.get('vision_model') or 'qwen4-lora-vision'
+    if model not in CFG['models'] or not CFG['models'][model].get('mmproj'):
+        raise ValueError('vision.model must be a vision model: '+', '.join(k for k,m in CFG['models'].items() if m.get('mmproj')))
+    return spec
+
+
+def validate(project,command,args,files,then,vision=None):
     """Raise ValueError unless the request fits the limits. Returns the step names."""
     steps=[command,*(then or [])]
-    if len(steps)>MAX_STEPS or not all(isinstance(s,str) and s in project.get('commands',{}) for s in steps):
-        raise ValueError(f'Commands must be registered for the project, up to {MAX_STEPS} in a chain')
+    if (len(steps)>MAX_STEPS+1 or not all(isinstance(s,str) and (s in project.get('commands',{}) or (s==VISION and i))
+                                          for i,s in enumerate(steps))):
+        raise ValueError(f'Commands must be registered for the project, up to {MAX_STEPS} in a chain, plus the built-in vision step')
+    validate_vision(project,vision,VISION in steps)
     if args is not None and (not isinstance(args,list) or len(args)>MAX_ARGS or
                              not all(isinstance(a,str) and len(a)<=1000 and not SECRET.search(a) for a in args)):
         raise ValueError(f'args must be up to {MAX_ARGS} strings of up to 1000 characters, without credentials')
@@ -72,7 +112,7 @@ def comfy_timing(queued):
 
 def execute(task,folder,save):
     project=CFG['projects'][task['project']]
-    steps=validate(project,task['script'],task.get('args'),task.get('files'),task.get('then'))
+    steps=validate(project,task['script'],task.get('args'),task.get('files'),task.get('then'),task.get('vision'))
     default=project.get('script_timeout',project.get('command_timeout',90))
     # script_timeouts gives single commands their own limit, e.g. a batch that runs for hours.
     limits=[int((project.get('script_timeouts') or {}).get(s,default)) for s in steps]
@@ -98,7 +138,7 @@ def execute(task,folder,save):
         (root/rel).parent.mkdir(parents=True,exist_ok=True)
         (root/rel).write_text(text,encoding='utf8')
         files.add(rel)
-    commands=[project['commands'][s]+(task.get('args') or [] if i==0 else []) for i,s in enumerate(steps)]
+    commands=[[] if s==VISION else project['commands'][s]+(task.get('args') or [] if i==0 else []) for i,s in enumerate(steps)]
     review(task,folder,save,remaining,'docker',dict(image=project['image'],commands=commands,network=network_mode(project) or False,
            script=steps,files=sorted(task.get('files') or {}),code_mounts=project.get('code_mounts',{}),
            live_mounts={a:m['path'] for a,m in (project.get('live_mounts') or {}).items()}),
@@ -117,6 +157,14 @@ def execute(task,folder,save):
             if out.get('result'):
                 shutil.copyfile(folder/out['result'],shelf/'result.json')
         limit=limits[i]
+        if name==VISION:
+            out=vision_step(task,folder,project,images,results,i,remaining)
+            validation.append(dict(check=i+1,step=name,exit=out['exit']))
+            results[name]=json.loads((folder/out['result']).read_text('utf8'))
+            step_images=[]
+            if out['exit']:
+                break
+            continue
         out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda limit=limit:max(1,limit),cancel=remaining,
                   live=True)[0]
         validation.append(dict(check=i+1,step=name,exit=out['exit']))
@@ -145,3 +193,58 @@ def execute(task,folder,save):
         task.update(status='escalated',escalation=f"Script {step} exited {out['exit']}",issues=[out['output'][-400:]])
     else:
         task.update(status='passed',confidence='script exit 0')
+
+
+def vision_step(task,folder,project,images,results,index,remaining):
+    """Queue one yes/no check per image in the agent lane, wait for all, and write their answers as this step's
+    result.json. Settings come from run_script(vision=...) or from a "vision" block in an earlier step's result.json,
+    which may also map single files to their own questions under "by_image"."""
+    earlier=[r for r in results.values() if isinstance(r,dict) and isinstance(r.get('vision'),dict)]
+    spec=task.get('vision') or (earlier[-1]['vision'] if earlier else None)
+    if not spec:
+        raise ValueError('The vision step needs vision={"questions": [...]} or a "vision" block in an earlier result.json')
+    by_image=spec.get('by_image') or {}
+    base={k:v for k,v in spec.items() if k!='by_image'}
+    validate_vision(project,base,True)
+    skip=spec.get('skip',SKIP)
+    picked=[p for p in images if p.suffix.lower()=='.png' and not matches(p.name,skip)][:int(spec.get('max_images',MAX_VISION_IMAGES))]
+    jobs={}
+    for p in picked:
+        own=dict(base,**(by_image.get(p.name) or {}))
+        validate_vision(project,own,True)
+        views=([dict(file=str(live_path(project,own['reference'])),label='reference '+own['reference'])] if own.get('reference') else [])
+        views.append(dict(file=str(p),label='candidate '+p.name))
+        model=own.get('model') or project.get('vision_model') or 'qwen4-lora-vision'
+        context=context_for('reviewer',min(CFG['max_context'],max(4096,-(-(2048*len(views)+3072)//1024)*1024)))
+        jobs[p.name]=store.enqueue(task['project'],f"Vision check of {p.name} for script task {task['id'][:8]}",'reviewer',model,context,
+                                   reasoning_effort='off',compare=views,questions=own['questions'],internal=True,mode='read_only',
+                                   priority=task.get('priority',0),parent_task=task['id'],inputs=[])
+    task['vision_tasks']=jobs
+    store.save(task)
+    while True:
+        try:
+            remaining()
+        except InterruptedError:
+            for uid in jobs.values():
+                (store.folder(uid)/'cancel').touch()
+            raise
+        records={name:store.read(store.folder(uid)/'task.json') for name,uid in jobs.items()}
+        if all(r['status'] in ('passed','rejected','escalated','cancelled') for r in records.values()):
+            break
+        time.sleep(VISION_POLL)
+    report=[]
+    for name,r in records.items():
+        report.append(dict(file=name,task=r['id'],status=r['status'],pass_=r['status']=='passed',
+                           answers=r.get('answers',[]),error=r.get('escalation')))
+    for entry in report:
+        entry['pass']=entry.pop('pass_')
+    shelf=folder/f'vision-{index}'
+    shelf.mkdir(exist_ok=True)
+    (shelf/'result.json').write_text(json.dumps(dict(images=report),indent=1),encoding='utf8')
+    passed=sum(e['pass'] for e in report)
+    failed_runs=[e for e in report if e['status'] in ('escalated','cancelled')]
+    return dict(exit=1 if failed_runs and len(failed_runs)==len(report) else 0,
+                output=f'Vision: {passed} of {len(report)} images passed every question'+
+                       (f'; {len(failed_runs)} checks failed to run' if failed_runs else ''),
+                images=[],result=(shelf/'result.json').relative_to(folder).as_posix())
+

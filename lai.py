@@ -307,12 +307,16 @@ def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off
 
 @mcp.tool()
 def run_script(project:str,command:str,note:str='',priority:int=0,args:list[str]|None=None,
-               files:dict[str,str]|None=None,then:list[str]|None=None) -> str:
+               files:dict[str,str]|None=None,then:list[str]|None=None,vision:dict|None=None) -> str:
     """Queue approved project commands to run in the sandbox with no model: no agent slot, no context, no LLM steps.
     For long plain loops such as a render backlog. args are appended to the first command. files (up to 16 small text
     files, 64 KiB each) are written into the job's copy of the repo, so data rounds need no commit. then chains up to
     three more registered commands; each sees earlier steps' PNGs and result.json under /inputs/steps/<n>/.
-    Each step runs up to the project's script_timeout. Returns a task ID."""
+    Each step runs up to the project's script_timeout. The built-in step "vision" in then asks the vision model
+    yes/no questions about every PNG earlier steps exported: vision={"questions": [{"q": "...", "pass_if": "yes"|"no",
+    "check": "calibrated check name"}], "reference": "/live/<alias>/ref.png", "model": "..."}, or a "vision" block in an
+    earlier step's result.json (with optional "by_image": {file: {...}}). Its answers become that step's result.json.
+    Returns a task ID."""
     refresh_settings()
     spec=CFG['projects'].get(project)
     if not spec or command not in spec.get('commands',{}):
@@ -323,8 +327,8 @@ def run_script(project:str,command:str,note:str='',priority:int=0,args:list[str]
         raise ValueError('Priority must be -10 to 10')
     if not isinstance(note,str) or len(note)>400 or SECRET.search(note):
         raise ValueError('Invalid note')
-    steps=script_job.validate(spec,command,args,files,then)
-    extra={k:v for k,v in dict(args=args,files=files,then=then).items() if v}
+    steps=script_job.validate(spec,command,args,files,then,vision)
+    extra={k:v for k,v in dict(args=args,files=files,then=then,vision=vision).items() if v}
     return enqueue(project,('Script '+' > '.join(steps)+(': '+note if note else '')),'developer',CFG['default_model'],0,
                    reasoning_effort='off',script=command,mode='worktree',priority=priority,**extra)
 
