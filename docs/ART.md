@@ -89,6 +89,28 @@ For your own reviewed graph add a `parameters` object alongside `graph` and `out
 }
 ```
 
+### Capture a graph your own code builds
+
+If your pipeline builds its graph in code and POSTs it to `/prompt`, run it once against the local ComfyUI, then capture that job from ComfyUI's history.
+
+```powershell
+# Preview the proposed parameter map for the newest job
+.\lai.cmd capture-workflow
+# Or a specific job, or a saved /prompt request body
+.\lai.cmd capture-workflow --prompt-id <id>
+.\lai.cmd capture-workflow --file request.json
+# Add it to local.json under the project (local.json is backed up first)
+.\lai.cmd capture-workflow --register my_project expression_edit
+```
+
+The proposal exposes:
+- image-loading nodes as `init`, `mask` or `image` slots, from the node class and title
+- the sampler's positive and negative text encoders as `prompt` and `negative`, traced through conditioning combiners
+- `seed`, `denoise`, `steps` and `cfg`
+- each LoRA loader's model and clip strengths, from -2 to 2
+
+Everything else stays fixed. Registration refuses to overwrite an existing workflow. Review and narrow the ranges, add enums for file choices and set `output` before use.
+
 Only expose safe scalar fields. Use enums for file selections. Input images use mount references. LAI uploads a uniquely named PNG to local ComfyUI, preserving alpha. ComfyUI can retain input copies and prompt history. Omitted optional fields retain their graph defaults. The requesting client supplies parameters explicitly. LAI never clears the shared queue or interrupts another job.
 
 The worker checks the training lock, ComfyUI activity and available VRAM before GPU inference. Auto reserves the GPU whenever ComfyUI responds. Mixed can use spare VRAM when idle. A lock blocks workflow dispatch and sends agent inference to CPU. These checks cannot prevent another process from starting after dispatch. Running tasks drain before LAI releases its own GPU model.

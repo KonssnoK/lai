@@ -437,6 +437,9 @@ def main(argv):
         print(profile(argv[2]))
     elif cmd=='cleanup':
         sys.exit(cleanup.main(argv[2:]))
+    elif cmd=='capture-workflow':
+        import workflow_capture
+        sys.exit(workflow_capture.main(argv[2:]))
 
 
 if __name__=='__main__':
