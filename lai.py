@@ -29,13 +29,26 @@ from agent import execute, clean, git, SECRET, token_progress
 from engine import CFG, S, ROOT, Engine, hardware, comfy, context_for, tuning, validate_tuning, project_root
 
 
+_settings_error=None
+
+
 def refresh_settings():
+    """Apply saved dashboard settings. Keep the last valid values if the file is unusable."""
+    global _settings_error
     if S!=ROOT/'state':
         return
     changed=refresh_catalog()
-    settings=read(S/'dashboard-settings.json')
-    if settings:
-        CFG.update(validate_tuning(settings))
+    try:
+        settings=read(S/'dashboard-settings.json')
+        if settings:
+            CFG.update(validate_tuning(settings))
+        _settings_error=None
+    except (OSError,ValueError,TypeError,KeyError) as error:
+        message=f'Ignoring state/dashboard-settings.json: {error}'
+        if message!=_settings_error:
+            # stderr only: stdout carries the MCP protocol.
+            print(message,file=sys.stderr,flush=True)
+            _settings_error=message
     return changed
 
 mcp = FastMCP('lai')

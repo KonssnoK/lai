@@ -189,3 +189,23 @@ class Tests(TestCase):
             self.assertFalse((lai.folder(uid)/'change.patch').exists())
             lai.cancel(uid)
             self.assertTrue((lai.folder(uid)/'cancel').exists())
+
+
+class SettingsTests(TestCase):
+    def test_invalid_dashboard_settings_keep_last_values(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/'state').mkdir()
+            before=dict(engine.tuning())
+            bad=dict(before,default_model='removed-model')
+            lai.write(root/'state'/'dashboard-settings.json',bad)
+            with patch.object(lai,'ROOT',root),patch.object(lai,'S',root/'state'), \
+                    patch.object(lai,'refresh_catalog',return_value=False), \
+                    patch('sys.stderr') as err:
+                lai.refresh_settings()
+                lai.refresh_settings()
+                (root/'state'/'dashboard-settings.json').write_text('{broken','utf8')
+                lai.refresh_settings()
+            self.assertEqual(engine.tuning(),before)
+            # Each distinct problem is reported once, not on every scheduler pass.
+            self.assertEqual(sum('Ignoring' in str(c) for c in err.write.call_args_list),2)
