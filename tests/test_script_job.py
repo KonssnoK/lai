@@ -31,7 +31,7 @@ class ScriptJobTests(TestCase):
         task=lai.read(lai.folder(uid)/'task.json')
         self.assertEqual((task['script'],task['context'],task['priority']),('filler',0,-1))
         seen={}
-        def fake_check(folder,root,files,spec,remaining,cancel=None):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False):
             seen.update(checks=spec['checks'],timeout=spec['command_timeout'],limit=remaining(),cancel=cancel is not None)
             png=folder/'render-x'/'a.png'
             png.parent.mkdir()
@@ -115,7 +115,7 @@ class ChainTests(TestCase):
         self.assertEqual(lai.result(uid)['file_names'],['jobs/r1.json'])
         self.assertNotIn('files',lai.result(uid))
         calls=[]
-        def fake_check(folder,root,files,spec,remaining,cancel=None):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False):
             command=spec['checks'][0]
             calls.append(dict(command=command,job=(root/'jobs/r1.json').read_text(),staged='jobs/r1.json' in files,
                               shelf=sorted(p.name for p in (folder/'inputs'/'steps'/'0').glob('*')) if (folder/'inputs').exists() else []))
