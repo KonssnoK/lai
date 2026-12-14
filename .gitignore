@@ -7,3 +7,7 @@ __pycache__/
 local.json
 local.json.bak*
 .env*
+
+# Agent feedback mailbox: notes hold private paths and project details. Only the protocol is committed.
+feedback/*
+!feedback/README.md
