@@ -220,7 +220,7 @@ def ask_questions(t,path,content,questions,remaining):
                 raise ValueError('answer shape')
             entry=dict(q=q['q'],check=q.get('check'),answer=said,pass_if=q.get('pass_if','yes'),ok=said==q.get('pass_if','yes'),
                        self_reported_confidence=confidence,notes=clean(str(a.get('notes','')))[:300])
-            entry.update(calibration.trust(store.S,t['model'],t['project'],q.get('check'),confidence))
+            entry.update(calibration.trust(store.S,t['model'],t['project'],calibration.check_name(q['q'],q.get('check')),confidence))
             out.append(entry)
     except (ValueError,TypeError,KeyError) as error:
         raise RuntimeError('Model returned no valid answers') from error

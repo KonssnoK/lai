@@ -166,3 +166,16 @@ class ReviewLoopTests(VisionStepTests):
         self.assertEqual(len(__import__('calibration').labels(store.S,'demo')),3)
         with self.assertRaisesRegex(ValueError,'Label 1'):
             lai.label_vision('demo',[{'task':uid,'image':'zzz.png','check':'nude_lower','correct_answer':'no'}])
+
+
+class UnnamedQuestionLabelTests(VisionStepTests):
+    def test_label_by_question_text_without_check_name(self):
+        q='Does it look like ancient Greece, with no baroque furniture?'
+        uid=store.enqueue('demo','v','reviewer',self.vision_model,4096,'off',internal=True,mode='read_only',vision_items=[])
+        t=lai.read(lai.folder(uid)/'task.json')
+        t.update(status='passed',images=[{'file':'tavern.png','pass':True,'answers':[{'q':q,'answer':'yes','self_reported_confidence':.9}]}])
+        lai.save(t)
+        out=lai.label_vision('demo',[{'task':uid,'image':'tavern.png','check':q,'correct_answer':'no'}])
+        key=__import__('calibration').check_name(q)
+        self.assertEqual(out['checks'][self.vision_model][key]['high']['count'],1)
+        self.assertEqual(key,'does_it_look_like_ancient_greece_with_no_baroque_furniture')

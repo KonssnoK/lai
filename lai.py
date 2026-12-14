@@ -561,13 +561,14 @@ def label_vision(project:str,labels:list[dict]) -> dict:
                 raise ValueError('unknown task for this project')
             entries=t.get('images') or [dict(file=label.get('image'),answers=t.get('answers',[]))]
             entry=next(e for e in entries if e.get('file')==label['image'])
-            wanted=label.get('check'),label.get('question')
-            answer=next(a for a in entry['answers'] if (wanted[0] and a.get('check')==wanted[0]) or (wanted[1] and a.get('q')==wanted[1])
-                        or (not any(wanted) and len(entry['answers'])==1))
-            check=answer.get('check') or label.get('check')
+            # "check" may be the check name or the exact question text; "question" is the text.
+            wanted=[w for w in (label.get('check'),label.get('question')) if w]
+            answer=next(a for a in entry['answers'] if (wanted and (a.get('check') in wanted or a.get('q') in wanted))
+                        or (not wanted and len(entry['answers'])==1))
+            check=calibration.check_name(answer.get('q'),answer.get('check'))
             truth=str(label['correct_answer']).strip().lower()
-            if truth not in ('yes','no') or not check or not calibration.CHECK.fullmatch(check):
-                raise ValueError('needs correct_answer yes or no, and a check name')
+            if truth not in ('yes','no'):
+                raise ValueError('needs correct_answer yes or no')
         except (KeyError,StopIteration,TypeError,ValueError) as error:
             raise ValueError(f'Label {n}: {error if isinstance(error,ValueError) else "no matching task, image or answer"}') from None
         rows.append(dict(case=check,confidence=answer['self_reported_confidence'],correct=answer['answer']==truth,

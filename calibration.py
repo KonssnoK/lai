@@ -5,6 +5,14 @@ import re
 CHECK=re.compile(r'[\w-]{1,64}')
 
 
+def check_name(question,check=None):
+    """The calibration key of a vision question: its check name, or a slug of its text when it has none."""
+    if check and CHECK.fullmatch(check):
+        return check
+    slug=re.sub(r'[^a-z0-9]+','_',str(question).lower()).strip('_')[:64]
+    return slug or 'unnamed'
+
+
 def band(confidence):
     return 'high' if confidence>=.9 else 'medium' if confidence>=.7 else 'low'
 
