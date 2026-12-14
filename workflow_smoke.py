@@ -1,5 +1,4 @@
 """Submit the bundled non-generative preview through the actual queue."""
-import sys
 import uuid
 from pathlib import Path
 import lai
@@ -12,8 +11,7 @@ if __name__=='__main__':
     store.S = store.S/'workflow-smoke'/uuid.uuid4().hex
     store.S.mkdir(parents=True)
     uid=lai.submit('demo','Verify preview',role='creative',workflow='diagnostic',parameters={'color':255})
-    sys.argv=['lai.py','worker','auto']
-    lai.worker()
+    lai.worker(exit_when_idle=True)
     outcome=lai.result(uid)
     print(outcome)
     assert outcome['status']=='passed' and outcome['validation'][0]['size']==[64,64]

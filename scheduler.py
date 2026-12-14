@@ -1,7 +1,6 @@
 """The worker loop: admit queued tasks by slot, context pool, model and device."""
 from concurrent.futures import ThreadPoolExecutor
 from statistics import median
-import sys
 import time
 
 from filelock import FileLock
@@ -79,7 +78,8 @@ def load_for_task(engine,t,key,reason):
     save(t)
 
 
-def worker():
+def worker(exit_when_idle=False):
+    """Dispatch queued tasks. With exit_when_idle, stop once no client, job or queued task remains."""
     engine = Engine()
     with FileLock(store.S/'worker.lock',timeout=0),gateway.serve(store.S) as provider,ThreadPoolExecutor(max(8,CFG['slots']+1)) as pool:
         for t in tasks():
@@ -92,7 +92,7 @@ def worker():
         signal.touch()
         try:
             while True:
-                if len(sys.argv)>2 and not busy and not any(
+                if exit_when_idle and not busy and not any(
                     psutil.pid_exists(int(p.stem)) for p in store.S.glob('*.client') if p.stem.isdigit()
                 ) and not any(t['status']=='queued' for t in tasks()):
                     break

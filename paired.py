@@ -4,7 +4,6 @@ import ast
 import json
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import uuid
@@ -40,8 +39,7 @@ def local_fix(run):
     assert (run/'demo/calc.py').read_text()==SOURCE
     uid=lai.submit('demo',GOAL+' Read calc.py, write corrected calc.py, then finish.',model='small')
     lai.profile('creative')
-    sys.argv=['lai.py','worker','auto']
-    lai.worker()
+    lai.worker(exit_when_idle=True)
     task=lai.result(uid)
     correction=(lai.folder(uid)/'tree/calc.py').read_text()
     if task['status']!='passed' or not valid(correction):

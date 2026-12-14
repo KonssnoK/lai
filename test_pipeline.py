@@ -139,10 +139,10 @@ class PipelineTests(TestCase):
             engine.key=key
             t.update(status='running',start=time.time(),device=key[1])
             lai.save(t)
-        with patch.object(sys,'argv',['lai.py','worker','auto']),patch.object(scheduler,'run',run),\
+        with patch.object(scheduler,'run',run),\
                 patch.object(scheduler,'training_busy',return_value=False),patch.object(scheduler,'comfy',return_value=0),\
                 patch.object(scheduler,'load_for_task',load):
-            lai.worker()
+            lai.worker(exit_when_idle=True)
         self.assertEqual(lai.result(text)['device'],'cpu')
         self.assertEqual(lai.result(render)['status'],'passed')
         rows=[dict(status='passed',seconds=42,workflow='paint'),dict(status='queued',workflow='paint')]

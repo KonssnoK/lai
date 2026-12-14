@@ -401,7 +401,7 @@ def supervise(server):
             with FileLock(store.S/'worker.lock',timeout=0):
                 pass
             with (store.S/'worker.log').open('ab') as log:
-                proc=sp.Popen([sys.executable,ROOT/'lai.py','worker','auto'],cwd=ROOT,
+                proc=sp.Popen([sys.executable,ROOT/'lai.py','worker','--exit-when-idle'],cwd=ROOT,
                               stdin=sp.DEVNULL,stdout=log,stderr=log)
             while proc.poll() is None and not server.stop_event.wait(2):
                 pass

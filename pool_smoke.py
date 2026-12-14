@@ -1,5 +1,4 @@
 """Exercise context admission, mixed role sizes and Docker with an isolated CPU worker."""
-import sys
 import uuid
 
 import engine
@@ -28,8 +27,7 @@ def main():
                goal='Read calc.py and fix add to sum its inputs. Write the corrected file then finish.')
           for n in (8192,8192,8192,8192,32768)]
     ids=lai.parallel(jobs)
-    sys.argv=['lai.py','worker','auto']
-    lai.worker()
+    lai.worker(exit_when_idle=True)
     tasks=[lai.read(lai.folder(uid)/'task.json') for uid in ids]
     for t in tasks:
         print(t['context'],t['status'],t['tokens'],t['seconds'],t['escalation'])

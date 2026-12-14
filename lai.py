@@ -354,15 +354,17 @@ def main(argv):
         from dashboard import main as dashboard
         dashboard()
     elif cmd=='worker':
+        # 'auto' is the older spelling, still sent by clients started before the flag existed.
+        idle=any(a in ('--exit-when-idle','auto') for a in argv[2:])
         try:
-            worker()
+            worker(exit_when_idle=idle)
         except Timeout:
             pass
     elif cmd=='mcp':
         marker = store.S/f'{os.getpid()}.client'
         marker.touch()
         with (store.S/'worker.log').open('ab') as log:
-            sp.Popen([sys.executable,ROOT/'lai.py','worker','auto'],cwd=ROOT,stdin=sp.DEVNULL,stdout=log,stderr=log)
+            sp.Popen([sys.executable,ROOT/'lai.py','worker','--exit-when-idle'],cwd=ROOT,stdin=sp.DEVNULL,stdout=log,stderr=log)
         try:
             mcp.run()
         finally:
