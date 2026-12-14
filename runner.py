@@ -80,6 +80,15 @@ def fail(t,error):
     t.pop('approval',None)
     t['ended']=time.time()
     t['status']='cancelled' if isinstance(error,InterruptedError) else 'escalated'
+    if t['status']=='cancelled':
+        try:
+            marker=json.loads((folder(t['id'])/'cancel').read_text('utf8') or '{}')
+        except (OSError,ValueError):
+            marker={}
+        when=time.strftime('%H:%M:%S',time.localtime(marker['time'])) if marker.get('time') else None
+        t['cancel_reason']=(f"Cancelled by {marker.get('by','an unknown source')}"+(f' at {when}' if when else '') if marker
+                            else 'Cancelled: no cancel request recorded (stopped by LAI itself)')
+        t['issues']=[t['cancel_reason']]
     if t['status']=='escalated' and isinstance(error,INTERRUPTION):
         reason='Interrupted: the model server connection was lost ('+type(error).__name__+')'
         t.update(escalation=reason,issues=[reason],interrupted=True)

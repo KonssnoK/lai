@@ -86,3 +86,23 @@ class EventFeedTests(TestCase):
         finish(b,'escalated',delay=.4)
         code,out=lai.wait_project('demo',timeout=5,poll=.05)
         self.assertEqual((code,sorted(r['id'] for r in out)),(1,sorted([a,b])))
+
+
+class CancelReasonTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p=patch.object(store,'S',Path(tmp.name))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_result_says_who_cancelled(self):
+        import runner
+        for asker,expected in ((lambda uid:lai.cancel(uid),'Cancelled by an MCP client at '),
+                               (lambda uid:lai.request_cancel(uid,'the dashboard (Cancel task)'),'Cancelled by the dashboard (Cancel task) at ')):
+            uid=lai.submit('demo','x')
+            self.assertEqual(asker(uid),'requested')
+            t=lai.read(lai.folder(uid)/'task.json')
+            runner.fail(t,InterruptedError())
+            lai.save(t)
+            self.assertTrue(lai.result(uid)['cancel_reason'].startswith(expected),lai.result(uid)['cancel_reason'])

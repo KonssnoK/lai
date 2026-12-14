@@ -214,7 +214,7 @@ def vision_step(task,folder,project,images,results,index,remaining):
             remaining()
         except InterruptedError:
             for uid in jobs.values():
-                (store.folder(uid)/'cancel').touch()
+                store.write(store.folder(uid)/'cancel',dict(by=f"its script task {task['id'][:8]}, which was cancelled",time=time.time()))
             raise
         records={name:store.read(store.folder(uid)/'task.json') for name,uid in jobs.items()}
         if all(r['status'] in ('passed','rejected','escalated','cancelled') for r in records.values()):

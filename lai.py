@@ -543,9 +543,16 @@ def events(project:str,since:int=0,wait_seconds:int=0) -> dict:
 
 @mcp.tool()
 def cancel(task_id:str) -> str:
-    """Cancel at the next safe step boundary."""
+    """Cancel at the next safe step boundary. result() then shows cancel_reason with who asked and when."""
+    return request_cancel(task_id,'an MCP client')
+
+
+def request_cancel(task_id,by):
+    """Ask a task to stop, recording who asked, so a deliberate cancel can be told from a fault."""
     if result(task_id)['status'] in ('queued','running'):
-        (folder(task_id)/'cancel').touch()
+        marker=folder(task_id)/'cancel'
+        if not marker.exists():
+            write(marker,dict(by=by,time=time.time()))
         return 'requested'
     return 'already finished'
 
