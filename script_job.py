@@ -4,6 +4,7 @@ They take no agent slot and no context. Use them for long, plain loops such as a
 while it is idle. The command runs in Docker exactly as `run(name)` would, with the project's mounts, network mode and
 PNG export. Its time limit is the project's `script_timeout` (seconds, default `command_timeout`). Cancel works
 while it runs."""
+import json
 import shutil
 
 import assets
@@ -42,6 +43,8 @@ def execute(task,folder,save):
     out=check(folder,root,files,spec,lambda:max(1,limit),cancel=remaining)[0]
     task['validation']=[dict(check=1,exit=out['exit'])]
     task['summary']=out['output'][-900:]
+    if out.get('result'):
+        task['script_result']=json.loads((folder/out['result']).read_text('utf8'))
     caps=assets.limits(project)
     images=[folder/n for n in out.get('images',[])]
     if len(images)>caps['outputs'] or sum(p.stat().st_size for p in images)>caps['output_mib']<<20:

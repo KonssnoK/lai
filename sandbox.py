@@ -160,6 +160,8 @@ def check(folder,root,files,project,remaining,cancel=None):
                         manifest=directory/'render.json'
                         if manifest.is_file():
                             entry['plan']=manifest.relative_to(folder).as_posix()
+                        if (directory/'result.json').is_file():
+                            entry['result']=(directory/'result.json').relative_to(folder).as_posix()
                 results.append(entry)
                 if code:
                     break

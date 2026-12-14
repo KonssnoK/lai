@@ -76,3 +76,21 @@ class ScriptJobTests(TestCase):
             with self.assertRaises(InterruptedError):
                 sandbox.check(folder,self.d,[],project,lambda:7200,cancel=cancel)
         self.assertTrue(Proc.killed)
+
+
+class ResultFileTests(TestCase):
+    def test_result_json_is_exported_beside_pngs(self):
+        import tarfile
+        import assets
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp=Path(tmp)
+            blob=io.BytesIO()
+            with tarfile.open(fileobj=blob,mode='w:') as tar:
+                data=b'{"done": ["jas1"]}'
+                info=tarfile.TarInfo('./result.json')
+                info.size=len(data)
+                tar.addfile(info,io.BytesIO(data))
+            self.assertEqual(assets.unpack_images(blob.getvalue(),tmp,{}),[])
+            self.assertEqual(lai.read(tmp/'result.json'),{'done':['jas1']})
+            with self.assertRaises(ValueError):
+                assets.unpack_images(blob.getvalue(),tmp/'x')  # no project: only PNGs

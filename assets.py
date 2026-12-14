@@ -192,6 +192,14 @@ def unpack_images(blob,folder,project=None):
                 with (folder/name).open('x',encoding='utf8') as f:
                     json.dump(plan,f)
                 continue
+            if name=='result.json' and project is not None:
+                # A job's own record of what it did, for example backlog items finished. Up to 64 KiB of JSON.
+                if not entry.isfile() or entry.sparse or not 0<entry.size<=65536:
+                    raise ValueError('Invalid result.json')
+                data=json.loads(archive.extractfile(entry).read())
+                with (folder/name).open('x',encoding='utf8') as f:
+                    json.dump(data,f)
+                continue
             if (not entry.isfile() or not re.fullmatch(r'[\w-]{1,100}\.png',name)
                     or len(outputs)>=caps['outputs'] or not 0<entry.size<=min(budget,LIMIT) or entry.sparse):
                 raise ValueError('Invalid PNG archive or project limit exceeded')
