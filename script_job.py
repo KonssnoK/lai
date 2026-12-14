@@ -73,7 +73,9 @@ def comfy_timing(queued):
 def execute(task,folder,save):
     project=CFG['projects'][task['project']]
     steps=validate(project,task['script'],task.get('args'),task.get('files'),task.get('then'))
-    limit=project.get('script_timeout',project.get('command_timeout',90))
+    default=project.get('script_timeout',project.get('command_timeout',90))
+    # script_timeouts gives single commands their own limit, e.g. a batch that runs for hours.
+    limits=[int((project.get('script_timeouts') or {}).get(s,default)) for s in steps]
     remaining=task_clock(task,folder,0)
     repo,root=project_root(project),folder/'tree'
     base=git(repo,'rev-parse','HEAD').strip()
@@ -114,7 +116,8 @@ def execute(task,folder,save):
                 shutil.copyfile(p,shelf/p.name)
             if out.get('result'):
                 shutil.copyfile(folder/out['result'],shelf/'result.json')
-        out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda:max(1,limit),cancel=remaining,
+        limit=limits[i]
+        out=check(folder,root,files,dict(project,checks=[command],command_timeout=limit),lambda limit=limit:max(1,limit),cancel=remaining,
                   live=True)[0]
         validation.append(dict(check=i+1,step=name,exit=out['exit']))
         queued+=out.get('prompts',[])

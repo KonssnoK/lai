@@ -82,7 +82,7 @@ A training lock in `gpu_locks` blocks networked commands from starting. The prox
 
 ## Script jobs
 
-`run_script(project, command, note="", priority=0)` queues one entry of the project's `commands` as a job with no model. It runs in Docker exactly like `run(name)` inside an agent task, with the same mounts, network mode, approval and PNG export, but it takes no agent slot, reserves no context and spends no LLM steps. Up to two script jobs run at once across all projects. The limit per job is the project's `script_timeout` in seconds, which defaults to `command_timeout`. Cancel stops the container within about a second. The job passes when the command exits 0, and its summary is the end of the command's output. Besides flat PNGs, a job may write `/output/result.json` (JSON, up to 64 KiB). `result` returns it as `script_result`, for example the backlog items it finished.
+`run_script(project, command, note="", priority=0)` queues one entry of the project's `commands` as a job with no model. It runs in Docker exactly like `run(name)` inside an agent task, with the same mounts, network mode, approval and PNG export, but it takes no agent slot, reserves no context and spends no LLM steps. Up to two script jobs run at once across all projects. The limit per step is the project's `script_timeout` in seconds, which defaults to `command_timeout`. `script_timeouts` maps single command names to their own limit, for example `{"batch": 14400}`. Cancel stops the container within about a second. The job passes when the command exits 0, and its summary is the end of the command's output. Besides flat PNGs, a job may write `/output/result.json` (JSON, up to 64 KiB). `result` returns it as `script_result`, for example the backlog items it finished.
 
 Options:
 

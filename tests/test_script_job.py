@@ -186,3 +186,18 @@ class VerdictNotesTests(TestCase):
         v=assets.verdict({'pass':False,'defects':['outline gap'],'confidence':.7,'notes':' Checked the sleeve edge. '})
         self.assertEqual(v['notes'],'Checked the sleeve edge.')
         self.assertNotIn('notes',assets.verdict({'pass':True,'defects':[],'confidence':.9}))
+
+
+class StepTimeoutTests(ChainTests):
+    def test_per_command_timeout(self):
+        seen=[]
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False):
+            seen.append((spec['checks'][0][1],spec['command_timeout'],remaining()))
+            return [dict(command=spec['checks'][0],exit=0,output='ok',images=[])]
+        with patch.dict(lai.CFG['projects']['demo'],script_timeout=3600,script_timeouts={'render':14400}):
+            uid=lai.run_script('demo','render',then=['gate'])
+            task=lai.read(lai.folder(uid)/'task.json')
+            task.update(status='running',start=time.time())
+            with patch.object(script_job,'check',fake_check),patch.object(runner.assets,'publish'):
+                runner.run(task)
+        self.assertEqual(seen,[('render.py',14400,14400),('gate.py',3600,3600)])
