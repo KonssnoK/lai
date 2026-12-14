@@ -292,6 +292,9 @@ def thumbnail(path):
         return buf.getvalue()
 
 
+MAX_BODY=262144  # A request with a 32000-character goal and brief, as UTF-8 JSON
+
+
 class Console(ThreadingHTTPServer):
     daemon_threads=True
 
@@ -375,10 +378,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.authorized() or self.headers.get('X-LAI')!=self.server.token or self.headers.get_content_type()!='application/json':
+            # Read (a bounded amount of) the body first: on Windows, replying over unread request bytes resets the
+            # connection and the client never sees the 403.
+            try:
+                self.rfile.read(min(max(0,int(self.headers.get('Content-Length','0'))),MAX_BODY))
+            except (ValueError,OSError):
+                pass
+            self.close_connection=True
             return self.send({},code=403)
         try:
             n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<=32768:
+            if not 0<n<=MAX_BODY:
                 raise ValueError('Invalid request length')
             params=json.loads(self.rfile.read(n))
             if not isinstance(params,dict) or not self.path.startswith('/api/'):
