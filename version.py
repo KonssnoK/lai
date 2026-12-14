@@ -8,11 +8,13 @@ _cache={}
 
 
 def files():
-    return sorted([*ROOT.glob('*.py'),*ROOT.glob('web/*'),ROOT/'config.json'])
+    # Web assets are left out: the dashboard reads them from disk on each request, so changing them never
+    # needs a worker or MCP restart.
+    return sorted([*ROOT.glob('*.py'),ROOT/'config.json'])
 
 
 def fingerprint():
-    """Hash of the runtime modules, web assets and config.json. Uncommitted edits change it too."""
+    """Hash of the runtime modules and config.json. Uncommitted edits change it too."""
     key=tuple((p.name,p.stat().st_mtime_ns,p.stat().st_size) for p in files() if p.is_file())
     if key not in _cache:
         digest=hashlib.sha256()
