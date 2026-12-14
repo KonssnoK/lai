@@ -701,4 +701,14 @@ document.addEventListener('click',e=>{
   if(id==='retry')perform(async()=>inspect(await request('retry',{task_id:selected,model:$('retryModel').value,reasoning_effort:$('retryEffort')?.value||'off'})),e.target);
 });
 window.onhashchange=navigate;
+// A link to the page already shown (the logo, or the current tab) changes no hash, so onhashchange never runs,
+// yet the browser still jumps to the section. Handle page links here so every click starts the page at the top.
+document.addEventListener('click',event=>{
+  const link=event.target.closest('a[href^="#"]');
+  if(!link||event.defaultPrevented||event.button||event.ctrlKey||event.metaKey||event.shiftKey)return;
+  if(!Object.hasOwn(pageNames,link.hash.slice(1).split('/')[0]))return;
+  event.preventDefault();
+  if(location.hash===link.hash)navigate();
+  else location.hash=link.hash;
+});
 navigate();poll();
