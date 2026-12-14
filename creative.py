@@ -8,7 +8,7 @@ import zlib
 from copy import deepcopy
 import math
 import assets
-from common import SECRET
+from common import SECRET, task_clock
 import delivery
 import permissions
 import sandbox
@@ -152,14 +152,7 @@ def plan_sources(task,folder):
 def execute(task, folder, save):
     project=CFG['projects'][task['project']]
     caps=assets.limits(project)
-    deadline = time.monotonic()+CFG['timeout']
-
-    def guard():
-        if (folder/'cancel').exists():
-            raise InterruptedError()
-        if time.monotonic()>=deadline:
-            raise TimeoutError()
-        return deadline-time.monotonic()
+    guard=task_clock(task,folder,CFG['timeout'])
 
     guard()
     sources={}

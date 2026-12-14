@@ -1,5 +1,6 @@
 from pathlib import Path
 import tempfile
+import threading
 import time
 from unittest import TestCase
 from unittest.mock import patch
@@ -48,6 +49,7 @@ class ToolTests(TestCase):
         self.assertFalse(dashboard.action('pending',{}))
 
     def test_expiry_cancel_and_policy(self):
+        self.enterContext(patch.object(permissions,'window',return_value=.3))
         for kind in ('edit','docker'):
             with self.assertRaisesRegex(RuntimeError,'expired'):
                 permissions.review(self.task,self.folder,lai.save,lambda:0,kind,{})
@@ -121,3 +123,24 @@ class ToolTests(TestCase):
                                   dict(action='fetch_page',url='https://example.org/'))
         self.assertEqual(result,'Example')
         self.assertEqual(call.call_args.args[1],'fetch_content')
+
+    def test_approval_window_and_paused_clock(self):
+        from common import task_clock
+        with patch.dict(lai.CFG['projects']['demo'],permissions={'approval_minutes':60}):
+            task=dict(self.task,project='demo')
+            self.assertEqual(permissions.window(task),3600)
+            remaining=task_clock(task,self.folder,.5)
+            def save(t):
+                lai.save(t)
+                if t.get('approval'):
+                    self.assertGreater(t['approval']['expires']-time.time(),3500)
+                    def later():
+                        time.sleep(.8)
+                        permissions.decide(self.folder,t['approval']['id'],True)
+                    threading.Thread(target=later).start()
+            permissions.review(task,self.folder,save,remaining,'edit',{})
+            # The 0.8 s wait for the owner did not use the 0.5 s task budget.
+            self.assertGreater(remaining(),.1)
+            self.assertGreater(task['paused_seconds'],.7)
+        with patch.dict(lai.CFG['projects']['demo'],permissions={'approval_minutes':0}),self.assertRaises(RuntimeError):
+            permissions.window(dict(project='demo'))

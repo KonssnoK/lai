@@ -5,7 +5,7 @@ import toolbox
 import workspace
 import memory
 from permissions import review
-from common import SECRET, BLOCK, account, clean, git, matches, safe  # noqa: F401 (re-exported)
+from common import SECRET, BLOCK, account, clean, git, matches, safe, task_clock  # noqa: F401 (re-exported)
 from sandbox import check
 import tempfile
 import json
@@ -57,7 +57,7 @@ class Session:
         live=self.live=mode!='worktree'
         role=self.role=('reviewer' if mode=='read_only' else 'developer') if chat else task['role']
         self.spec=role_spec(task.get('role_hint',role) if not chat else role,project)
-        self.end=time.monotonic()+CFG['timeout']
+        self.remaining=task_clock(task,folder,CFG['timeout'])
         base = parent['base'] if parent and not live else git(repo,'rev-parse','HEAD').strip()
         task['base'] = base
         self.inherited=set()
@@ -151,13 +151,6 @@ class Session:
         if self.enabled:
             tools+=toolbox.instructions(self.enabled)
         return tools
-
-    def remaining(self):
-        if (self.folder/'cancel').exists():
-            raise InterruptedError()
-        if time.monotonic() >= self.end:
-            raise TimeoutError()
-        return self.end-time.monotonic()
 
     def log(self,data):
         with (self.folder/'trace.jsonl').open('a',encoding='utf8') as f:

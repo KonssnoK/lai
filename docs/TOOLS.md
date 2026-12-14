@@ -10,7 +10,7 @@ Open [Tools](http://127.0.0.1:18741/#permissions) on the machine running LAI. Ad
 
 Chat starts without project files. Use **New task** with a registered project and the developer role to change code. **Additional tools** is optional. For example, an MCP client can call `submit(project="demo", role="developer", goal="Fix addition and run the tests", tools=["python"])`. Check `options().project_tools` first. Workflows cannot request extra tools.
 
-The dashboard can review several concurrent jobs. Each pending request holds an agent slot and counts toward elapsed time. It expires after five minutes or at the task deadline, whichever comes first. Denial and expiry escalate the job. Cancellation stops it cooperatively. Retrying creates fresh requests. MCP clients can see the pending kind and expiry in `result` and cannot decide through LAI's MCP API.
+The dashboard can review several concurrent jobs. Each pending request holds an agent slot. It expires after the project's `permissions.approval_minutes` (default 5, at most 1440). Waiting for a decision does not count against the task's execution timeout. The task records it as `paused_seconds`, and the timeout clock resumes after the decision. Denial and expiry escalate the job. Cancellation stops it cooperatively. Retrying creates fresh requests. MCP clients can see the pending kind and expiry in `result` and cannot decide through LAI's MCP API.
 
 ## Workspaces
 

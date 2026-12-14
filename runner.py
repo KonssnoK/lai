@@ -11,7 +11,7 @@ import memory
 import store
 import toolbox
 from agent import execute, token_progress
-from common import account, clean
+from common import account, clean, task_clock
 from engine import CFG, infer
 from store import folder, read, save, write
 
@@ -67,13 +67,7 @@ def answer(t):
         raise InterruptedError()
     messages,budget=conversation(t['goal'],t.get('parent_id'),t['context'])
     t['compacted']=len(messages)<2*t.get('turn',1)-1
-    end=time.monotonic()+CFG['timeout']
-    def remaining():
-        if (path/'cancel').exists():
-            raise InterruptedError()
-        if time.monotonic()>=end:
-            raise TimeoutError()
-        return end-time.monotonic()
+    remaining=task_clock(t,path,CFG['timeout'])
     enabled=toolbox.validate(t.get('tools'))
     if enabled:
         messages.insert(0,dict(role='system',content='Select a necessary tool or finish. Return ONE JSON object. '
@@ -125,13 +119,7 @@ def compare(t):
     """One prompt with every view, one JSON verdict. No tools, no steps to run out of."""
     path=folder(t['id'])
     project=CFG['projects'][t['project']]
-    end=time.monotonic()+CFG['timeout']
-    def remaining():
-        if (path/'cancel').exists():
-            raise InterruptedError()
-        if time.monotonic()>=end:
-            raise TimeoutError()
-        return end-time.monotonic()
+    remaining=task_clock(t,path,CFG['timeout'])
     content=[dict(type='text',text=t['goal'])]
     for i,v in enumerate(t['compare'],1):
         if v.get('diff'):

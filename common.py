@@ -2,6 +2,7 @@
 import fnmatch
 import re
 import subprocess as sp
+import time
 
 SECRET = re.compile(r'(?i)private key|(?:password|passwd|secret|api[_-]?key|token|authorization)\s*["\x27]?\s*[:=]|sk-[\w-]{15,}|gh[pousr]_\w{15,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.|://[^/\s]+:[^/\s]+@')
 BLOCK = re.compile(r'(?i)(^|/)(\.git|\.env|\.ssh|\.aws|\.npmrc|credentials|secrets?|id_rsa)|\.(key|pem|pfx|kdbx)$')
@@ -52,3 +53,17 @@ def account(task,usage,timing=None):
     task['generated_tokens']=task.get('generated_tokens',0)+usage.get('completion_tokens',0)
     task['cached_tokens']=task.get('cached_tokens',0)+cached
     task['new_tokens']=task.get('new_tokens',0)+usage['total_tokens']-cached
+
+
+def task_clock(task,folder,limit):
+    """Time left for a task. Time spent waiting for an owner's approval (paused_seconds) is not counted."""
+    end=time.monotonic()+limit
+    base=task.get('paused_seconds',0)
+    def remaining():
+        if (folder/'cancel').exists():
+            raise InterruptedError()
+        left=end+task.get('paused_seconds',0)-base-time.monotonic()
+        if left<=0:
+            raise TimeoutError()
+        return left
+    return remaining
