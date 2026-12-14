@@ -171,12 +171,14 @@ def worker(exit_when_idle=False,wait=0):
                     revision=signal.stat().st_mtime_ns
                     blocked=None
                     # While draining for a restart, start nothing new. The next worker takes the queue.
+                    rows=order(tasks())
                     if draining:
-                        # Say why nothing starts, so result() and the dashboard do not show a silent queue.
-                        for t in tasks():
-                            if t['status']=='queued':
+                        # Agent jobs wait for the new worker; say so instead of showing a silent queue. Script jobs need
+                        # no model, so they still start here and are handed over with the others.
+                        for t in rows:
+                            if t['status']=='queued' and not t.get('script'):
                                 waiting(t,'Worker restarting onto new code: starts when the running agent jobs finish')
-                    rows=[] if draining else order(tasks())
+                        rows=[t for t in rows if t.get('script')]
                     # Script jobs of any worker count, including one still finishing after a handover.
                     running_scripts=sum(1 for r in rows if r['status']=='running' and r.get('script'))
                     for t in rows:

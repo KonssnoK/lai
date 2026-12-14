@@ -209,3 +209,35 @@ class HandoverTests(TestCase):
             thread.join(10)
         self.assertFalse(thread.is_alive())
         self.assertEqual(lai.result(uid)['status'],'passed')
+
+
+class DrainScriptTests(HandoverTests):
+    def test_scripts_still_start_while_draining_for_agents(self):
+        agent_job=lai.submit('demo','long agent job')
+        agent_running,release=threading.Event(),threading.Event()
+        script_started=threading.Event()
+        def load(engine,t,key,reason):
+            t.update(status='running',start=time.time(),worker_pid=__import__('os').getpid())
+            lai.save(t)
+        def run(task):
+            if task.get('script'):
+                script_started.set()
+            else:
+                agent_running.set()
+                release.wait(10)
+            task['status']='passed'
+            lai.save(task)
+        with patch.object(scheduler,'load_for_task',load),patch.object(scheduler,'run',run):
+            thread=threading.Thread(target=lai.worker)
+            thread.start()
+            self.assertTrue(agent_running.wait(10))
+            scheduler.request_restart()
+            time.sleep(.5)
+            other=lai.submit('demo','another agent job')
+            script=lai.run_script('demo','filler')
+            self.assertTrue(script_started.wait(10))  # the script started although the worker drains
+            self.assertIn('Worker restarting',lai.read(lai.folder(other)/'task.json').get('queue_reason',''))
+            release.set()
+            thread.join(10)
+        self.assertEqual(lai.result(script)['status'],'passed')
+        self.assertEqual(lai.result(agent_job)['status'],'passed')
