@@ -5,6 +5,7 @@ forwards the calls a pipeline needs to queue renders, wait and fetch outputs. It
 disturb other users of the shared ComfyUI: interrupts, queue or history deletion, memory release, and jumping
 the queue. Standard library only, so it runs on the stock Python image.
 """
+import difflib
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -19,6 +20,57 @@ READ = re.compile(PREFIX+r'(?:history(?:/[\w-]{1,64})?|view|queue|prompt|object_
                   r'models(?:/[\w.-]{1,128})?|system_stats|embeddings|extensions)$')
 WRITE = re.compile(PREFIX+r'(?:prompt|upload/image|upload/mask)$')
 LIMIT = 64*1024**2
+# GPU training locks, mounted read-only from the host. While one exists, no new prompt is queued.
+LOCKS = [p for p in os.environ.get('LAI_LOCKS','').split(os.pathsep) if p]
+
+
+def training():
+    return any(os.path.exists(p) for p in LOCKS)
+
+
+def suggest(reply,request):
+    """Add the closest valid names to ComfyUI's value_not_in_list errors, so a job does not guess."""
+    try:
+        data=json.loads(reply)
+        nodes=json.loads(request).get('prompt',{})
+    except ValueError:
+        return reply
+    changed=False
+    for node,entry in (data.get('node_errors') or {}).items():
+        for error in entry.get('errors',[]) if isinstance(entry,dict) else []:
+            extra=error.get('extra_info') or {}
+            if error.get('type')!='value_not_in_list' or not isinstance(extra.get('received_value'),str):
+                continue
+            config=extra.get('input_config')
+            options=config[0] if isinstance(config,list) and config and isinstance(config[0],list) else None
+            if options is None:
+                options=valid_options(entry.get('class_type') or nodes.get(node,{}).get('class_type'),extra.get('input_name'))
+            if not options:
+                continue
+            key=lambda v:str(v).replace('/','\\').lower()
+            by_key={key(o):o for o in options}
+            close=difflib.get_close_matches(key(extra['received_value']),list(by_key),n=3,cutoff=.4)
+            error['lai_suggestions']=[by_key[c] for c in close]
+            changed=True
+    return json.dumps(data).encode() if changed else reply
+
+
+def valid_options(class_type,name):
+    if not isinstance(class_type,str) or not isinstance(name,str) or not re.fullmatch(r'[\w.-]{1,128}',class_type):
+        return None
+    upstream=HTTPConnection(UPSTREAM.hostname,UPSTREAM.port or 80,timeout=30)
+    try:
+        upstream.request('GET','/object_info/'+class_type)
+        info=json.loads(upstream.getresponse().read()).get(class_type,{}).get('input',{})
+    except (OSError,ValueError):
+        return None
+    finally:
+        upstream.close()
+    for group in ('required','optional'):
+        spec=info.get(group,{}).get(name)
+        if isinstance(spec,list) and spec and isinstance(spec[0],list):
+            return spec[0]
+    return None
 HOP = {'connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailers','transfer-encoding','upgrade'}
 
 
@@ -47,6 +99,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,fmt,*args):
         pass
 
+    def reply(self,status,payload):
+        body=json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header('Content-Type','application/json')
+        self.send_header('Content-Length',str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def refuse(self,status,message):
         body=json.dumps({'error':message}).encode()
         self.send_response(status)
@@ -59,6 +119,8 @@ class Handler(BaseHTTPRequestHandler):
     def forward(self):
         if self.headers.get('Upgrade'):
             return self.refuse(403,'WebSockets are not available. Poll /history instead.')
+        if self.command=='GET' and urlsplit(self.path).path=='/lai/training':
+            return self.reply(200,{'busy':training()})
         if not allowed(self.command,self.path):
             return self.refuse(403,'Not allowed by LAI: '+self.command+' '+urlsplit(self.path).path)
         body=None
@@ -68,6 +130,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.refuse(413,'Send a Content-Length body of up to 64 MiB')
             body=self.rfile.read(size)
             if re.match(PREFIX+'prompt$',urlsplit(self.path).path):
+                if training():
+                    return self.refuse(423,'GPU training lock present. Queue again when GET /lai/training reports busy false.')
                 try:
                     body=clean_prompt(body)
                 except ValueError as error:
@@ -84,6 +148,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(502,'ComfyUI unreachable: '+type(error).__name__)
         finally:
             upstream.close()
+        if reply.status==400 and body is not None and re.match(PREFIX+'prompt$',urlsplit(self.path).path):
+            data=suggest(data,body)
         self.send_response(reply.status)
         for key,value in reply.getheaders():
             if key.lower() not in HOP|{'content-length'}:

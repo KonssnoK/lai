@@ -102,3 +102,38 @@ class NetworkModeTests(TestCase):
                     pass
         self.assertIn(('rm','-f'),calls)
         self.assertIn(('network','rm'),calls)
+
+
+class ProxyGuidanceTests(ProxyTests):
+    def test_training_lock_blocks_new_prompts_live(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            lock=Path(tmp)/'.gpu_train.lock'
+            with patch.object(comfy_proxy,'LOCKS',[str(lock)]):
+                body=json.dumps({'prompt':{'1':{}}}).encode()
+                self.assertEqual(self.call('POST','/prompt',body,{'Content-Type':'application/json'}),200)
+                with urllib.request.urlopen(self.base+'/lai/training',timeout=5) as r:
+                    self.assertEqual(json.loads(r.read()),{'busy':False})
+                lock.write_text('{}')
+                self.assertEqual(self.call('POST','/prompt',body,{'Content-Type':'application/json'}),423)
+                with urllib.request.urlopen(self.base+'/lai/training',timeout=5) as r:
+                    self.assertEqual(json.loads(r.read()),{'busy':True})
+                self.assertEqual(self.call('GET','/queue'),200)  # reads still work
+
+    def test_value_not_in_list_gets_suggestions(self):
+        names=['style_library\\StyleMk2Illust.safetensors','style_library\\Hero_v5.safetensors','other\\x.safetensors']
+        error={'type':'value_not_in_list','extra_info':{'input_name':'lora_name','received_value':'style_library/StyleMk2Illust.safetensors'}}
+        reply=json.dumps({'error':{},'node_errors':{'3':{'errors':[dict(error)],'class_type':'LoraLoader'}}}).encode()
+        request=json.dumps({'prompt':{'3':{'class_type':'LoraLoader'}}}).encode()
+        with patch.object(comfy_proxy,'valid_options',return_value=names) as lookup:
+            out=json.loads(comfy_proxy.suggest(reply,request))
+        lookup.assert_called_once_with('LoraLoader','lora_name')
+        self.assertEqual(out['node_errors']['3']['errors'][0]['lai_suggestions'][0],names[0])
+        # When ComfyUI already sends the list, no lookup is needed.
+        error['extra_info']['input_config']=[names,{}]
+        reply=json.dumps({'node_errors':{'3':{'errors':[error]}}}).encode()
+        with patch.object(comfy_proxy,'valid_options') as lookup:
+            out=json.loads(comfy_proxy.suggest(reply,request))
+        lookup.assert_not_called()
+        self.assertIn(names[0],out['node_errors']['3']['errors'][0]['lai_suggestions'])

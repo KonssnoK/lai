@@ -10,7 +10,7 @@ from pathlib import Path
 
 import assets
 from common import SECRET, clean, matches, regular
-from engine import ROOT, project_root, training_busy
+from engine import CFG, ROOT, project_root, training_busy
 
 PROXY_IMAGE='python:3.12-alpine'
 
@@ -35,12 +35,20 @@ def comfy_network(name,upstream='http://host.docker.internal:8188'):
     net,proxy=name+'-net',name+'-proxy'
     if training_busy():
         raise RuntimeError('GPU training lock present. Networked ComfyUI commands wait until it is gone.')
+    # The proxy (not the job) sees each training lock's folder live, so it can refuse prompts while one appears.
+    locks,lock_mounts=[],[]
+    for i,lock in enumerate(CFG.get('gpu_locks',[])):
+        path=project_root({'path':lock})
+        if path.parent.is_dir():
+            lock_mounts+=['--mount',f'type=bind,src={path.parent},dst=/locks/{i},readonly']
+            locks.append(f'/locks/{i}/{path.name}')
     try:
         if docker('network','create','--internal',net).returncode:
             raise RuntimeError('Could not create the sandbox network')
         started=docker('run','-d','--rm','--pull=never','--name',proxy,'--network',net,'--network-alias','comfyui',
                        '--memory=256m','--cpus=1','--pids-limit=32','--cap-drop=ALL','--user=65534',
                        '--security-opt=no-new-privileges','--read-only','--env','LAI_UPSTREAM='+upstream,
+                       '--env','LAI_LOCKS='+':'.join(locks),*lock_mounts,
                        '--mount',f'type=bind,src={ROOT/"comfy_proxy.py"},dst=/proxy.py,readonly',
                        PROXY_IMAGE,'python','-I','/proxy.py')
         if started.returncode or docker('network','connect','bridge',proxy).returncode:
