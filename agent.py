@@ -180,7 +180,7 @@ class Session:
             tools+=(', view(path,box=[left,top,right,bottom],scale=1) optional crop, diff(a,b,box,scale,gain=4,mode) shows |a-b| '
                     'amplified with measured changed pixels; mode "edges" compares outlines only (use it for shape, length '
                     'or position changes). After viewing, finish '
-                    'with summary and verdict object containing pass boolean, defects array of strings and confidence number 0 to 1')
+                    'with summary and verdict object containing pass boolean, defects array of strings, notes (one or two sentences on why) and confidence number 0 to 1')
         if self.writable:
             tools += ', write(path,text) replacing entire file, replace(path,old,text) replacing one unique substring'
         if self.commands:

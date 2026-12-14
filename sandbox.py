@@ -30,8 +30,9 @@ def docker(*args):
 
 
 @contextmanager
-def comfy_network(name,upstream='http://host.docker.internal:8188'):
-    """An internal network whose only route out is a proxy container forwarding allowlisted ComfyUI calls."""
+def comfy_network(name,upstream='http://host.docker.internal:8188',queued=None):
+    """An internal network whose only route out is a proxy container forwarding allowlisted ComfyUI calls.
+    queued, if given, receives (prompt_id, time queued) for every prompt the proxy forwarded."""
     net,proxy=name+'-net',name+'-proxy'
     if training_busy():
         raise RuntimeError('GPU training lock present. Networked ComfyUI commands wait until it is gone.')
@@ -55,6 +56,15 @@ def comfy_network(name,upstream='http://host.docker.internal:8188'):
             raise RuntimeError('Could not start the ComfyUI proxy')
         yield net
     finally:
+        if queued is not None:
+            logs=docker('logs',proxy)
+            for line in (logs.stderr or '').splitlines():
+                part=line.split()
+                if len(part)==3 and part[0]=='queued':
+                    try:
+                        queued.append((part[1],float(part[2])))
+                    except ValueError:
+                        pass
         docker('rm','-f',proxy)
         docker('network','rm',net)
 
@@ -121,8 +131,9 @@ def check(folder,root,files,project,remaining,cancel=None):
             args[2:2]=['--tmpfs',f"/output:size={caps['output_mib']+8}m,mode=1777"]
             args[args.index('-c')+1]='cp -R /source/. . && "$@" >&2 && tar -C /output -cf - .'
         networked=network_mode(project)
+        queued=[]
         try:
-            with comfy_network(container) if networked else nullcontext() as net:
+            with comfy_network(container,queued=queued) if networked else nullcontext() as net:
                 if net:
                     args[args.index('--network=none')]='--network='+net
                     args[2:2]=['--env','COMFYUI_URL=http://comfyui:8188','--env','COMFY_URL=http://comfyui:8188']
@@ -170,6 +181,8 @@ def check(folder,root,files,project,remaining,cancel=None):
                             entry['plan']=manifest.relative_to(folder).as_posix()
                         if (directory/'result.json').is_file():
                             entry['result']=(directory/'result.json').relative_to(folder).as_posix()
+                if networked:
+                    entry['prompts']=queued  # filled in by the proxy teardown when the with block exits
                 results.append(entry)
                 if code:
                     break

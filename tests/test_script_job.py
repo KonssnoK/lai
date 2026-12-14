@@ -1,5 +1,6 @@
 """Script jobs: an approved command with no model, its outputs collected, cancellable while it runs."""
 import io
+import json
 import tempfile
 import time
 from pathlib import Path
@@ -94,3 +95,94 @@ class ResultFileTests(TestCase):
             self.assertEqual(lai.read(tmp/'result.json'),{'done':['jas1']})
             with self.assertRaises(ValueError):
                 assets.unpack_images(blob.getvalue(),tmp/'x')  # no project: only PNGs
+
+
+class ChainTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d=Path(tmp.name)
+        for p in (patch.object(store,'S',self.d),
+                  patch.dict(lai.CFG['projects']['demo'],path=str(self.d/'demo'),image='img',permissions=dict(docker='allow'),
+                             commands={'render':['python','render.py'],'gate':['python','gate.py']})):
+            p.start()
+            self.addCleanup(p.stop)
+        lai.demo()
+
+    def test_args_files_and_chain(self):
+        uid=lai.run_script('demo','render',args=['--job','jobs/r1.json'],files={'jobs/r1.json':'{"seeds": 8}'},then=['gate'])
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertEqual(lai.result(uid)['file_names'],['jobs/r1.json'])
+        self.assertNotIn('files',lai.result(uid))
+        calls=[]
+        def fake_check(folder,root,files,spec,remaining,cancel=None):
+            command=spec['checks'][0]
+            calls.append(dict(command=command,job=(root/'jobs/r1.json').read_text(),staged='jobs/r1.json' in files,
+                              shelf=sorted(p.name for p in (folder/'inputs'/'steps'/'0').glob('*')) if (folder/'inputs').exists() else []))
+            out=folder/f'render-{len(calls)}'
+            out.mkdir()
+            (out/f'step{len(calls)}.png').write_bytes(b'png')
+            (out/'result.json').write_text(json.dumps({'step':len(calls)}))
+            return [dict(command=command,exit=0,output='ok',images=[f'render-{len(calls)}/step{len(calls)}.png'],
+                         result=f'render-{len(calls)}/result.json',prompts=[('p1',100.0)] if len(calls)==1 else [])]
+        task.update(status='running',start=time.time())
+        with patch.object(script_job,'check',fake_check),patch.object(script_job,'comfy_timing',return_value={'gpu_seconds':12.5}), \
+                patch.object(runner.assets,'publish'):
+            runner.run(task)
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertEqual(task['status'],'passed')
+        self.assertEqual(calls[0]['command'],['python','render.py','--job','jobs/r1.json'])
+        self.assertEqual(calls[1]['command'],['python','gate.py'])
+        self.assertTrue(calls[0]['staged'] and calls[0]['job']=='{"seeds": 8}')
+        self.assertEqual(calls[1]['shelf'],['result.json','step1.png'])
+        self.assertEqual(task['script_result'],{'render':{'step':1},'gate':{'step':2}})
+        self.assertEqual(task['comfy'],{'gpu_seconds':12.5})
+        self.assertEqual([v['step'] for v in task['validation']],['render','gate'])
+
+    def test_validation(self):
+        for bad in (dict(then=['nope']),dict(args=['x']*33),dict(files={'../x':'a'}),dict(files={'.git/config':'a'}),
+                    dict(files={'a.txt':'x'*70000}),dict(args=['password=hunter2'])):
+            with self.assertRaises(ValueError,msg=str(bad)[:40]):
+                lai.run_script('demo','render',**bad)
+
+    def test_comfy_timing_from_history(self):
+        history={'p1':{'status':{'messages':[['execution_start',{'timestamp':105000}],['execution_success',{'timestamp':125000}]]}}}
+        class R:
+            def json(self):
+                return history
+        with patch.object(script_job.HTTP,'get',return_value=R()):
+            self.assertEqual(script_job.comfy_timing([('p1',100.0)]),
+                             dict(prompts=1,finished=1,unfinished=0,gpu_seconds=20.0,queue_seconds=5.0))
+
+
+class WaitProjectTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p=patch.object(store,'S',Path(tmp.name))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_catches_tasks_submitted_later(self):
+        import threading
+        old=lai.submit('demo','old')
+        t=lai.read(lai.folder(old)/'task.json')
+        t['status']='passed'
+        lai.save(t)  # finished before waiting: ignored
+        def later():
+            time.sleep(.3)
+            uid=lai.submit('demo','new')
+            t=lai.read(lai.folder(uid)/'task.json')
+            t['status']='escalated'
+            lai.save(t)
+        threading.Thread(target=later).start()
+        code,out=lai.wait_project('demo',timeout=5,poll=.05)
+        self.assertEqual((code,out[0]['goal'] if 'goal' in out[0] else out[0]['status']),(1,'escalated'))
+
+
+class VerdictNotesTests(TestCase):
+    def test_notes_are_kept(self):
+        import assets
+        v=assets.verdict({'pass':False,'defects':['outline gap'],'confidence':.7,'notes':' Checked the sleeve edge. '})
+        self.assertEqual(v['notes'],'Checked the sleeve edge.')
+        self.assertNotIn('notes',assets.verdict({'pass':True,'defects':[],'confidence':.9}))

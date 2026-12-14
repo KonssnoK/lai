@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import time
 from urllib.parse import urlsplit
 
 UPSTREAM = urlsplit(os.environ.get('LAI_UPSTREAM', 'http://host.docker.internal:8188'))
@@ -150,6 +151,12 @@ class Handler(BaseHTTPRequestHandler):
             upstream.close()
         if reply.status==400 and body is not None and re.match(PREFIX+'prompt$',urlsplit(self.path).path):
             data=suggest(data,body)
+        if reply.status==200 and body is not None and re.match(PREFIX+'prompt$',urlsplit(self.path).path):
+            try:
+                # LAI reads these lines at teardown to report GPU and queue time per job.
+                print(f"queued {json.loads(data)['prompt_id']} {time.time():.3f}",file=sys.stderr,flush=True)
+            except (ValueError,KeyError,TypeError):
+                pass
         self.send_response(reply.status)
         for key,value in reply.getheaders():
             if key.lower() not in HOP|{'content-length'}:

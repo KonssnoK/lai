@@ -19,6 +19,7 @@ import cleanup
 import creative
 import delivery
 import memory
+import script_job
 import store
 import toolbox
 import version
@@ -280,9 +281,13 @@ def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off
 
 
 @mcp.tool()
-def run_script(project:str,command:str,note:str='',priority:int=0) -> str:
-    """Queue one approved project command to run in the sandbox with no model: no agent slot, no context, no LLM steps.
-    For long plain loops such as a render backlog. Runs up to the project's script_timeout. Returns a task ID."""
+def run_script(project:str,command:str,note:str='',priority:int=0,args:list[str]|None=None,
+               files:dict[str,str]|None=None,then:list[str]|None=None) -> str:
+    """Queue approved project commands to run in the sandbox with no model: no agent slot, no context, no LLM steps.
+    For long plain loops such as a render backlog. args are appended to the first command. files (up to 16 small text
+    files, 64 KiB each) are written into the job's copy of the repo, so data rounds need no commit. then chains up to
+    three more registered commands; each sees earlier steps' PNGs and result.json under /inputs/steps/<n>/.
+    Each step runs up to the project's script_timeout. Returns a task ID."""
     refresh_settings()
     spec=CFG['projects'].get(project)
     if not spec or command not in spec.get('commands',{}):
@@ -293,8 +298,10 @@ def run_script(project:str,command:str,note:str='',priority:int=0) -> str:
         raise ValueError('Priority must be -10 to 10')
     if not isinstance(note,str) or len(note)>400 or SECRET.search(note):
         raise ValueError('Invalid note')
-    return enqueue(project,('Script '+command+(': '+note if note else '')),'developer',CFG['default_model'],0,
-                   reasoning_effort='off',script=command,mode='worktree',priority=priority)
+    steps=script_job.validate(spec,command,args,files,then)
+    extra={k:v for k,v in dict(args=args,files=files,then=then).items() if v}
+    return enqueue(project,('Script '+' > '.join(steps)+(': '+note if note else '')),'developer',CFG['default_model'],0,
+                   reasoning_effort='off',script=command,mode='worktree',priority=priority,**extra)
 
 
 @mcp.tool()
@@ -359,7 +366,9 @@ def parallel(jobs:list[dict],shared:str='',inputs:list[str]|None=None,reasoning_
 
 
 def summarize(task):
-    summary={k:v for k,v in task.items() if k not in ('goal','timings','created','start','expected_summary','shared','inputs','parameters')}
+    summary={k:v for k,v in task.items() if k not in ('goal','timings','created','start','expected_summary','shared','inputs','parameters','files')}
+    if task.get('files'):
+        summary['file_names']=sorted(task['files'])
     if task.get('approval'):
         summary['approval']={k:task['approval'][k] for k in ('kind','expires')}
     if task.get('seconds'):
@@ -416,6 +425,30 @@ def wait_tasks(task_ids,any_finished=False,timeout=3600,approvals=True,poll=1.0)
             return (0 if all(r['status']=='passed' for r in out) else 1),out
         if time.time()>=until:
             return 2,[result(i) for i in task_ids]
+        time.sleep(poll)
+
+
+def wait_project(project,timeout=3600,approvals=True,poll=1.0):
+    """Block until any of the project's unfinished tasks, including ones submitted while waiting, ends or asks
+    for an approval. Same exit codes as wait_tasks for that task."""
+    if project not in CFG['projects']:
+        raise ValueError('Unknown project '+project)
+    started=time.time()
+    watched={t['id'] for t in tasks() if t['project']==project and t['status'] in ('queued','running')}
+    until=started+timeout
+    while True:
+        rows=[t for t in tasks() if t['project']==project]
+        watched|={t['id'] for t in rows if t['created']>=started}
+        for t in rows:
+            if t['id'] not in watched:
+                continue
+            if approvals and t.get('approval') and t['status'] not in FINISHED:
+                return 3,[result(t['id'])]
+            if t['status'] in FINISHED:
+                r=result(t['id'])
+                return (0 if r['status']=='passed' else 1),[r]
+        if time.time()>=until:
+            return 2,[result(i) for i in sorted(watched)]
         time.sleep(poll)
 
 
@@ -594,13 +627,17 @@ def main(argv):
         import argparse
         parser=argparse.ArgumentParser(prog='lai.cmd wait',description='Block silently until tasks finish, then print their results. '
                                        'Exit 0 all passed, 1 rejected/escalated/cancelled, 2 timeout, 3 approval pending.')
-        parser.add_argument('task_ids',nargs='+')
+        parser.add_argument('task_ids',nargs='*')
+        parser.add_argument('--project',help='wait for the first of this project\'s unfinished tasks, including ones submitted later')
         parser.add_argument('--any',action='store_true',help='return when the first task finishes')
         parser.add_argument('--timeout',type=float,default=3600,help='seconds, default 3600')
         parser.add_argument('--ignore-approvals',action='store_true',help='keep waiting while a task waits for the owner')
         args=parser.parse_args(argv[2:])
         try:
-            code,out=wait_tasks(args.task_ids,args.any,args.timeout,not args.ignore_approvals)
+            if args.project:
+                code,out=wait_project(args.project,args.timeout,not args.ignore_approvals)
+            else:
+                code,out=wait_tasks(args.task_ids,args.any,args.timeout,not args.ignore_approvals)
         except ValueError as e:
             print(e,file=sys.stderr)
             sys.exit(2)

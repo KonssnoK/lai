@@ -120,6 +120,7 @@ A client that can run background commands should wait on the CLI instead of call
 
 ```powershell
 .\lai.cmd wait TASK_ID [TASK_ID ...] [--any] [--timeout 3600] [--ignore-approvals]
+.\lai.cmd wait --project NAME [--timeout 3600]
 ```
 
 | Exit | Meaning |
@@ -129,7 +130,7 @@ A client that can run background commands should wait on the CLI instead of call
 | 2 | Timeout, or an unknown task ID |
 | 3 | A task waits for an owner approval. Report it to the owner, then wait again with `--ignore-approvals`. |
 
-`--any` returns as soon as the first task finishes. In Claude Code, run it as a background Bash command: the harness reports its exit without spending turns. MCP notifications are not used, because clients do not turn them into model turns.
+`--any` returns as soon as the first task finishes. `--project NAME` with no IDs watches every unfinished task of the project, including tasks submitted while it waits, and returns the first that finishes or asks for an approval. One background wait then covers a session. In Claude Code, run it as a background Bash command: the harness reports its exit without spending turns. MCP notifications are not used, because clients do not turn them into model turns.
 
 ## Interpret results
 
