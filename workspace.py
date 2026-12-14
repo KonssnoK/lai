@@ -84,20 +84,45 @@ def publish(task,folder,repo,root,before,changed,save,remaining):
         remaining()
         for name in edits:
             unchanged(repo,name,before.get(name))
-        for name,data in edits.items():
-            dest=repo/name
-            dest.parent.mkdir(parents=True,exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=dest.parent,delete=False) as f:
-                tmp=Path(f.name)
-            try:
-                tmp.write_bytes(data)
-                unchanged(repo,name,before.get(name))
-                if name in before:
-                    os.chmod(tmp,dest.stat().st_mode)
-                    tmp.replace(dest)
-                else:
-                    # Exclusive creation even if an editor just saved a new file.
-                    os.link(tmp,dest)
-                task['modified'].append(name)
-            finally:
-                tmp.unlink(missing_ok=True)
+        written=[]
+        try:
+            for name,data in edits.items():
+                write_one(repo,name,data,before.get(name))
+                written.append(name)
+        except BaseException:
+            rollback(repo,written,edits,before)
+            raise
+        task['modified'].extend(written)
+
+
+def write_one(repo,name,data,old):
+    dest=repo/name
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=dest.parent,delete=False) as f:
+        tmp=Path(f.name)
+    try:
+        tmp.write_bytes(data)
+        unchanged(repo,name,old)
+        if old is not None:
+            os.chmod(tmp,dest.stat().st_mode)
+            tmp.replace(dest)
+        else:
+            # Exclusive creation even if an editor just saved a new file.
+            os.link(tmp,dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def rollback(repo,written,edits,before):
+    """Undo a partial publish. Leave any file someone changed after LAI wrote it."""
+    for name in reversed(written):
+        path=repo/name
+        try:
+            if not path.is_file() or path.read_bytes()!=edits[name]:
+                continue
+            if name in before:
+                path.write_bytes(before[name])
+            else:
+                path.unlink()
+        except OSError:
+            continue

@@ -8,6 +8,7 @@ from unittest.mock import patch
 import agent
 import lai
 import permissions
+import workspace
 
 
 class WorkspaceTests(TestCase):
@@ -118,3 +119,21 @@ class WorkspaceTests(TestCase):
                 else:
                     self.assertEqual(t['status'],'passed',t.get('escalation'))
                     self.assertEqual((self.repo/name).read_text(),'updated = 42\n')
+
+    def test_partial_publish_rolls_back(self):
+        (self.repo/'other.py').write_text('other = 1\n')
+        calls=[]
+        original=workspace.write_one
+        def flaky(repo,name,data,old):
+            calls.append(name)
+            if len(calls)==2:
+                raise RuntimeError('Live file changed. Retry with a fresh snapshot: '+name)
+            original(repo,name,data,old)
+        with patch.dict(lai.CFG['projects']['demo'],editable=['*.py']),patch.object(workspace,'write_one',flaky):
+            uid=lai.submit('demo','Edit both',mode='workspace_write')
+            t,_=self.execute(uid,self.edit,dict(self.edit,path='other.py'),self.answer)
+        self.assertEqual(t['status'],'escalated')
+        self.assertEqual(len(calls),2)
+        self.assertEqual(self.path.read_text(),'dirty = 42\n')
+        self.assertEqual((self.repo/'other.py').read_text(),'other = 1\n')
+        self.assertEqual(t['modified'],[])
