@@ -43,7 +43,7 @@ def main():
         if not exe:
             parser.error(f'{steps[-1][0]} missing from PATH')
 
-        def run(command):
+        def run(command,exe=exe):
             return subprocess.run([exe,*command[1:]],cwd=ROOT,capture_output=True,
                                   text=True,encoding='utf8',errors='replace')
 

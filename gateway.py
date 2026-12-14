@@ -12,9 +12,9 @@ import select
 import threading
 import time
 
-import httpx
 from PIL import Image
 import engine
+import memory
 from engine import CFG,ROOT
 
 
@@ -187,7 +187,7 @@ def measure(body):
         raise ValueError('Model rejected the chat template or tools')
     prompt=formatted.raise_for_status().json()['prompt']
     tokens=engine.HTTP.post(engine.API+'/tokenize',headers=headers(),timeout=30,
-          json=dict(content=prompt,add_special=True,parse_special=True)).raise_for_status().json()['tokens']
+                            json=dict(content=prompt,add_special=True,parse_special=True)).raise_for_status().json()['tokens']
     usage=context_usage(template,len(tokens))
     usage['image_reserve']=images*2048
     return len(tokens)+body['max_tokens']+128+images*2048,usage
@@ -225,7 +225,6 @@ def reserve(task):
         required,exchange.usage=measure(exchange.body)
         if exchange.kilo and required>exchange.usage['window']:
             exchange.body,required,exchange.usage=fit_kilo(exchange.body,required,exchange.usage)
-        task['context_usage']=exchange.usage
         if required>min(CFG['max_context'],CFG['context_pool']):
             raise ValueError('Context full. Compact history or reduce output tokens.')
         exchange.reserved=max(1024,required)
@@ -311,7 +310,6 @@ def run(task,folder,save):
     if not finished:
         raise RuntimeError('Incomplete model response')
     if project and task['finish_reason']=='stop' and not exchange.closed.is_set():
-        import memory
         memory.save_handoff(folder.parent,task,project,handoff)
     # Keep one slot briefly for a follow-up. Delegate calls release it immediately.
     hold_until=0 if task['finish_reason']=='tool_calls' else time.monotonic()+CFG.get('interactive_hold_seconds',15)

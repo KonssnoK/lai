@@ -1,11 +1,12 @@
 """Standalone, exclusive benchmark. Exit the worker first."""
 import argparse
+from itertools import product
 from concurrent.futures import ThreadPoolExecutor
 import json
 import time
 from filelock import FileLock
 import lai
-from engine import CFG,Engine,S,API,HTTP,allocation,infer
+from engine import CFG,Engine,S,allocation,infer
 
 
 def probe(case):
@@ -66,7 +67,6 @@ def main():
         parser.add_argument('--'+arg,default=default)
     parser.add_argument('--quick',action='store_true')
     args=parser.parse_args()
-    from itertools import product
     engine=Engine()
     lai.demo()
     with FileLock(S/'worker.lock',timeout=0):

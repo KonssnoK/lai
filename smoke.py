@@ -1,7 +1,6 @@
 """Exercise the stdio MCP transport with a real client."""
 import asyncio
 import sys
-import time
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 import lai

@@ -37,7 +37,7 @@ def cases(folder,manifest=None):
                     if not n:
                         origin=measured
                     else:
-                        delta=sum(((x-y)*(100/255 if i==0 else 1))**2 for i,(x,y) in enumerate(zip(origin,measured)))**.5
+                        delta=sum(((x-y)*(100/255 if i==0 else 1))**2 for i,(x,y) in enumerate(zip(origin,measured,strict=True)))**.5
                         if (delta>3.5)!=positive:
                             raise ValueError('Invalid color fixture')
                 path=folder/f'{kind}-{positive}-{n}.png'

@@ -5,6 +5,7 @@ import subprocess as sp
 import time
 import secrets
 import logging
+import socket
 
 import httpx
 import psutil
@@ -117,7 +118,7 @@ def hardware():
     try:
         values = sp.check_output(['nvidia-smi', '--query-gpu=memory.free,memory.used,utilization.gpu',
                                   '--format=csv,noheader,nounits'], timeout=5, text=True)
-        data.update(zip(['gpu_free_mb','gpu_used_mb','gpu_percent'], map(int, values.splitlines()[0].split(','))))
+        data.update(zip(['gpu_free_mb','gpu_used_mb','gpu_percent'], map(int, values.splitlines()[0].split(',')), strict=True))
     except (OSError, ValueError, sp.SubprocessError):
         pass
     return data
@@ -223,7 +224,6 @@ class Engine:
             args += ['--device','none','--no-kv-offload']
         elif spec.get('moe'):
             args += ['--cpu-moe'] if 'cpu_layers' not in spec else ['--n-cpu-moe',spec['cpu_layers']]
-        import socket
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',CFG['port']))
         env = {k:v for k,v in os.environ.items() if k.upper() in ('SYSTEMROOT','TEMP','TMP','PATH','WINDIR','USERPROFILE')}

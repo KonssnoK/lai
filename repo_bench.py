@@ -122,7 +122,7 @@ def main():
                     row['load_s']=round(time.perf_counter()-start,3)
                     start=time.perf_counter()
                     with ThreadPoolExecutor(slots) as pool:
-                        cases=list(pool.map(lambda c:trial(c,model),CASES))
+                        cases=list(pool.map(lambda c,m=model:trial(c,m),CASES))
                     elapsed=time.perf_counter()-start
                     passed=sum(c['passed'] for c in cases)
                     row.update(seconds=round(elapsed,3),passed=passed,successes_per_second=round(passed/elapsed,4),

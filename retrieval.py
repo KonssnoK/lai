@@ -49,7 +49,7 @@ def similarity(query,docs):
             keys=[hashlib.sha256(text.encode()).digest() for text in texts]
             vectors={}
             missing={}
-            for key,text in zip(keys,texts):
+            for key,text in zip(keys,texts,strict=True):
                 if key in vectors_by_digest:
                     vectors[key]=vectors_by_digest[key]
                     vectors_by_digest.move_to_end(key)
@@ -65,7 +65,7 @@ def similarity(query,docs):
                 out=session.run(None,inputs)[0]
                 pooled=(out*mask[:,:,None]).sum(axis=1)
                 normalized=pooled/np.maximum(np.linalg.norm(pooled,axis=1,keepdims=True),1e-8)
-                for key,vector in zip(ids,normalized):
+                for key,vector in zip(ids,normalized,strict=True):
                     vectors[key]=vectors_by_digest[key]=vector.copy()
                     if len(vectors_by_digest)>1024:
                         vectors_by_digest.popitem(last=False)

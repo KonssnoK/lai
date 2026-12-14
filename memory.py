@@ -196,7 +196,7 @@ def search(state,project,query='',limit=5,files=False):
     lexical=[len(words & terms(d))/max(1,len(words)) for d in docs]
     import retrieval
     semantic=retrieval.similarity(query,docs)
-    scores=[x+.55*y for x,y in zip(semantic,lexical)] if semantic is not None else lexical
+    scores=[x+.55*y for x,y in zip(semantic,lexical,strict=True)] if semantic is not None else lexical
     ranked=sorted(range(len(rows)),key=lambda i:-scores[i])
     return dict(method='hybrid' if semantic is not None else 'keyword',scan=stats,
                 results=[rows[i] for i in ranked if scores[i]>=.28 or lexical[i]>0][:limit])

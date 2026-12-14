@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess as sp
+import threading
 import time
 
 SECRET = re.compile(r'(?i)private key|(?:password|passwd|secret|api[_-]?key|token|authorization)\s*["\x27]?\s*[:=]|sk-[\w-]{15,}|gh[pousr]_\w{15,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.|://[^/\s]+:[^/\s]+@')
@@ -99,7 +100,6 @@ def check(folder,root,files,project,remaining):
             args[args.index('-c')+1]='cp -R /source/. . && "$@" >&2 && tar -C /output -cf - .'
         try:
             with tempfile.TemporaryFile() as archive, sp.Popen(args,stdout=sp.PIPE,stderr=sp.PIPE if export else sp.STDOUT) as proc:
-                import threading
                 buf = bytearray()
                 def collect():
                     while data:=proc.stdout.read(65536):
@@ -136,7 +136,7 @@ def check(folder,root,files,project,remaining):
             if code:
                 break
         except FileNotFoundError:
-            raise RuntimeError('Docker required')
+            raise RuntimeError('Docker required') from None
     return results
 
 

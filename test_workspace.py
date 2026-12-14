@@ -73,7 +73,7 @@ class WorkspaceTests(TestCase):
 
     def test_deny_or_concurrent_edit(self):
         for conflict in (False,True):
-            def decide(request):
+            def decide(request,conflict=conflict):
                 if request['kind']=='live_edit':
                     if conflict:
                         self.path.write_text('concurrent edit')

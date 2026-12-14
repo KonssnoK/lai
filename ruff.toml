@@ -1,0 +1,9 @@
+# Lint for real defects only. The compact code style is intentional, so no formatter rules.
+line-length = 200
+extend-exclude = ["state", "runtime", "models"]
+
+[lint]
+select = ["F", "E9", "B"]
+ignore = [
+    "B008",  # function calls in defaults are deliberate (Path constants)
+]
