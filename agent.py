@@ -47,6 +47,7 @@ DONE=object()    # The task passed
 # Loop detection: the same read this many times, this many steps without a write, run or check,
 # or the same failing command output this many times in a row. The first hit gets one corrective
 # message; a second hit after it ends the task with reason Loop.
+MAX_REPLY=8192     # Tokens one reply may generate, so a whole file fits in one write
 PRELOAD=12000      # Characters of goal-named files put into the first prompt, in total
 PRELOAD_FILE=8000  # and per file
 REPEAT_READS=3
@@ -313,7 +314,7 @@ class Session:
             fresh=max(0,self.prompt-self.sent)
             if left-fresh < 128:
                 raise RuntimeError(f'Token budget reached: {budget} new tokens (uncached prompt plus generated). Raise max_tokens.')
-            limit = min(left-fresh,room,2048)
+            limit = int(min(left-fresh,room,CFG.get('max_reply_tokens',MAX_REPLY)))
             raw,usage,timing = infer(self.messages,limit,self.remaining(),task.get('reasoning_effort','off'),
                                      token_progress(task,self.folder,self.save))
             account(task,usage,timing)
@@ -324,6 +325,15 @@ class Session:
             raw = clean(raw)
             self.log({'reply':raw,'usage':usage})
             self.messages.append(dict(role='assistant',content=raw))
+            if timing.get('finish_reason')=='length':
+                # A cut-off reply is never valid JSON. Say why, instead of "Invalid action", so the model changes course.
+                result=(f'Your reply was cut off at {limit} tokens, so the action was not run. Write less per action: '
+                        'split the content over several files, or write a short file first and grow it with replace.')
+                self.log({'result':result})
+                self.messages.append(dict(role='user',content=result))
+                self.watch(raw,result)
+                self.save(task)
+                continue
             result=self.dispatch(raw)
             if result is DONE:
                 return

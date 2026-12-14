@@ -25,7 +25,7 @@ import toolbox
 import version
 import workspace
 from cloud_usage import aggregate
-from common import clean, git, SECRET  # noqa: F401 (re-exported)
+from common import clean, git, matches, SECRET  # noqa: F401 (re-exported)
 from engine import CFG, ROOT, context_for, efforts, hardware, project_root, role_contexts, role_spec, vision_context
 # Re-exported so dashboard, benches and tests keep one import surface.
 from runner import answer, conversation, fail, history, run  # noqa: F401
@@ -129,7 +129,8 @@ PATH_WORD=re.compile(r'(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,6})(?![\
 
 
 def uncommitted(spec,text):
-    """Relative paths named in text that exist in the checkout but not in its HEAD commit."""
+    """Relative paths named in text that exist in the checkout but that agents cannot see: not in the HEAD commit,
+    or outside the project's file patterns."""
     if not spec.get('path'):
         return []
     repo=project_root(spec)
@@ -138,8 +139,12 @@ def uncommitted(spec,text):
     names=sorted({m for m in PATH_WORD.findall(text) if not m.startswith(('.', '/')) and '..' not in m.split('/')})[:40]
     stale=[]
     for name in names:
-        if (repo/name).is_file() and sp.run(['git','-C',str(repo),'cat-file','-e','HEAD:'+name],capture_output=True).returncode:
-            stale.append(name)
+        if not (repo/name).is_file():
+            continue
+        if sp.run(['git','-C',str(repo),'cat-file','-e','HEAD:'+name],capture_output=True).returncode:
+            stale.append(name+' (not committed at HEAD)')
+        elif not matches(name,spec.get('files',[])):
+            stale.append(name+' (outside the project file patterns)')
     return stale
 
 
@@ -198,8 +203,9 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
     if mode=='worktree' and not workflow:
         stale=uncommitted(spec,goal+'\n'+(shared if isinstance(shared,str) else ''))
         if stale:
-            raise ValueError('The goal names files that are on disk but not committed at HEAD: '+', '.join(stale)+
-                             '. Agents work in a worktree at HEAD, so they cannot see them. Commit them first.')
+            raise ValueError('The goal names files agents cannot see: '+', '.join(stale)+'. Agents work in a worktree at HEAD '
+                             'and see only files matching the project file patterns. Commit the file, or ask the LAI '
+                             'maintainer to add its pattern.')
     if workflow and mode!='worktree':
         raise ValueError('Workflows do not support live workspaces')
     if workflow and tools:

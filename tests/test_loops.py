@@ -124,7 +124,7 @@ class EditVisibilityTests(TestCase):
 
     def test_goal_naming_an_uncommitted_file_is_refused(self):
         (self.d/'demo'/'new_tool.py').write_text('x=1\n')
-        with self.assertRaisesRegex(ValueError,'not committed at HEAD: new_tool.py'):
+        with self.assertRaisesRegex(ValueError,'new_tool.py \(not committed at HEAD\)'):
             lai.submit('demo','Fix new_tool.py so x is 2.')
         lai.submit('demo','Create made_up.py from scratch.')  # files to be created are fine
         with self.assertRaisesRegex(ValueError,'Goal too long: 32001'):
@@ -146,3 +146,33 @@ class EditVisibilityTests(TestCase):
         self.assertIn('Contents of calc.py:\ndef add',prompts[0][1]['content'])
         self.assertIn('nope.py is not in this task',prompts[1][-1]['content'])
         self.assertEqual(task['status'],'passed')
+
+
+class ReplyCapTests(EditVisibilityTests):
+    def test_cut_off_reply_is_explained_and_cap_is_large(self):
+        uid=lai.submit('demo','Fix add in calc.py.')
+        task=lai.read(lai.folder(uid)/'task.json')
+        seen=[]
+        replies=iter([('{"action":"write","path":"calc.py","text":"def add(a, b',{'finish_reason':'length'}),
+                      (json.dumps(dict(action='write',path='calc.py',text=FIX)),{}),
+                      (json.dumps(dict(action='finish',summary='done')),{}),(json.dumps(dict(action='finish',summary='done')),{})])
+        def infer(messages,limit,*a,**k):
+            seen.append((limit,messages[-1]['content'] if isinstance(messages[-1]['content'],str) else ''))
+            raw,timing=next(replies)
+            return raw,dict(total_tokens=1),timing
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertEqual(task['status'],'passed')
+        self.assertGreater(seen[0][0],2048)
+        self.assertIn('cut off',seen[1][1])
+
+    def test_committed_file_outside_patterns_is_named(self):
+        import subprocess
+        repo=self.d/'demo'
+        (repo/'notes').mkdir()
+        (repo/'notes'/'plan.txt').write_text('plan')
+        subprocess.run(['git','-C',str(repo),'add','notes/plan.txt'],check=True,capture_output=True)
+        subprocess.run(['git','-C',str(repo),'-c','user.name=t','-c','user.email=t@localhost','commit','-qm','notes'],check=True,capture_output=True)
+        with patch.dict(lai.CFG['projects']['demo'],files=['*.py']):
+            with self.assertRaisesRegex(ValueError,r'notes/plan.txt \(outside the project file patterns\)'):
+                lai.submit('demo','Follow notes/plan.txt.')
