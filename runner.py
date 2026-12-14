@@ -10,6 +10,7 @@ import calibration
 import creative
 import gateway
 import memory
+import script_job
 import store
 import toolbox
 from agent import execute, token_progress
@@ -48,7 +49,7 @@ def conversation(goal,parent_id,context):
 
 
 INTERRUPTION=(httpx.TransportError,ConnectionError)
-CARRIED=('inputs','parameters','shared','tools','mode','priority','plan_source','vision_check','role_hint','expected_summary','workflow')
+CARRIED=('inputs','parameters','shared','tools','mode','priority','plan_source','vision_check','role_hint','expected_summary','workflow','script')
 
 
 def requeue_once(t,reason):
@@ -184,6 +185,8 @@ def run(t):
             execute(t,folder(t['id']),save,history(t.get('parent_id')),parent)
         elif t.get('direct'):
             answer(t)
+        elif t.get('script'):
+            script_job.execute(t,folder(t['id']),save)
         elif t.get('workflow'):
             creative.execute(t,folder(t['id']),save)
         elif t.get('compare'):

@@ -124,3 +124,34 @@ class VisionFallbackTests(TestCase):
         result=lai.result(uid)
         self.assertEqual(loaded,[('vision','gpu')])
         self.assertEqual((result['model'],result['model_fallback']['requested']),('vision','qwen4-vision'))
+
+
+class ScriptLaneTests(TestCase):
+    def setUp(self):
+        self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store,'S',self.state))
+        self.enterContext(patch.dict(lai.CFG['projects']['demo'],image='img',commands={'filler':['python','loop.py']}))
+
+    def test_scripts_take_no_agent_slot_and_load_no_model(self):
+        with patch.dict(lai.CFG,slots=1):
+            script=lai.run_script('demo','filler')
+            agent_job=lai.submit('demo','fix')
+        loaded,started=[],{}
+        release=threading.Event()
+        def load(engine,t,key,reason):
+            loaded.append(t['id'])
+            t.update(status='running',start=time.time())
+            lai.save(t)
+        def run(task):
+            started[task['id']]=time.time()
+            if task.get('script'):
+                release.wait(5)  # Still running while the agent job is dispatched
+            task['status']='passed'
+            lai.save(task)
+            if not task.get('script'):
+                release.set()
+        with patch.dict(lai.CFG,slots=1),patch.object(scheduler,'load_for_task',load),patch.object(scheduler,'run',run):
+            lai.worker(exit_when_idle=True)
+        self.assertEqual(loaded,[agent_job])  # only the agent job loaded a model
+        self.assertEqual({lai.result(i)['status'] for i in (script,agent_job)},{'passed'})
+        self.assertTrue(release.is_set())  # the agent job ran while the script held its own lane

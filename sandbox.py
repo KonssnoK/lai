@@ -4,6 +4,7 @@ import shutil
 import subprocess as sp
 import tempfile
 import threading
+import time
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
@@ -50,7 +51,9 @@ def comfy_network(name,upstream='http://host.docker.internal:8188'):
         docker('network','rm',net)
 
 
-def check(folder,root,files,project,remaining):
+def check(folder,root,files,project,remaining,cancel=None):
+    """Run the project's checks. cancel, when given, is called about once a second while a command runs and
+    raises to stop it (script jobs pass their task clock so a cancel request ends a long command)."""
     if not project.get('checks'):
         raise ValueError('No approved validation')
     stage = folder/'validation'
@@ -80,7 +83,8 @@ def check(folder,root,files,project,remaining):
         size=0
         for file in src.rglob('*'):
             name=file.relative_to(src).as_posix()
-            if file.is_file() and matches(name,spec['files']) and regular(src,name):
+            if (file.is_file() and matches(name,spec['files']) and not matches(name,spec.get('exclude',[]))
+                    and regular(src,name)):
                 size+=file.stat().st_size
                 if size>assets.LIMIT:
                     raise ValueError('Code mount exceeds 64 MiB')
@@ -129,7 +133,16 @@ def check(folder,root,files,project,remaining):
                         collector=threading.Thread(target=collect)
                         collector.start()
                     try:
-                        code = proc.wait(timeout=min(project.get('command_timeout',90),remaining()))
+                        limit=min(project.get('command_timeout',90),remaining())
+                        if cancel is None:
+                            code = proc.wait(timeout=limit)
+                        else:
+                            until=time.monotonic()+limit
+                            while (code:=proc.poll()) is None:
+                                cancel()
+                                if time.monotonic()>until:
+                                    raise sp.TimeoutExpired(args,limit)
+                                time.sleep(1)
                     except BaseException:
                         proc.kill()
                         sp.run(['docker','rm','-f',container],capture_output=True,timeout=10)

@@ -23,7 +23,7 @@ Project examples below are fragments for the project's entry in ignored `local.j
 
 Check `options().project_limits`. Defaults are 32 inputs, 8 outputs, 64 MiB in each direction and 6 views. Each limit accepts integers 1–1024. The per-image caps remain 32 MiB for mounted inputs and 64 MiB for outputs. Allow disk space for intermediate copies. Docker export uses temporary storage and spools the archive to disk. LAI accepts flat PNGs and an optional render plan. Individual commands and the final task output are both bounded.
 
-Each code mount snapshots the files matching its patterns under `/code/<alias>` read-only and adds that directory to PYTHONPATH. Data files such as style presets can sit beside the modules, so a module that resolves `Path(__file__).parents[1]/"styles"` finds a mount aliased `styles`. Trust and review these modules. Avoid mounting repositories with secrets. Use exact filenames for narrow access. Scripts can import the modules and use their functions on approved inputs. Python isolated mode ignores PYTHONPATH.
+Each code mount snapshots the files matching its patterns under `/code/<alias>` read-only and adds that directory to PYTHONPATH. Data files such as style presets can sit beside the modules, so a module that resolves `Path(__file__).parents[1]/"styles"` finds a mount aliased `styles`. Trust and review these modules. Avoid mounting repositories with secrets. Use exact filenames for narrow access. An optional `exclude` list of patterns removes matches, for example a downloader that must not travel with the rest of a tools folder. Scripts can import the modules and use their functions on approved inputs. Python isolated mode ignores PYTHONPATH.
 
 Vision steps keep a rolling set of up to six images, releasing older frames under context pressure. Under the same pressure, earlier text turns are compacted while the retained image frames stay. Without an explicit `context`, a vision task's context grows to fit two views per image input, up to six frames and the configured maximum. Use adjacent views for comparisons.
 
@@ -79,6 +79,12 @@ Each command run then gets its own internal Docker network. The only other membe
 Everything else returns 403, including `/interrupt`, queue or history deletion, `/free`, WebSockets (poll `/history` instead) and other methods. `/prompt` requests lose `front` and `number`, so they queue at the back. Request bodies are limited to 64 MiB.
 
 A training lock in `gpu_locks` blocks networked commands. LAI's `auto` profile keeps its own model on CPU while ComfyUI responds, so renders do not compete with it for VRAM. Raise `command_timeout` (default 90 seconds) for commands that wait on renders. The Docker approval shows `network: "comfyui"`. Renders queued this way share the same ComfyUI queue as everyone else, and LAI does not track them as workflow tasks.
+
+## Script jobs
+
+`run_script(project, command, note="", priority=0)` queues one entry of the project's `commands` as a job with no model. It runs in Docker exactly like `run(name)` inside an agent task, with the same mounts, network mode, approval and PNG export, but it takes no agent slot, reserves no context and spends no LLM steps. Up to two script jobs run at once across all projects. The limit per job is the project's `script_timeout` in seconds, which defaults to `command_timeout`. Cancel stops the container within about a second. The job passes when the command exits 0, and its summary is the end of the command's output.
+
+Use it for plain loops, such as a backlog that queues one render whenever ComfyUI's queue is empty. The script itself decides when to yield, for example by reading `/queue` through the proxy. LAI does not preempt anything for it. Priority orders the queue only, and a running job never gives up its slot. Exit before `script_timeout`, for example when the backlog is empty or after a fixed time, and resubmit to continue. A worker restart waits for running script jobs too. A job cut off by a worker stop is queued once more automatically.
 
 ## Human selections and installation
 

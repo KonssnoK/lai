@@ -39,7 +39,7 @@ class CodeMountTests(TestCase):
             (styles/'experimental/mk2.json').write_text('{}')
             (styles/'notes.md').write_text('no')
             project={'checks':[['python','-c','pass']],'image':'img','network':{'comfyui':True},
-                     'code_mounts':{'rules':{'path':str(tools),'files':['comfy.py','gen.py']},
+                     'code_mounts':{'rules':{'path':str(tools),'files':['*.py'],'exclude':['secret_helper.py']},
                                     'styles':{'path':str(styles),'files':['*.json']}}}
             folder=tmp/'task'
             folder.mkdir()

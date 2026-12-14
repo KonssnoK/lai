@@ -82,6 +82,7 @@ def load_for_task(engine,t,key,reason):
 
 
 RESTART='worker.restart'
+SCRIPT_SLOTS=2  # Concurrent script jobs across projects
 
 
 def request_restart():
@@ -108,7 +109,7 @@ def worker(exit_when_idle=False,wait=0):
     """Dispatch queued tasks. With exit_when_idle, stop once no client, job or queued task remains.
     wait is how long to wait for a previous worker to release the lock (used by restart)."""
     engine = Engine()
-    with FileLock(store.S/'worker.lock',timeout=wait),gateway.serve(store.S) as provider,ThreadPoolExecutor(max(8,CFG['slots']+1)) as pool:
+    with FileLock(store.S/'worker.lock',timeout=wait),gateway.serve(store.S) as provider,ThreadPoolExecutor(max(8,CFG['slots']+1+SCRIPT_SLOTS)) as pool:
         (store.S/RESTART).unlink(missing_ok=True)  # A restart request was for the previous worker.
         for t in tasks():
             if t['status']=='running' or (t.get('provider') and t['status']=='queued' and t['id'] not in gateway.pending):
@@ -118,6 +119,7 @@ def worker(exit_when_idle=False,wait=0):
                 requeue_once(t,reason)
                 save(t)
         busy = {}
+        scripts = set()  # Script jobs: no model, no slot, no context
         last = time.time()
         signal=store.S/'queue.signal'
         signal.touch()
@@ -125,10 +127,11 @@ def worker(exit_when_idle=False,wait=0):
             while True:
                 try:
                     draining=(store.S/RESTART).exists()
-                    if draining and not any(not f.done() for f in busy):
+                    scripts = {f for f in scripts if not f.done()}
+                    if draining and not any(not f.done() for f in busy) and not scripts:
                         (store.S/RESTART).unlink(missing_ok=True)
                         break
-                    if exit_when_idle and not busy and not any(
+                    if exit_when_idle and not busy and not scripts and not any(
                         psutil.pid_exists(int(p.stem)) for p in store.S.glob('*.client') if p.stem.isdigit()
                     ) and not any(t['status']=='queued' for t in tasks()):
                         break
@@ -155,6 +158,15 @@ def worker(exit_when_idle=False,wait=0):
                         if (folder(t['id'])/'cancel').exists():
                             fail(t,InterruptedError())
                             save(t)
+                            continue
+                        if t.get('script'):
+                            if len(scripts)>=SCRIPT_SLOTS:
+                                waiting(t,'All script slots occupied')
+                                continue
+                            t.pop('queue_reason',None)
+                            t.update(status='running',start=time.time(),device='docker',allocation_reason='Script job, no model')
+                            save(t)
+                            scripts.add(pool.submit(run,t))
                             continue
                         rendering=0 in busy.values()
                         inferring=sum(bool(v) for v in busy.values())
@@ -221,11 +233,11 @@ def worker(exit_when_idle=False,wait=0):
                         except Exception as error:
                             fail(t,error)
                             save(t)
-                    if busy:
+                    if busy or scripts:
                         last=time.time()
                     # React quickly to new work without re-reading all task records every 100 ms.
                     for _ in range(10):
-                        if signal.stat().st_mtime_ns!=revision or any(f.done() for f in busy):
+                        if signal.stat().st_mtime_ns!=revision or any(f.done() for f in [*busy,*scripts]):
                             break
                         time.sleep(.1)
                 except Exception:

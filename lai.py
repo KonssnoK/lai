@@ -241,6 +241,24 @@ def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off
 
 
 @mcp.tool()
+def run_script(project:str,command:str,note:str='',priority:int=0) -> str:
+    """Queue one approved project command to run in the sandbox with no model: no agent slot, no context, no LLM steps.
+    For long plain loops such as a render backlog. Runs up to the project's script_timeout. Returns a task ID."""
+    refresh_settings()
+    spec=CFG['projects'].get(project)
+    if not spec or command not in spec.get('commands',{}):
+        raise ValueError('Unknown project or command. options() lists project_tools.')
+    if not spec.get('image'):
+        raise ValueError('The project has no sandbox image')
+    if type(priority)!=int or not -10<=priority<=10:
+        raise ValueError('Priority must be -10 to 10')
+    if not isinstance(note,str) or len(note)>400 or SECRET.search(note):
+        raise ValueError('Invalid note')
+    return enqueue(project,('Script '+command+(': '+note if note else '')),'developer',CFG['default_model'],0,
+                   reasoning_effort='off',script=command,mode='worktree',priority=priority)
+
+
+@mcp.tool()
 def compare(project:str,question:str,views:list[dict],model:str='',vision_check:str|None=None,
             reasoning_effort:str='off',priority:int=0) -> str:
     """Single-shot visual check: every view in one prompt, one JSON verdict, no agent loop or steps.
