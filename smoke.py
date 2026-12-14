@@ -4,6 +4,7 @@ import sys
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 import lai
+import store
 
 
 async def main():
@@ -26,7 +27,7 @@ async def main():
                 break
         assert lai.result(uid)['status']=='passed'
         assert 'return' in await call('detail',task_id=uid,kind='patch')
-        assert 'a - b' in (lai.S/'demo/calc.py').read_text()
+        assert 'a - b' in (store.S/'demo/calc.py').read_text()
 
 
 if __name__=='__main__':

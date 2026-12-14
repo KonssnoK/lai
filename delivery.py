@@ -10,6 +10,7 @@ import uuid
 from filelock import FileLock
 
 import assets
+import store
 import workspace
 from common import SECRET
 from engine import CFG,project_root
@@ -68,10 +69,9 @@ def install_plan(task,folder):
 
 
 def request(uid,kind,index=0):
-    import lai
-    with FileLock(lai.S/'queue.lock',timeout=5):
-        folder=lai.folder(uid)
-        task=lai.read(folder/'task.json',{})
+    with FileLock(store.S/'queue.lock',timeout=5):
+        folder=store.folder(uid)
+        task=store.read(folder/'task.json',{})
         if (task.get('status')!='passed' or task.get('installing') or
                 task.get('mode')=='read_only' or not task.get('artifact_info')):
             raise ValueError('Choose a completed project task with published PNGs')
@@ -85,14 +85,13 @@ def request(uid,kind,index=0):
         else:
             raise ValueError('Expected pick or install')
         task['approval']=dict(id=uuid.uuid4().hex,kind=kind,details=details,expires=time.time()+(86400 if kind=='pick' else 300))
-        lai.save(task)
+        store.save(task)
         return 'Awaiting dashboard '+kind
 
 
 def install(task,folder,details,record):
-    import lai
     root=Path(details['root'])
-    with FileLock(lai.S/'workspace.lock',timeout=10):
+    with FileLock(store.S/'workspace.lock',timeout=10):
         if install_plan(task,folder)!=details:
             raise ValueError('Install plan changed. Request a fresh review.')
         for item in details['files']:
@@ -119,13 +118,12 @@ def install(task,folder,details,record):
 
 
 def decide(uid,request_id,allow,choice=None):
-    import lai
     if type(allow) is not bool:
         raise ValueError('Expected allow or deny')
-    folder=lai.folder(uid)
-    lock=FileLock(lai.S/'queue.lock',timeout=5)
+    folder=store.folder(uid)
+    lock=FileLock(store.S/'queue.lock',timeout=5)
     with lock:
-        task=lai.read(folder/'task.json',{})
+        task=store.read(folder/'task.json',{})
         req=task.get('approval',{})
         if (task.get('status')!='passed' or req.get('id')!=request_id or
                 req.get('expires',0)<=time.time() or req.get('kind') not in ('pick','install')):
@@ -140,14 +138,14 @@ def decide(uid,request_id,allow,choice=None):
             if info['sha256']!=details['sha256']:
                 raise ValueError('Sheet changed')
             pick=dict(**details,choice=choice,time=record['time'],task_id=uid)
-            lai.write(folder/('pick-'+request_id+'.json'),pick)
+            store.write(folder/('pick-'+request_id+'.json'),pick)
             task.setdefault('picks',[]).append(pick)
         task.pop('approval')
         task.setdefault('reviews',[]).append(record)
         if kind=='install' and allow:
             task['installing']=True
             record.update(installed=[],exits=[],outcome='installing')
-        lai.save(task)
+        store.save(task)
     if task.get('installing'):
         try:
             install(task,folder,details,record)
@@ -157,5 +155,5 @@ def decide(uid,request_id,allow,choice=None):
             raise ValueError('Install stopped. Check modified files and command exit codes.') from exc
         finally:
             task.pop('installing')
-            lai.save(task)
+            store.save(task)
     return 'Pick recorded' if allow and kind=='pick' else record['outcome']

@@ -9,6 +9,7 @@ import dashboard
 import engine
 import gateway
 import lai
+import store
 import memory
 import retrieval
 
@@ -16,7 +17,7 @@ import retrieval
 class MemoryTests(unittest.TestCase):
     def setUp(self):
         self.root=Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(lai,'S',self.root))
+        self.enterContext(patch.object(store,'S',self.root))
         self.spec=dict(path=str(self.root),files=['*.py'])
         self.enterContext(patch.dict(engine.CFG,projects={'one':self.spec,'two':self.spec},memory_days=2))
 
@@ -61,7 +62,7 @@ class MemoryTests(unittest.TestCase):
 
     def test_compaction(self):
         prior=[dict(role=r,content=str(i)*250) for i in range(10) for r in ('user','assistant')]
-        with patch('lai.history',return_value=prior):
+        with patch('runner.history',return_value=prior):
             messages,budget=lai.conversation('continue','parent',2048)
         self.assertLess(len(messages),len(prior))
         self.assertEqual(messages[-3:-1],prior[-2:])

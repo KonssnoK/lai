@@ -17,12 +17,13 @@ import engine
 import gateway
 import kilo
 import lai
+import store
 
 
 class GatewayTests(TestCase):
     def setUp(self):
         self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(lai,'S',self.state))
+        self.enterContext(patch.object(store,'S',self.state))
         self.enterContext(patch.object(gateway,'models',return_value=['small']))
         self.enterContext(patch.object(gateway,'hold_until',0))
         self.enterContext(patch.dict(engine.CFG,default_model='small',max_context=16384,context_pool=16384))

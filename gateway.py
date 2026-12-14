@@ -15,6 +15,7 @@ import time
 from PIL import Image
 import engine
 import memory
+import store
 from engine import CFG,ROOT
 
 
@@ -363,7 +364,6 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200,dict(object='list',data=[dict(id=n,object='model',created=0,owned_by='lai') for n in models()]))
 
     def do_POST(self):
-        import lai
         if not self.authorized():
             return
         if self.path!='/v1/chat/completions':
@@ -385,8 +385,8 @@ class Handler(BaseHTTPRequestHandler):
         session=hashlib.blake2s(tag.encode(),key=self.server.key.encode()[:32],digest_size=6).hexdigest()
         try:
             model=vision_model(body['model']) if image_count(body) else body['model']
-            uid=lai.enqueue('IDE '+session,'OpenAI-compatible chat completion','ide',model,1024,
-                            exchange=exchange,provider=True,session=session,priority=11,workflow=None,
+            uid=store.enqueue('IDE '+session,'OpenAI-compatible chat completion','ide',model,1024,
+                            exchange=exchange,pending=pending,provider=True,session=session,priority=11,workflow=None,
                             reasoning_effort=effort)
         except ValueError:
             return self.error(429,'LAI queue full')
@@ -432,8 +432,8 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             exchange.closed.set()
             pending.pop(uid,None)
-            if not complete and lai.folder(uid).exists():
-                (lai.folder(uid)/'cancel').touch(exist_ok=True)
+            if not complete and store.folder(uid).exists():
+                (store.folder(uid)/'cancel').touch(exist_ok=True)
 
 
 @contextmanager

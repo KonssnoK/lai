@@ -7,6 +7,8 @@ from unittest.mock import patch
 import agent
 import dashboard
 import lai
+import runner
+import store
 import permissions
 import sandbox
 import toolbox
@@ -15,7 +17,7 @@ import toolbox
 class ToolTests(TestCase):
     def setUp(self):
         state=Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(lai,'S',state))
+        self.enterContext(patch.object(store,'S',state))
         self.enterContext(patch.dict(lai.CFG,tools=dict(web=True,max_calls=2)))
         uid=lai.prompt('Compute six times seven',model='small',tools=['python'])
         self.folder=lai.folder(uid)
@@ -68,7 +70,7 @@ class ToolTests(TestCase):
             if 'approval' in task:
                 self.assertEqual(task['approval']['details']['code'],'print(6*7)')
                 permissions.decide(self.folder,task['approval']['id'],True)
-        with patch.object(lai,'infer',side_effect=turns),patch.object(lai,'save',approve),\
+        with patch.object(runner,'infer',side_effect=turns),patch.object(runner,'save',approve),\
                 patch.object(sandbox,'check',return_value=[{'exit':0,'output':'42'}]) as run:
             lai.answer(self.task)
         run.assert_called_once()
@@ -78,7 +80,7 @@ class ToolTests(TestCase):
         self.assertEqual(self.task['reviews'][0]['outcome'],'allowed')
 
     def test_project_edit_and_final_check_need_approval(self):
-        with patch.dict(lai.CFG['projects']['demo'],path=str(lai.S/'demo'),permissions={}):
+        with patch.dict(lai.CFG['projects']['demo'],path=str(store.S/'demo'),permissions={}):
             lai.demo()
             for kind,reply in [('edit','{"action":"write","path":"calc.py","text":"pass"}'),
                                ('docker','{"action":"finish","summary":"ok"}')]:
@@ -90,7 +92,7 @@ class ToolTests(TestCase):
                         patch.object(agent,'check') as run,self.assertRaisesRegex(RuntimeError,'denied: '+kind):
                     agent.execute(task,folder,self.decision(False))
                 run.assert_not_called()
-                self.assertEqual((folder/'tree/calc.py').read_bytes(),(lai.S/'demo/calc.py').read_bytes())
+                self.assertEqual((folder/'tree/calc.py').read_bytes(),(store.S/'demo/calc.py').read_bytes())
 
     def test_tools_are_scoped(self):
         for name in ('host_python','mcp_unknown','shell'):

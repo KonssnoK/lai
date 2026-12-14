@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 import agent
 import lai
+import runner
+import store
 import permissions
 import workspace
 
@@ -14,7 +16,7 @@ import workspace
 class WorkspaceTests(TestCase):
     def setUp(self):
         state=Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(lai,'S',state))
+        self.enterContext(patch.object(store,'S',state))
         self.repo=state/'demo'
         self.enterContext(patch.dict(lai.CFG['projects']['demo'],path=str(self.repo),permissions={}))
         lai.demo()
@@ -39,7 +41,7 @@ class WorkspaceTests(TestCase):
         def infer(messages,*args):
             calls.append([m['content'] for m in messages])
             return json.dumps(next(replies)),dict(total_tokens=5),{}
-        with patch.object(agent,'infer',infer),patch.object(lai,'save',record),\
+        with patch.object(agent,'infer',infer),patch.object(runner,'save',record),\
                 patch.object(agent,'check',return_value=[{'exit':0}]):
             lai.run(task)
         return lai.result(uid),calls

@@ -3,13 +3,14 @@ import sys
 import uuid
 from pathlib import Path
 import lai
+import store
 from engine import comfy, training_busy
 
 if __name__=='__main__':
     if comfy()!=0 or training_busy():
         raise SystemExit('ComfyUI must be running and idle')
-    lai.S = lai.S/'workflow-smoke'/uuid.uuid4().hex
-    lai.S.mkdir(parents=True)
+    store.S = store.S/'workflow-smoke'/uuid.uuid4().hex
+    store.S.mkdir(parents=True)
     uid=lai.submit('demo','Verify preview',role='creative',workflow='diagnostic',parameters={'color':255})
     sys.argv=['lai.py','worker','auto']
     lai.worker()

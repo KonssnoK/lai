@@ -4,6 +4,7 @@ import uuid
 
 import engine
 import lai
+import store
 from agent import check
 from engine import CFG
 
@@ -11,7 +12,7 @@ from engine import CFG
 def main():
     run=engine.S/'pool-smoke'/uuid.uuid4().hex
     run.mkdir(parents=True)
-    lai.S=engine.S=run
+    store.S=engine.S=run
     CFG.update(port=CFG['port']+2,slots=4,context_pool=32768,max_context=32768)
     engine.API=f"http://127.0.0.1:{CFG['port']}"
     CFG['projects']['demo']['path']=str(run/'demo')

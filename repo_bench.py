@@ -8,6 +8,7 @@ import uuid
 from filelock import FileLock
 import engine
 import lai
+import store
 from agent import git
 from engine import CFG, ROOT, Engine
 
@@ -90,7 +91,7 @@ def main():
             raise RuntimeError('Wait for primary tasks')
         run=base/uuid.uuid4().hex
         run.mkdir()
-        engine.S=lai.S=run
+        engine.S=store.S=run
         CFG['port']+=1
         engine.API=f"http://127.0.0.1:{CFG['port']}"
         fixture(run/'repository')

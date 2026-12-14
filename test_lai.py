@@ -6,6 +6,7 @@ import json
 import agent
 import engine
 import lai
+import store
 import creative
 import cloud_usage
 import bench_report
@@ -68,7 +69,7 @@ class Tests(TestCase):
         self.assertFalse(paired.valid('def add(a,b): return a + b\nprint(0)'))
 
     def test_context_queue(self):
-        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(engine.CFG,queue_limit=2):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)),patch.dict(engine.CFG,queue_limit=2):
             uid=lai.submit('demo','inspect',role='reviewer')
             self.assertEqual(lai.result(uid)['context'],8192)
             uid=lai.submit('demo','fix',context=32768)
@@ -91,8 +92,8 @@ class Tests(TestCase):
         self.assertEqual(cloud_usage.totals([line,line]),dict(tokens=40,cached=8,turns=2))
         with self.assertRaises(ValueError):
             cloud_usage.totals([line,'{"type":"turn.failed"}'])
-        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)):
-            self.assertIsNone(cloud_usage.aggregate(lai.S))
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)):
+            self.assertIsNone(cloud_usage.aggregate(store.S))
             uid=lai.submit('demo','fix')
             task=lai.read(lai.folder(uid)/'task.json')
             task.update(tokens=99,status='passed',validation=[dict(exit=0)])
@@ -131,7 +132,7 @@ class Tests(TestCase):
             lai.submit('private','test')
 
     def test_command_and_targeted_edit(self):
-        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)),patch.dict(
                 lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')):
             lai.demo()
             uid=lai.submit('demo','fix')
@@ -147,11 +148,11 @@ class Tests(TestCase):
             self.assertEqual(check.call_args_list[0].args[3]['checks'],[['python','-m','unittest','-v']])
             self.assertEqual(task['status'],'passed')
             self.assertIn('return a + b',lai.detail(uid,'patch'))
-            self.assertIn('return a - b',(lai.S/'demo/calc.py').read_text())
+            self.assertIn('return a - b',(store.S/'demo/calc.py').read_text())
 
     def test_compaction_after_replace(self):
         """A replace edit must not break later history compaction."""
-        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)),patch.dict(
                 lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')):
             lai.demo()
             uid=lai.submit('demo','fix',context=4096)
@@ -168,7 +169,7 @@ class Tests(TestCase):
             self.assertIn('return a + b',lai.detail(uid,'patch'))
 
     def test_retry_model(self):
-        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)):
             uid=lai.submit('demo','fix',model='small',context=8192)
             task=lai.read(lai.folder(uid)/'task.json')
             task['status']='escalated'
@@ -177,7 +178,7 @@ class Tests(TestCase):
             self.assertEqual((repeat['model'],repeat['context']),('q38',8192))
 
     def test_gate(self):
-        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)),patch.dict(lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)),patch.dict(lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')):
             lai.demo()
             uid=lai.submit('demo','fix')
             task=lai.read(lai.folder(uid)/'task.json')
@@ -199,8 +200,8 @@ class SettingsTests(TestCase):
             before=dict(engine.tuning())
             bad=dict(before,default_model='removed-model')
             lai.write(root/'state'/'dashboard-settings.json',bad)
-            with patch.object(lai,'ROOT',root),patch.object(lai,'S',root/'state'), \
-                    patch.object(lai,'refresh_catalog',return_value=False), \
+            with patch.object(store,'ROOT',root),patch.object(store,'S',root/'state'), \
+                    patch.object(store,'refresh_catalog',return_value=False), \
                     patch('sys.stderr') as err:
                 lai.refresh_settings()
                 lai.refresh_settings()
@@ -226,7 +227,7 @@ class SettingsTests(TestCase):
             self.assertEqual(engine.CFG['reserve_mb'],1024)
 
     def test_clear_errors(self):
-        with tempfile.TemporaryDirectory() as d,patch.object(lai,'S',Path(d)):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)):
             with self.assertRaisesRegex(ValueError,'Unknown task'):
                 lai.retry('0'*32)
             uid=lai.submit('demo','fix')

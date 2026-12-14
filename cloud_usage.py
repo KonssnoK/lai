@@ -3,6 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
+import store
+
 
 def totals(lines):
     turns = 0
@@ -31,10 +33,11 @@ def totals(lines):
 
 
 def record(uid,baseline,hybrid):
-    import lai
     if baseline.samefile(hybrid):
         raise ValueError('Supply two different runs')
-    task=lai.result(uid)
+    task=store.read(store.folder(uid)/'task.json')
+    if not task:
+        raise ValueError('Unknown task')
     if task['status']!='passed' or not task['validation'] or not task['tokens']:
         raise ValueError('Use a checked local agent result')
     data={}
@@ -43,7 +46,7 @@ def record(uid,baseline,hybrid):
             data[label]=totals(f)
     data['local_tokens']=task['tokens']
     data['saved_tokens']=data['baseline']['tokens']-data['hybrid']['tokens']
-    lai.write(lai.folder(uid)/'paired.json',data)
+    store.write(store.folder(uid)/'paired.json',data)
     return data
 
 

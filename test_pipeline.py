@@ -13,13 +13,15 @@ import assets
 import creative
 import dashboard
 import lai
+import scheduler
+import store
 import vision_detail
 
 
 class PipelineTests(TestCase):
     def setUp(self):
         self.base=Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(lai,'S',self.base))
+        self.enterContext(patch.object(store,'S',self.base))
         self.repo=self.base/'game'
         self.repo.mkdir()
         self.spec=lai.CFG['projects']['demo']
@@ -137,9 +139,9 @@ class PipelineTests(TestCase):
             engine.key=key
             t.update(status='running',start=time.time(),device=key[1])
             lai.save(t)
-        with patch.object(sys,'argv',['lai.py','worker','auto']),patch.object(lai,'run',run),\
-                patch.object(lai,'training_busy',return_value=False),patch.object(lai,'comfy',return_value=0),\
-                patch.object(lai,'load_for_task',load):
+        with patch.object(sys,'argv',['lai.py','worker','auto']),patch.object(scheduler,'run',run),\
+                patch.object(scheduler,'training_busy',return_value=False),patch.object(scheduler,'comfy',return_value=0),\
+                patch.object(scheduler,'load_for_task',load):
             lai.worker()
         self.assertEqual(lai.result(text)['device'],'cpu')
         self.assertEqual(lai.result(render)['status'],'passed')

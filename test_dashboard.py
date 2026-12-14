@@ -8,6 +8,9 @@ import httpx
 
 import dashboard
 import lai
+import runner
+import scheduler
+import store
 from engine import CFG, tuning
 
 
@@ -16,7 +19,7 @@ class DashboardTests(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.state=Path(tmp.name)
-        for override in (patch.object(lai,'S',self.state),patch.object(dashboard,'S',self.state),patch.dict(CFG)):
+        for override in (patch.object(store,'S',self.state),patch.dict(CFG)):
             override.start()
             self.addCleanup(override.stop)
         self.server=dashboard.Console(0)
@@ -154,7 +157,7 @@ class DashboardTests(unittest.TestCase):
         queued=self.call('task',task_id=uid)
         self.assertIsNone(queued['start'])
         self.assertLessEqual(queued['created'],queued['now'])
-        with patch.object(lai,'Engine') as engine:
+        with patch.object(scheduler,'Engine') as engine:
             engine.key=None
             def loading(*args):
                 detail=self.call('task',task_id=uid)
@@ -173,7 +176,7 @@ class DashboardTests(unittest.TestCase):
     def test_warm_dispatch_and_cancel_during_load(self):
         uid=self.call('submit',project='demo',goal='test timing',model='small')
         task=lai.tasks()[0]
-        with patch.object(lai,'Engine') as engine:
+        with patch.object(scheduler,'Engine') as engine:
             engine.key=('small','cpu')
             engine.proc.poll.return_value=None
             lai.load_for_task(engine,task,engine.key,'test')
@@ -200,8 +203,8 @@ class DashboardTests(unittest.TestCase):
             task=lai.tasks()[0]
             task.update(status='running',start=lai.time.time())
             reply='Hello\n'+'world '*200
-            with patch.object(lai,'infer',return_value=(reply,dict(total_tokens=250,completion_tokens=208),
-                    dict(finish_reason='length'))) as infer,patch.object(lai,'execute') as agent:
+            with patch.object(runner,'infer',return_value=(reply,dict(total_tokens=250,completion_tokens=208),
+                    dict(finish_reason='length'))) as infer,patch.object(runner,'execute') as agent:
                 lai.run(task)
                 self.assertTrue(infer.call_args.kwargs['plain'])
                 agent.assert_not_called()
@@ -221,7 +224,7 @@ class DashboardTests(unittest.TestCase):
         self.call('cancel',task_id=uid)
         task=lai.tasks()[0]
         task.update(start=lai.time.time())
-        with patch.object(lai,'infer') as infer:
+        with patch.object(runner,'infer') as infer:
             lai.run(task)
             infer.assert_not_called()
         self.assertEqual(lai.result(uid)['status'],'cancelled')
@@ -234,7 +237,7 @@ class DashboardTests(unittest.TestCase):
         def finish(uid,text):
             task=lai.read(lai.folder(uid)/'task.json')
             task.update(start=lai.time.time())
-            with patch.object(lai,'infer',return_value=(text,dict(total_tokens=80,completion_tokens=10),{})) as infer:
+            with patch.object(runner,'infer',return_value=(text,dict(total_tokens=80,completion_tokens=10),{})) as infer:
                 lai.run(task)
             return infer.call_args.args
         first=self.call('prompt',goal='Remember blue',model='qwen4',reasoning_effort='low')

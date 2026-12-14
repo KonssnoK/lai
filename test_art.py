@@ -10,6 +10,7 @@ import creative
 import dashboard
 import engine
 import lai
+import store
 import register
 
 
@@ -82,7 +83,7 @@ class ArtTests(unittest.TestCase):
         self.assertEqual(Path(info['export']).stat().st_size,info['bytes'])
 
     def test_parallel(self):
-        with patch.object(lai,'S',self.root),patch.dict(engine.CFG['projects'],fixture=self.project):
+        with patch.object(store,'S',self.root),patch.dict(engine.CFG['projects'],fixture=self.project):
             uid,=lai.parallel([dict(project='fixture',goal='review')],shared='one brief',inputs=['@art/sample.png'])
             self.assertEqual(lai.tasks()[0]['shared'],'one brief')
             self.assertNotIn('shared',lai.result(uid))

@@ -12,6 +12,7 @@ import uuid
 import cloud_usage
 import engine
 import lai
+import store
 
 
 SOURCE='def add(a, b):\n    return a - b\n'
@@ -27,7 +28,7 @@ def valid(text):
 
 
 def local_fix(run):
-    engine.S=lai.S=run
+    engine.S=store.S=run
     cfg=engine.CFG
     cfg.update(port=18189,slots=1,context_pool=8192,max_context=8192,context=8192,role_context={})
     engine.API='http://127.0.0.1:18189'

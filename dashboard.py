@@ -20,9 +20,10 @@ from filelock import FileLock, Timeout
 
 import bench_report
 import lai
+import store
 import permissions
 import delivery
-from engine import CFG, ROOT, S, tuning, validate_tuning
+from engine import CFG, ROOT, tuning, validate_tuning
 
 WEB=ROOT/'web'
 ASSETS={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),
@@ -30,7 +31,7 @@ ASSETS={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),
 
 
 def comparisons():
-    base=S/'repo-bench'
+    base=store.S/'repo-bench'
     path=base/'results.jsonl'
     if not path.exists():
         return []
@@ -58,7 +59,7 @@ def chat_list(rows):
 def archive_chat(task_id,archived):
     if type(archived) is not bool:
         raise ValueError('Expected archive flag')
-    with FileLock(S/'queue.lock',timeout=3):
+    with FileLock(store.S/'queue.lock',timeout=3):
         rows=lai.tasks()
         roots=lai.chat_index(rows)
         if task_id not in roots:
@@ -80,7 +81,7 @@ def bulk(operation,ids,scope,confirmation=None):
             or not isinstance(ids,list) or not 1<=len(ids)<=800
             or not all(isinstance(uid,str) for uid in ids)):
         raise ValueError('Choose an action and between 1 and 800 items')
-    with FileLock(S/'queue.lock',timeout=3):
+    with FileLock(store.S/'queue.lock',timeout=3):
         rows=lai.tasks()
         by_id={row['id']:row for row in rows}
         roots=lai.chat_index(rows)
@@ -94,7 +95,7 @@ def bulk(operation,ids,scope,confirmation=None):
             selected={k for k,root in roots.items() if root in families}
         for uid in selected:
             path=lai.folder(uid)
-            if path.resolve()!=S.resolve()/uid or path.is_symlink() or (path/'task.json').is_symlink():
+            if path.resolve()!=store.S.resolve()/uid or path.is_symlink() or (path/'task.json').is_symlink():
                 raise ValueError('Unsafe task location')
         if any(by_id[uid].get('installing') for uid in selected):
             raise ValueError('Wait for installation to finish')
@@ -123,8 +124,8 @@ def bulk(operation,ids,scope,confirmation=None):
             raise ValueError('Conversation changed. Review the selection again.')
         for uid in ordered:
             path=lai.folder(uid)
-            if (lai.S/'memory.sqlite3').exists():
-                with lai.memory.database(lai.S) as db:
+            if (store.S/'memory.sqlite3').exists():
+                with lai.memory.database(store.S) as db:
                     db.execute("DELETE FROM notes WHERE kind='checkpoint' AND id=?",(uid,))
             # Never recursively remove a project worktree, output or mounted path.
             if uid in roots:
@@ -161,7 +162,7 @@ def standalone():
 
 def vision_reports():
     reports=[]
-    for p in (S/'vision-bench').glob('*/*/result.json'):
+    for p in (store.S/'vision-bench').glob('*/*/result.json'):
         try:
             row=lai.read(p)
             reports.append(dict(model=row['model'],correct=row['correct'],total=row['total'],
@@ -199,7 +200,7 @@ def action(name,params):
     if name=='remember':
         return lai.remember(**params)
     if name=='forget':
-        return lai.memory.forget(lai.S,params['project'],params['id'])
+        return lai.memory.forget(store.S,params['project'],params['id'])
     if name=='delivery':
         return delivery.request(params['task_id'],params['kind'],params.get('index',0))
     if name=='review':
@@ -219,13 +220,13 @@ def action(name,params):
     if name=='archive':
         return archive_chat(**params)
     if name=='prompt':
-        if not (lai.read(S/'engine.json') or {}).get('direct'):
+        if not (lai.read(store.S/'engine.json') or {}).get('direct'):
             raise ValueError('Start the updated LAI worker before sending prompts')
         return lai.prompt(**params)
     if name=='submit':
         if not params.get('goal','').strip():
             raise ValueError('Enter a goal')
-        if params.get('workflow') and 'settings' not in (lai.read(S/'engine.json') or {}):
+        if params.get('workflow') and 'settings' not in (lai.read(store.S/'engine.json') or {}):
             raise ValueError('Restart the older worker before submitting a workflow')
         return lai.submit(**params)
     if name=='cancel':
@@ -236,10 +237,10 @@ def action(name,params):
         return lai.profile(**params)
     if name=='settings':
         values=validate_tuning(params)
-        with FileLock(S/'queue.lock',timeout=3):
+        with FileLock(store.S/'queue.lock',timeout=3):
             if any(t['status'] in ('queued','running') for t in lai.tasks()):
                 raise ValueError('Wait for the queue to drain before changing limits.')
-            lai.write(S/'dashboard-settings.json',values)
+            lai.write(store.S/'dashboard-settings.json',values)
             CFG.update(values)
         return values
     if name=='task':
@@ -397,9 +398,9 @@ def supervise(server):
     """Contend only when there is no MCP or CLI worker."""
     while not server.stop_event.is_set():
         try:
-            with FileLock(S/'worker.lock',timeout=0):
+            with FileLock(store.S/'worker.lock',timeout=0):
                 pass
-            with (S/'worker.log').open('ab') as log:
+            with (store.S/'worker.log').open('ab') as log:
                 proc=sp.Popen([sys.executable,ROOT/'lai.py','worker','auto'],cwd=ROOT,
                               stdin=sp.DEVNULL,stdout=log,stderr=log)
             while proc.poll() is None and not server.stop_event.wait(2):
@@ -424,7 +425,7 @@ def main():
             print('Dashboard stopping')
         return
     with Console(args.port) as server:
-        marker=S/f'{os.getpid()}.client'
+        marker=store.S/f'{os.getpid()}.client'
         marker.touch()
         try:
             threading.Thread(target=server.sample,daemon=True).start()

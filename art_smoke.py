@@ -7,6 +7,7 @@ from PIL import Image
 import agent
 import engine
 import lai
+import store
 
 
 def main():
@@ -16,7 +17,7 @@ def main():
     model=parser.parse_args().model
     with tempfile.TemporaryDirectory(dir=engine.S) as tmp:
         root=Path(tmp)
-        engine.S=lai.S=root
+        engine.S=store.S=root
         engine.CFG.update(port=18190,slots=1,context_pool=16384,max_context=16384)
         engine.API='http://127.0.0.1:18190'
         Image.new('RGB',(128,128),'red').save(root/'sample.png')

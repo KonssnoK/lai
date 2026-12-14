@@ -6,7 +6,8 @@ import json
 import time
 from filelock import FileLock
 import lai
-from engine import CFG,Engine,S,allocation,infer
+import store
+from engine import CFG,Engine,allocation,infer
 
 
 def probe(case):
@@ -69,7 +70,7 @@ def main():
     args=parser.parse_args()
     engine=Engine()
     lai.demo()
-    with FileLock(S/'worker.lock',timeout=0):
+    with FileLock(store.S/'worker.lock',timeout=0):
         for model,dev,t,c,n,kv in product(*(v.split(',') for k,v in vars(args).items() if k!='quick')):
             CFG.update(threads=int(t),context=int(c),slots=int(n),kv=kv,
                        context_pool=int(c)*int(n),max_context=int(c),role_context={})
@@ -90,7 +91,7 @@ def main():
             finally:
                 engine.stop()
             print(json.dumps({k:v for k,v in row.items() if k!='cases'}),flush=True)
-            with (S/'benchmark.jsonl').open('a') as f:
+            with (store.S/'benchmark.jsonl').open('a') as f:
                 f.write(json.dumps(row)+'\n')
 
 

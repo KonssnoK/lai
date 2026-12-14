@@ -6,6 +6,7 @@ import re
 import sys
 
 import lai
+import store
 
 
 def rates(path):
@@ -49,7 +50,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--latest',action='store_true',help='Only the last run ID')
     args=parser.parse_args()
-    base=lai.S/'repo-bench'
+    base=store.S/'repo-bench'
     rows=list(map(json.loads,(base/'results.jsonl').read_text('utf8').splitlines()))
     if args.latest:
         rows=[r for r in rows if r['run']==rows[-1]['run']]
