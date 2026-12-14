@@ -11,6 +11,7 @@ so every extra path needs approval. Write grants apply to worktree tasks only, w
 and installs keep their own approvals. The deny list, plus the built-in one below, always wins.
 """
 from common import matches
+from engine import project_root
 
 # Never readable or writable, whatever a request or ceiling says.
 DENY=['.git/*','.git','*.env','.env*','*/.env*','*.pem','*.key','*.p12','*.pfx','*id_rsa*','*id_ed25519*',
@@ -28,8 +29,8 @@ def validate(request):
     for key in ('read','write'):
         items=request.get(key) or []
         if (not isinstance(items,list) or len(items)>MAX_PATTERNS or not all(
-                isinstance(p,str) and 0<len(p)<=200 and not p.startswith(('/','\\')) and ':' not in p and '\\' not in p
-                and '..' not in p.split('/') for p in items)):
+                isinstance(p,str) and 0<len(p)<=200 and (not p.startswith(('/','\\')) or (key=='read' and p.startswith('/live/')))
+                and ':' not in p and '\\' not in p and '..' not in p.split('/') for p in items)):
             raise ValueError(f'access.{key} must be up to {MAX_PATTERNS} relative patterns such as "planning/*.md"')
         if items:
             clean[key]=sorted(set(items))
@@ -56,8 +57,10 @@ def resolve(project,request):
     granted,pending={},{}
     for key in ('read','write'):
         for pattern in request.get(key,[]):
-            if denied(project,pattern):
+            if denied(project,pattern) or denied(project,pattern.split('/',3)[-1]):
                 raise ValueError(f'{pattern} is on the deny list and cannot be granted')
+            if pattern.startswith('/live/') and pattern.split('/')[2] not in (project.get('live_mounts') or {}):
+                raise ValueError(f'{pattern}: this project has no live mount of that name')
             # Writing implies reading the same file.
             inside=covered(pattern,top[key]) and (key=='read' or covered(pattern,top['read']) or covered(pattern,top['write']))
             (granted if inside else pending).setdefault(key,[]).append(pattern)
@@ -74,3 +77,24 @@ def effective(project,task):
     if task.get('mode','worktree')=='worktree':
         view['editable']=[*project.get('editable',[]),*write]
     return view
+
+
+def live_path(project,name):
+    """Host path for /live/<alias>/<relative path>, which must stay inside that live mount."""
+    parts=name.split('/') if isinstance(name,str) else []
+    mounts=project.get('live_mounts') or {}
+    if len(parts)<4 or parts[:2]!=['','live'] or parts[2] not in mounts or any(x in ('','.','..') for x in parts[3:]):
+        raise ValueError('reference must be a /live/<alias>/... path of a live mount')
+    root=project_root(mounts[parts[2]]).resolve()
+    path=(root/'/'.join(parts[3:])).resolve()
+    if root not in path.parents or not path.is_file():
+        raise ValueError('reference not found inside the live mount: '+name)
+    return path
+
+
+def live_readable(project,task,name):
+    """Host path of a /live/<alias>/... file this agent task may read: its granted read patterns must cover it."""
+    grant=((task.get('access') or {}).get('granted') or {}).get('read',[])
+    if not matches(name,[p for p in grant if p.startswith('/live/')]) or denied(project,name.split('/',3)[-1]):
+        raise ValueError(f'{name} is not in this task\'s read access. Ask for it with access={{"read": ["{name}"]}}.')
+    return live_path(project,name)

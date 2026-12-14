@@ -204,6 +204,9 @@ class Session:
         if project.get('workflows') and project.get('export_png'):
             tools+=(' Optionally write /output/render.json as a list of {workflow,parameters} passes for later dispatch. '
                     'Registered workflows: '+str(list(project['workflows'])))
+        live=[p for p in ((self.task.get('access') or {}).get('granted') or {}).get('read',[]) if p.startswith('/live/')]
+        if live:
+            tools+=(', read(path) and view(path) also accept live read-only files granted to this task: '+', '.join(live))
         if project.get('code_mounts'):
             tools+=' Read-only Python imports on PYTHONPATH: '+str({n:s['files'] for n,s in project['code_mounts'].items()})
         if self.spec['workflows']:
@@ -416,6 +419,8 @@ class Session:
         return hits or f'No matches for {value!r} in the task\'s {len(self.files)} files.'
 
     def read(self,kind,action,name,value):
+        if isinstance(name,str) and name.startswith('/live/'):
+            return self.live_file(kind,action,name)
         if name.startswith('@') or name in self.images:
             return self.attach(kind,action,name,value)
         if name not in self.files:
@@ -427,8 +432,26 @@ class Session:
             return source[start:start+3100]+f'\n[read again with offset={start+3100}]'
         return source[start:start+3200]
 
+    def live_file(self,kind,action,name):
+        """Read a text file or view an image in a live read-only mount, when this task's access grants it."""
+        try:
+            path=permissions_access.live_readable(self.project,self.task,name)
+        except ValueError as error:
+            return str(error)
+        if path.suffix.lower() in assets.IMAGE:
+            if kind=='view' and self.vision:
+                return self.view(name,path,action)
+            return f'{name} is an image: use view with a vision model.'
+        if path.suffix.lower() not in assets.TEXT and path.suffix.lower() not in ('.json','.md','.txt','.csv','.py','.rpy'):
+            return f'{name} is neither text nor an image.'
+        text=path.read_text('utf8',errors='replace')
+        start=max(0,int(action.get('offset',0)))
+        return text[start:start+3200]+(f'\n[read again with offset={start+3100}]' if len(text)>start+3200 else '')
+
     def attach(self,kind,action,name,value):
         """Attach a mounted input, then read or view it. Rendered images are already attached."""
+        if isinstance(name,str) and name.startswith('/live/'):
+            return self.live_file(kind,action,name)
         if not (name.startswith('@') or name in self.images):
             return DENIED
         if name not in self.images and name not in self.attached:

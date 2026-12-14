@@ -13,6 +13,7 @@ import shutil
 import time
 
 import assets
+from access import live_path
 from agent import git, matches, safe
 from common import SECRET, task_clock
 import store
@@ -29,19 +30,6 @@ VISION='vision'      # built-in chain step: yes/no questions per image, answered
 MAX_VISION_IMAGES=64
 VISION_POLL=2.0     # seconds between checks on the queued vision jobs
 SKIP=['*_mask.png','*_sheet.png','*mask*.png']
-
-
-def live_path(project,name):
-    """Host path for /live/<alias>/<relative path>, which must stay inside that live mount."""
-    parts=name.split('/') if isinstance(name,str) else []
-    mounts=project.get('live_mounts') or {}
-    if len(parts)<4 or parts[:2]!=['','live'] or parts[2] not in mounts or any(x in ('','.','..') for x in parts[3:]):
-        raise ValueError('reference must be a /live/<alias>/... path of a live mount')
-    root=project_root(mounts[parts[2]]).resolve()
-    path=(root/'/'.join(parts[3:])).resolve()
-    if root not in path.parents or not path.is_file():
-        raise ValueError('reference not found inside the live mount: '+name)
-    return path
 
 
 def validate_vision(project,spec,required):

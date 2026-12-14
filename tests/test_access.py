@@ -96,3 +96,34 @@ class AccessTests(TestCase):
                 except RuntimeError:
                     pass
         self.assertIn('deny list',seen[1])
+
+
+class LiveReadTests(AccessTests):
+    def test_agent_reads_granted_live_files_only(self):
+        art=self.d/'art'
+        (art/'jobs').mkdir(parents=True)
+        (art/'jobs'/'r1.json').write_text('{"seeds": 8}')
+        (art/'private.json').write_text('{"no": 1}')
+        with patch.dict(lai.CFG['projects']['demo'],access={'read':['*'],'write':['*']},live_mounts={'art':{'path':str(art)}}):
+            with self.assertRaisesRegex(ValueError,'no live mount'):
+                lai.submit('demo','Fix add.',access={'read':['/live/other/*.json']})
+            with self.assertRaises(ValueError):
+                lai.submit('demo','Fix add.',access={'write':['/live/art/x.json']})  # live paths are read-only
+            uid=lai.submit('demo','Fix add.',access={'read':['/live/art/jobs/*.json']})
+            seen=[]
+            replies=iter([dict(action='read',path='/live/art/jobs/r1.json'),dict(action='read',path='/live/art/private.json'),
+                          dict(action='read',path='/live/art/../escape.json'),dict(action='write',path='calc.py',text=FIX),
+                          dict(action='finish',summary='done'),dict(action='finish',summary='done')])
+            def infer(messages,*a,**k):
+                seen.append(messages[-1]['content'] if isinstance(messages[-1]['content'],str) else '')
+                if len(seen)==1:
+                    seen.append(messages[0]['content'])
+                return json.dumps(next(replies)),dict(total_tokens=1),{}
+            task=lai.read(lai.folder(uid)/'task.json')
+            with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+                agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('/live/art/jobs/*.json',seen[1])          # the prompt names the granted live files
+        self.assertEqual(seen[2],'{"seeds": 8}')
+        self.assertIn('not in this task\'s read access',seen[3])
+        self.assertIn('not in this task\'s read access',seen[4])
+        self.assertIn('live_mounts',lai.options())

@@ -50,6 +50,7 @@ def options() -> dict:
             'parameters':{p:{w:v.get('parameters',{}) for w,v in spec.get('workflows',{}).items()}
                           for p,spec in CFG['projects'].items()},
             'mounts':{p:list(spec.get('mounts',{})) for p,spec in CFG['projects'].items()},
+            'live_mounts':{p:sorted(spec.get('live_mounts') or {}) for p,spec in CFG['projects'].items()},
             'access':{p:dict(**permissions_access.ceiling(spec),deny=permissions_access.DENY+list((spec.get('access') or {}).get('deny',[])))
                       for p,spec in CFG['projects'].items()},
             'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],
