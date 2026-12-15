@@ -283,3 +283,27 @@ class ProgressTests(ChainTests):
                               progress=lambda d,t,msg:seen.append((d,t,msg)))
         self.assertEqual(seen,[(1,4,'a'),(4,4,'done')])
         self.assertTrue(out[0]['output'].endswith('end'))
+
+
+class SkippedExportTests(TestCase):
+    def test_stray_files_are_left_out_not_fatal(self):
+        import tarfile
+        from PIL import Image
+        import assets
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder=Path(tmp.name)
+        blob=io.BytesIO()
+        png=io.BytesIO()
+        Image.new('RGB',(4,4)).save(png,'PNG')
+        with tarfile.open(fileobj=blob,mode='w') as archive:
+            for name,data in (('a.png',png.getvalue()),('prompts_r12.json',b'{}'),('sub/b.png',png.getvalue())):
+                info=tarfile.TarInfo(name)
+                info.size=len(data)
+                archive.addfile(info,io.BytesIO(data))
+        skipped=[]
+        out=assets.unpack_images(blob.getvalue(),folder,{},skipped)
+        self.assertEqual([p.name for p in out],['a.png'])
+        self.assertEqual(skipped,['prompts_r12.json','sub/b.png'])
+        with self.assertRaisesRegex(ValueError,'not a flat .png name'):
+            assets.unpack_images(blob.getvalue(),Path(tempfile.mkdtemp(dir=folder)),{})  # strict when no list is given

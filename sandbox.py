@@ -207,7 +207,14 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
                             raise RuntimeError('Output budget exceeded')
                         archive.seek(0)
                         directory=Path(tempfile.mkdtemp(dir=folder,prefix='render-'))
-                        entry['images']=[p.relative_to(folder).as_posix() for p in assets.unpack_images(archive,directory,project)]
+                        skipped=[]
+                        entry['images']=[p.relative_to(folder).as_posix() for p in assets.unpack_images(archive,directory,project,skipped)]
+                        if skipped:
+                            # Keep the renders; say what was left out, at the end where summaries look.
+                            entry['skipped']=skipped[:50]
+                            entry['output']=(entry['output']+'\nExport warning: left out '+str(len(skipped))+
+                                             ' entries that are not flat .png files (write logs and JSON to RUNNER_WORK, '
+                                             'or result.json): '+', '.join(skipped[:10]))[-2000:]
                         manifest=directory/'render.json'
                         if manifest.is_file():
                             entry['plan']=manifest.relative_to(folder).as_posix()

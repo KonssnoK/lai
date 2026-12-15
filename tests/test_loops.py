@@ -262,6 +262,13 @@ class AgentScriptTests(TestCase):
         self.assertIn('Continuation 1',note)
         self.assertIn('a.png',note)
         self.assertIn('"ok": true',note)
+        self.assertIn('The jobs passed',note)
+        job.update(status='escalated',escalation='Script render exited 1',summary='FileNotFoundError: style.json')
+        lai.save(job)
+        note=agent.continuation_note(follow)
+        self.assertIn('A job failed',note)
+        self.assertIn("To requeue it: queue_script name='render'",note)
+        self.assertIn('"files": ["calc.py"]',note)
 
 
 class FileToolTests(TestCase):

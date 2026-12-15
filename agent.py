@@ -104,7 +104,20 @@ def continuation_note(task):
                      f"{('Escalation: '+clean(str(job['escalation']))[:200]+'. ') if job.get('escalation') else ''}"
                      f"Images: {', '.join(sorted((job.get('image_names') or {}).values()))[:600] or 'none'}. "
                      f"Results: {result[:3000]}")
-    lines.append('Continue from the step after queueing. Do not redo finished steps.')
+        if job.get('status')!='passed':
+            settings={k:job[k] for k in ('args','then','vision','measure') if job.get(k)}
+            settings['files']=sorted(job.get('files') or {})
+            lines.append(f"  To requeue it: queue_script name={job.get('script','')!r} "+json.dumps(settings,ensure_ascii=False)[:1500])
+    jobs=[store.read(store.folder(uid)/'task.json') or {} for uid in task['after']]
+    failed=[j for j in jobs if j.get('status')!='passed']
+    if failed:
+        lines.append('A job failed. The files of the earlier step are already in place in this task: do not copy or '
+                     'rewrite them. 1) Read the error above and name its cause. 2) Read only the lines it points to, '
+                     'with lines="a-b". 3) Fix only that, with replace(path, edits=[...]). 4) queue_script the same job '
+                     'again with the same name, args, files, then and settings. 5) Finish, saying what you fixed.')
+    else:
+        lines.append('The jobs passed. Continue from the step after queueing (judge results, sheets, report). Do not '
+                     'redo finished steps, and do not copy or rewrite the files again.')
     return '\n'.join(lines)
 
 
@@ -606,7 +619,7 @@ class Session:
     def serve(self,text,action,name):
         """A read's text, once. The same part again gets a push to act on it, since it is already in the conversation."""
         key=(name,str(action.get('lines') or int(action.get('offset',0) or 0)))
-        if self.art_round and self.writable and not self.changed and key not in self.served:
+        if self.art_round and self.writable and not self.changed and not self.inherited and key not in self.served:
             self.early_reads+=1
             if self.early_reads>ART_READS:
                 return (f'Not read: this art round has used its {ART_READS} reads before the first write. Copy the source '

@@ -180,8 +180,9 @@ RESULT_MAX=16<<20     # largest result.json a job may export
 RESULT_INLINE=65536   # largest result returned inline by result(); larger ones are referenced by path
 
 
-def unpack_images(blob,folder,project=None):
-    """Read only flat PNG files from the sandbox. Never extract archive paths."""
+def unpack_images(blob,folder,project=None,skipped=None):
+    """Read only flat PNG files from the sandbox. Never extract archive paths. Other entries (a JSON log, a folder,
+    a link) are left out and named in skipped, so one stray file does not discard the job's renders."""
     outputs=[]
     caps=limits(project or {})
     budget=caps['output_mib']<<20
@@ -209,6 +210,11 @@ def unpack_images(blob,folder,project=None):
                 with (folder/name).open('x',encoding='utf8') as f:
                     json.dump(data,f)
                 continue
+            if not entry.isfile() or not re.fullmatch(r'[\w-]{1,100}\.png',name):
+                if skipped is not None and name and not entry.isdir():
+                    skipped.append(name[:120])
+                if skipped is not None:
+                    continue
             if (not entry.isfile() or not re.fullmatch(r'[\w-]{1,100}\.png',name)
                     or len(outputs)>=caps['outputs'] or not 0<entry.size<=min(budget,LIMIT) or entry.sparse):
                 why=(f'{name} is not a flat .png name' if not re.fullmatch(r'[\w-]{1,100}\.png',name) else
