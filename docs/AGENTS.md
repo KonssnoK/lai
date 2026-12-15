@@ -218,7 +218,7 @@ On 2026-12-13, the 15 demo tasks contained about 38 KiB of files in total. Their
 |---|---|
 | Task records and summaries | Kept |
 | Detailed logs (`trace.jsonl`) | 30 days after completion (`--log-days`) |
-| Worktrees | Removed when the task ends. Edits are kept in `change.patch`, `partial.patch` or, failing both, `recovered.patch`, git-ignored files included. `cleanup` removes any left over: successful ones after 24 hours (`--passed-hours`), failed or cancelled ones after 7 days (`--failed-days`) |
+| Worktrees | Removed when the task ends. A task's edits are kept only in its `change.patch` or `partial.patch`. `cleanup` removes any left over: successful ones after 24 hours (`--passed-hours`), failed or cancelled ones after 7 days (`--failed-days`) |
 | Validation snapshots | Removed once the task finishes |
 | Patches and generated artifacts | Kept |
 
@@ -229,7 +229,7 @@ On 2026-12-13, the 15 demo tasks contained about 38 KiB of files in total. Their
 .\lai.cmd cleanup --apply
 ```
 
-Worktrees are removed with `git worktree remove` from their owning repository and then pruned, so `git worktree list` stays clean. If a worktree holds edits that are not in `change.patch`, cleanup first saves them to `recovered.patch` in the task folder. Folders left behind after a dashboard deletion count as failed work. Review a patch before the next cleanup if you still need its worktree.
+Worktrees are removed with `git worktree remove` from their owning repository and then pruned, so `git worktree list` stays clean. Edits that are in neither patch are not saved. Folders left behind after a dashboard deletion count as failed work.
 
 ## Diagnose a problem
 

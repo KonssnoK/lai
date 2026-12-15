@@ -57,7 +57,7 @@ class CleanupTests(TestCase):
             self.assertEqual(cleanup.main([]),0)
         self.assertTrue((old_pass/'tree').exists())
 
-    def test_apply_keeps_records_and_recovers_edits(self):
+    def test_apply_keeps_records_and_saves_nothing_new(self):
         clean=self.task('passed',2,patch_file=True)
         edited=self.task('escalated',10,edit=True)
         with patch('builtins.print'):
@@ -68,9 +68,7 @@ class CleanupTests(TestCase):
             self.assertTrue((folder/'task.json').exists())
         self.assertEqual((clean/'change.patch').read_text(),'kept')
         self.assertFalse((clean/'recovered.patch').exists())
-        recovered=(edited/'recovered.patch').read_text()
-        self.assertIn('+a = 2',recovered)
-        self.assertIn('+b = 3',recovered)
+        self.assertFalse((edited/'recovered.patch').exists())
         self.assertNotIn('tree',git(self.repo,'worktree','list'))
 
     def test_deleted_record_leftovers(self):
@@ -101,19 +99,12 @@ class ReleaseTests(TestCase):
         git(self.repo,'worktree','add','--detach',str(folder/'tree'),'HEAD')
         return folder
 
-    def test_release_keeps_ignored_writes_and_removes_the_tree(self):
+    def test_release_removes_the_tree_and_writes_no_patch(self):
         folder=self.tree('a'*32)
         (folder/'tree'/'out').mkdir()
         (folder/'tree'/'out'/'round.py').write_text('X=1\n')
-        cleanup.release(dict(status='escalated',progress=dict(changed=['out/round.py'])),folder)
-        self.assertFalse((folder/'tree').exists())
-        self.assertIn('+X=1',(folder/'recovered.patch').read_text('utf8'))
-        self.assertEqual(len(git(self.repo,'worktree','list').splitlines()),1)
-
-    def test_release_with_a_saved_patch_writes_nothing_more(self):
-        folder=self.tree('b'*32)
-        (folder/'change.patch').write_text('saved')
         (folder/'tree'/'a.txt').write_text('two\n')
-        cleanup.release(dict(status='passed',modified=['a.txt']),folder)
+        cleanup.release(dict(status='escalated'),folder)
         self.assertFalse((folder/'tree').exists())
         self.assertFalse((folder/'recovered.patch').exists())
+        self.assertEqual(len(git(self.repo,'worktree','list').splitlines()),1)

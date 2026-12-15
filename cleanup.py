@@ -1,8 +1,7 @@
 """Apply the task retention policy from docs/AGENTS.md. Previews by default; --apply changes files.
 
 Task records, patches and generated artifacts are kept. Logs, Git worktrees and validation
-snapshots are removed once they are old enough. Before a worktree with unsaved edits is removed,
-those edits are saved to recovered.patch in the task folder.
+snapshots are removed once they are old enough. Edits that are not in a task's patches are not kept.
 """
 import argparse
 from dataclasses import dataclass
@@ -86,32 +85,9 @@ def owner(tree):
     return root if (root/'.git').exists() else None
 
 
-def written(task):
-    """Files a task is known to have written. They may be git-ignored, so status alone would not show them."""
-    task=task or {}
-    names=set(task.get('modified') or [])|set(task.get('partial') or [])|set((task.get('progress') or {}).get('changed') or [])
-    return sorted(n for n in names if isinstance(n,str))
-
-
-def remove_worktree(tree,names=()):
-    """Remove a task's worktree. Edits not already in change.patch or partial.patch are saved to recovered.patch."""
-    folder=tree.parent
+def remove_worktree(tree):
+    """Remove a task's worktree. Its edits were already kept in the task's patches, if any; nothing else is saved."""
     repo=owner(tree)
-    try:
-        dirty=git(tree,'status','--porcelain','--untracked-files=all').strip() if repo else ''
-    except sp.CalledProcessError:
-        dirty=''
-    names=[n for n in names if (tree/n).is_file()]
-    if (dirty or names) and not (folder/'change.patch').exists() and not (folder/'partial.patch').exists():
-        try:
-            git(tree,'add','-A')
-            if names:
-                git(tree,'add','-f','--',*names)
-            diff=git(tree,'diff','--cached','--binary','--no-ext-diff','--no-textconv')
-        except sp.CalledProcessError:
-            diff=''
-        if diff:
-            (folder/'recovered.patch').write_text(diff,encoding='utf8')
     if repo:
         git(repo,'worktree','remove','--force',str(tree))
         git(repo,'worktree','prune')
@@ -124,7 +100,7 @@ def release(task,folder):
     never the tree, and a tree left behind is one more entry in the project's `git worktree list`."""
     tree=folder/'tree'
     if (tree/'.git').is_file():
-        remove_worktree(tree,written(task))
+        remove_worktree(tree)
 
 
 def apply(actions):
@@ -136,7 +112,7 @@ def apply(actions):
             elif action.kind=='validation':
                 shutil.rmtree(action.path)
             else:
-                remove_worktree(action.path,written(store.read(action.path.parent/'task.json')))
+                remove_worktree(action.path)
             done.append(action)
         except (OSError,sp.CalledProcessError) as error:
             errors.append((action,error))
