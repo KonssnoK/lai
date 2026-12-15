@@ -307,3 +307,25 @@ class SkippedExportTests(TestCase):
         self.assertEqual(skipped,['prompts_r12.json','sub/b.png'])
         with self.assertRaisesRegex(ValueError,'not a flat .png name'):
             assets.unpack_images(blob.getvalue(),Path(tempfile.mkdtemp(dir=folder)),{})  # strict when no list is given
+
+
+class WithdrawTests(TestCase):
+    def test_only_own_pending_prompts_are_deleted(self):
+        class R:
+            def __init__(self,data=None):
+                self.data=data
+            def raise_for_status(self):
+                return self
+            def json(self):
+                return self.data
+        queue={'queue_running':[[1,'mine-running']],'queue_pending':[[2,'mine-1'],[3,'theirs'],[4,'mine-2']]}
+        posted=[]
+        with patch.object(script_job.HTTP,'get',return_value=R(queue)), \
+                patch.object(script_job.HTTP,'post',side_effect=lambda url,json,timeout: posted.append(json) or R()):
+            out=script_job.withdraw([('mine-running',1.0),('mine-1',1.0),('mine-2',1.0),('mine-done',1.0)])
+        self.assertEqual(out,['mine-1','mine-2'])
+        self.assertEqual(posted,[{'delete':['mine-1','mine-2']}])
+        with patch.object(script_job.HTTP,'get',return_value=R({'queue_pending':[[3,'theirs']]})), \
+                patch.object(script_job.HTTP,'post') as post:
+            self.assertEqual(script_job.withdraw([('mine-1',1.0)]),[])
+            post.assert_not_called()

@@ -129,6 +129,20 @@ def comfy_timing(queued):
     return dict(prompts=len(queued),finished=done,unfinished=open_,gpu_seconds=round(gpu,1),queue_seconds=round(wait,1))
 
 
+def withdraw(queued):
+    """Delete from ComfyUI's queue the prompts this job submitted that are still waiting. Only these IDs, never
+    another client's, and never the prompt that is rendering: interrupting it is a global call. Returns the IDs."""
+    own={prompt_id for prompt_id,_ in queued}
+    try:
+        pending=HTTP.get('http://127.0.0.1:8188/queue',timeout=2).raise_for_status().json().get('queue_pending') or []
+        mine=[e[1] for e in pending if isinstance(e,list) and len(e)>1 and e[1] in own]
+        if mine:
+            HTTP.post('http://127.0.0.1:8188/queue',json={'delete':mine},timeout=5).raise_for_status()
+        return mine
+    except Exception:
+        return []
+
+
 def reporter(task,index,steps,name):
     """Turn a command's LAI_PROGRESS lines into the task's progress: this step's share of the whole chain."""
     last=[0.0]
@@ -228,6 +242,12 @@ def execute(task,folder,save):
     task['summary']=out['output'][-900:]
     if results:
         task['script_result']=results[steps[0]] if len(steps)==1 else results
+    if queued and out['exit']:
+        # A failed job collects nothing: its prompts still waiting in ComfyUI would render for no one.
+        withdrawn=withdraw(queued)
+        if withdrawn:
+            task['withdrawn_prompts']=withdrawn
+            task['summary']=(task['summary']+f'\nWithdrew {len(withdrawn)} of its prompts still queued in ComfyUI.')[-1000:]
     if queued:
         task['comfy']=comfy_timing(queued)
     if len(images)>caps['outputs'] or sum(p.stat().st_size for p in images)>caps['output_mib']<<20:
