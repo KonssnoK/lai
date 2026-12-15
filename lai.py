@@ -178,6 +178,8 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
            mode:str='worktree',priority:int=0,plan_source:str|None=None,vision_check:str|None=None,
            access:dict|None=None) -> str:
     """Queue a registered project. Choose worktree (HEAD), read_only or workspace_write (live, approval required).
+    expected_summary is a strict test: the task passes only if its final summary equals this text exactly. Describe
+    what the summary should contain in the goal instead.
     For vision reviews, vision_check names the labelled check (see options vision_calibration) so a pass can be calibrated.
     access={"read": [patterns], "write": [patterns]} asks for extra paths for this task. Inside the project's ceiling
     (options().access) they are granted at once; beyond it the owner approves when the task starts. Write grants apply

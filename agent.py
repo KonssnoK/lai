@@ -623,7 +623,8 @@ class Session:
                             confidence='self-reported; trust '+task['verdict']['trust'])
                 return
         if task.get('expected_summary') is not None and task['summary'] != task['expected_summary']:
-            raise RuntimeError('Summary failed exact acceptance check')
+            raise RuntimeError('Summary failed exact acceptance check: expected_summary must equal the whole final summary '
+                               'word for word. To describe what the summary should cover, put that in the goal instead')
         changed=self.changed
         if not self.live and (changed or self.inherited):
             changed.update(self.inherited)
