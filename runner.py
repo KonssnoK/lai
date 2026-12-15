@@ -5,6 +5,7 @@ import subprocess as sp
 import time
 
 import httpx
+from PIL import Image
 
 import assets
 import calibration
@@ -238,6 +239,20 @@ def answer_questions(t,path,content,remaining):
              confidence='self-reported; per-answer trust in answers')
 
 
+def image_size(path):
+    with Image.open(path) as image:
+        return image.size
+
+
+def scaled_box(box,source,target):
+    """A [left,top,right,bottom] box in an image of size source, mapped onto an image of size target."""
+    if source==target:
+        return list(box)
+    sx,sy=target[0]/source[0],target[1]/source[1]
+    left,top=int(box[0]*sx),int(box[1]*sy)
+    return [min(left,target[0]-1),min(top,target[1]-1),max(left+1,min(target[0],round(box[2]*sx))),max(top+1,min(target[1],round(box[3]*sy)))]
+
+
 def vision_batch(t):
     """The vision step's single job: every image in turn, in one agent slot, saving progress after each."""
     path=folder(t['id'])
@@ -250,13 +265,20 @@ def vision_batch(t):
             # Questions with a box are asked about that crop (of every view), the rest about the whole images.
             groups={}
             for n,q in enumerate(item['questions']):
-                groups.setdefault((tuple(q['box']) if q.get('box') else None,q.get('scale',1)),[]).append((n,q))
+                key=(tuple(q['box']) if q.get('box') else None,tuple(q['reference_box']) if q.get('reference_box') else None,q.get('scale',1))
+                groups.setdefault(key,[]).append((n,q))
             answers=[None]*len(item['questions'])
-            for (box,scale),group in groups.items():
+            for (box,reference_box,scale),group in groups.items():
                 content=[dict(type='text',text='')]
-                for v in item['views']:
-                    content+=[dict(type='text',text=v['label']+(f' crop {list(box)} x{scale}' if box else '')),
-                              assets.view(Path(v['file']),list(box) if box else None,scale)]
+                candidate=image_size(item['views'][-1]['file']) if box else None
+                for k,v in enumerate(item['views']):
+                    crop=list(box) if box else None
+                    if box and k<len(item['views'])-1:
+                        # The box is in candidate pixels. A reference of another size gets its own reference_box,
+                        # or the same region scaled to its size.
+                        crop=list(reference_box) if reference_box else scaled_box(box,candidate,image_size(v['file']))
+                    content+=[dict(type='text',text=v['label']+(f' crop {crop} x{scale}' if crop else '')),
+                              assets.view(Path(v['file']),crop,scale)]
                 for (n,_q),a in zip(group,ask_questions(t,path,content,[q for _,q in group],remaining),strict=True):
                     answers[n]=dict(a,box=list(box) if box else None)
             done.append(dict(file=item['name'],pass_=all(a['ok'] for a in answers),answers=answers))

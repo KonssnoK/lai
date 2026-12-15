@@ -208,3 +208,26 @@ class ReplayTests(VisionStepTests):
         replay=job['replay']
         self.assertEqual((replay['accuracy'],replay['checks']['scene_empty']['accuracy'],replay['checks']['any_writing']['accuracy']),(.5,0,1))
         self.assertIsNotNone(replay['seconds_per_image'])
+
+
+class ReferenceCropTests(VisionStepTests):
+    def test_box_is_scaled_to_a_reference_of_another_size(self):
+        self.assertEqual(runner.scaled_box([624,912,1248,1824],(1248,1824),(397,600)),[198,300,397,600])
+        Image.new('RGB',(64,64),'blue').save(self.d/'cand.png')
+        views=[{'file':str(self.art/'ref.png'),'label':'reference'},{'file':str(self.d/'cand.png'),'label':'candidate'}]
+        items=[{'name':'cand.png','views':views,'questions':[{'q':'Teeth?','box':[32,32,64,64],'scale':2},
+                                                            {'q':'Iris?','box':[0,0,32,32],'reference_box':[0,0,8,8]}]}]
+        uid=store.enqueue('demo','v','reviewer',self.vision_model,4096,'off',internal=True,mode='read_only',vision_items=items)
+        task=lai.read(lai.folder(uid)/'task.json')
+        crops=[]
+        real=runner.assets.view
+        def view(path,box=None,scale=1):
+            crops.append((Path(path).name,box))
+            return real(path,box,scale)
+        reply={'answers':[{'answer':'yes','confidence':.9,'notes':'x'}]}
+        with patch.object(runner.assets,'view',view),patch.object(runner,'infer',return_value=(json.dumps(reply),{'total_tokens':5},{})):
+            runner.vision_batch(task)
+        self.assertEqual(crops,[('ref.png',[16,16,32,32]),('cand.png',[32,32,64,64]),('ref.png',[0,0,8,8]),('cand.png',[0,0,32,32])])
+        self.assertTrue(task['images'][0]['pass'])
+        with self.assertRaises(ValueError):
+            script_job.validate_vision(lai.CFG['projects']['demo'],{'questions':[{'q':'x','reference_box':[0,0,4,4]}]},True)

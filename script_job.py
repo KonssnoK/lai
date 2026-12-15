@@ -41,12 +41,14 @@ def validate_vision(project,spec,required):
     questions=spec.get('questions')
     if (not isinstance(questions,list) or not 1<=len(questions)<=8 or not all(
             isinstance(q,dict) and isinstance(q.get('q'),str) and 0<len(q['q'])<=300 and q.get('pass_if','yes') in ('yes','no')
-            and set(q)<={'q','pass_if','check','box','scale'} and (q.get('check') is None or isinstance(q['check'],str))
-            and (q.get('box') is None or (isinstance(q['box'],list) and len(q['box'])==4 and all(type(n) is int and n>=0 for n in q['box'])
-                                          and q['box'][0]<q['box'][2] and q['box'][1]<q['box'][3]))
+            and set(q)<={'q','pass_if','check','box','reference_box','scale'} and (q.get('check') is None or isinstance(q['check'],str))
+            and all(q.get(k) is None or (isinstance(q[k],list) and len(q[k])==4 and all(type(n) is int and n>=0 for n in q[k])
+                                         and q[k][0]<q[k][2] and q[k][1]<q[k][3]) for k in ('box','reference_box'))
+            and (q.get('reference_box') is None or q.get('box') is not None)
             and q.get('scale',1) in (1,2,3,4) for q in questions)):
         raise ValueError('vision.questions must be 1 to 8 of {"q": text, "pass_if": "yes"|"no", "check": name, '
-                         '"box": [left,top,right,bottom], "scale": 1-4}')
+                         '"box": [left,top,right,bottom] in candidate pixels, "reference_box": the same for the reference '
+                         '(default: box scaled to its size), "scale": 1-4}')
     if spec.get('reference'):
         live_path(project,spec['reference'])
     model=spec.get('model') or project.get('vision_model') or 'qwen4-lora-vision'
