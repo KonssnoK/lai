@@ -383,3 +383,32 @@ class ArtReadBudgetTests(LiveCopyTests):
         self.assertIn('used its 3 reads before the first write',prompts[4])
         self.assertIn('2:     return 1',prompts[6])  # reads after the copy are free
         self.assertEqual(task['status'],'passed')
+
+
+class IgnoredPathTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d=Path(tmp.name)
+        for p in (patch.object(store,'S',self.d),
+                  patch.dict(lai.CFG['projects']['demo'],path=str(self.d/'demo'),permissions=dict(edit='allow',docker='allow'),
+                             editable=['*.py','out/*'],files=['*.py','out/*'])):
+            p.start()
+            self.addCleanup(p.stop)
+        lai.demo()
+        repo=self.d/'demo'
+        (repo/'.gitignore').write_text('/out/\n')
+        common.git(repo,'add','.gitignore')
+        common.git(repo,'-c','user.name=LAI','-c','user.email=demo@localhost','commit','-m','ignore out')
+
+    def test_write_into_a_git_ignored_folder_is_kept(self):
+        uid=lai.submit('demo','Write out/round.py with X=1.',access={'write':['out/*']})
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='write',path='out/round.py',text='X=1\n'),
+                      dict(action='finish',summary='written'),dict(action='finish',summary='written')])
+        def infer(messages,*a,**k):
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertEqual(task['status'],'passed',task.get('escalation'))
+        self.assertIn('+X=1',(lai.folder(uid)/'change.patch').read_text('utf8'))

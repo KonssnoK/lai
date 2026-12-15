@@ -365,7 +365,7 @@ class Session:
             return
         try:
             names=sorted(self.changed|self.inherited)
-            git(self.root,'add','--',*names)
+            git(self.root,'add','-f','--',*names)  # -f: a granted path may be git-ignored (e.g. art/out/)
             diff=git(self.root,'diff','--cached','--no-ext-diff','--no-textconv')
         except Exception:
             return
@@ -862,7 +862,7 @@ class Session:
         changed=self.changed
         if not self.live and (changed or self.inherited):
             changed.update(self.inherited)
-            git(root,'add','--',*sorted(changed))
+            git(root,'add','-f','--',*sorted(changed))
             diff = git(root,'diff','--cached','--no-ext-diff','--no-textconv')
             if not diff or SECRET.search(diff):
                 raise RuntimeError('Empty or sensitive patch')
