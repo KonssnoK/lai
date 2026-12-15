@@ -918,7 +918,13 @@ class Session:
             task['modified'] = sorted(changed)
             task['artifacts'] = [str(patch)]
             if not self.chat:
-                git(self.repo,'apply','--check',patch)
+                # Whether the patch would apply to the project's working tree now. A file already there (an earlier
+                # round applied by hand, say) makes it not apply: worth saying, not a reason to fail the task.
+                try:
+                    git(self.repo,'apply','--check',patch)
+                except sp.CalledProcessError as error:
+                    why=clean((error.stderr or b'').decode(errors='replace')).strip()[:300] or 'git apply --check failed'
+                    task.setdefault('warnings',[]).append('change.patch does not apply cleanly to the working tree: '+why)
         images=self.images
         if len(images)>caps['outputs'] or sum(p.stat().st_size for p in images.values())>caps['output_mib']<<20:
             raise RuntimeError('Combined image budget exceeded')

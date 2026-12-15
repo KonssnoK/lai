@@ -500,3 +500,19 @@ class StartFromTests(TestCase):
             lai.submit('demo','x',start_from='0'*32)
         with self.assertRaisesRegex(ValueError,'start_from must be'):
             lai.submit('demo','x',start_from='abc')
+
+
+class ExistingFileTests(IgnoredPathTests):
+    def test_patch_that_does_not_apply_to_the_tree_is_a_warning(self):
+        (self.d/'demo'/'out').mkdir()
+        (self.d/'demo'/'out'/'round.py').write_text('X=0\n')  # applied by hand earlier
+        uid=lai.submit('demo','Write the round file with X=1.',access={'write':['out/*']})
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='write',path='out/round.py',text='X=1\n'),
+                      dict(action='finish',summary='written'),dict(action='finish',summary='written')])
+        def infer(messages,*a,**k):
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertEqual(task['status'],'passed',task.get('escalation'))
+        self.assertIn('already exists in working directory',' '.join(task['warnings']))
