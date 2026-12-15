@@ -51,6 +51,7 @@ def options() -> dict:
                           for p,spec in CFG['projects'].items()},
             'mounts':{p:list(spec.get('mounts',{})) for p,spec in CFG['projects'].items()},
             'live_mounts':{p:sorted(spec.get('live_mounts') or {}) for p,spec in CFG['projects'].items()},
+            'agent_scripts':{p:spec['agent_scripts'] for p,spec in CFG['projects'].items() if spec.get('agent_scripts')},
             'access':{p:dict(**permissions_access.ceiling(spec),deny=permissions_access.DENY+list((spec.get('access') or {}).get('deny',[])))
                       for p,spec in CFG['projects'].items()},
             'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],
@@ -343,19 +344,7 @@ def run_script(project:str,command:str,note:str='',priority:int=0,args:list[str]
     earlier step's result.json (with optional "by_image": {file: {...}}). Its answers become that step's result.json.
     Returns a task ID."""
     refresh_settings()
-    spec=CFG['projects'].get(project)
-    if not spec or command not in spec.get('commands',{}):
-        raise ValueError('Unknown project or command. options() lists project_tools.')
-    if not spec.get('image'):
-        raise ValueError('The project has no sandbox image')
-    if type(priority)!=int or not -10<=priority<=10:
-        raise ValueError('Priority must be -10 to 10')
-    if not isinstance(note,str) or len(note)>400 or SECRET.search(note):
-        raise ValueError('Invalid note')
-    steps=script_job.validate(spec,command,args,files,then,vision)
-    extra={k:v for k,v in dict(args=args,files=files,then=then,vision=vision).items() if v}
-    return enqueue(project,('Script '+' > '.join(steps)+(': '+note if note else '')),'developer',CFG['default_model'],0,
-                   reasoning_effort='off',script=command,mode='worktree',priority=priority,**extra)
+    return script_job.queue(project,command,note,priority,args,files,then,vision)
 
 
 @mcp.tool()

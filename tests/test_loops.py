@@ -216,3 +216,49 @@ class RefusedWriteTests(EditVisibilityTests):
                 agent.execute(task,lai.folder(uid),lai.save)
         self.assertIn('calc.py is not editable in this task. Editable paths match: lai_*.py',seen[1])
         self.assertEqual(task['steps'],24)  # warned at 12, ended at 24: refused writes are not progress
+
+
+class AgentScriptTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d=Path(tmp.name)
+        for p in (patch.object(store,'S',self.d),
+                  patch.dict(lai.CFG['projects']['demo'],path=str(self.d/'demo'),image='img',
+                             permissions=dict(edit='allow',docker='allow'),commands={'render':['python','r.py']},
+                             agent_scripts=['render'])):
+            p.start()
+            self.addCleanup(p.stop)
+        lai.demo()
+
+    def test_agent_queues_a_job_and_a_follow_up_continues_with_its_results(self):
+        uid=lai.submit('demo','Fix add in calc.py, then render it.')
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='write',path='calc.py',text=FIX),
+                      dict(action='queue_script',name='nope'),
+                      dict(action='queue_script',name='render',files=['secret.txt']),
+                      dict(action='queue_script',name='render',args=['--fast'],files=['calc.py'],then=['vision'],
+                           vision={'questions':[{'q':'Is it red?'}]}),
+                      dict(action='finish',summary='queued the render'),dict(action='finish',summary='queued the render')])
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append([dict(m) for m in messages])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('queue_script',prompts[0][0]['content'])
+        self.assertIn('agent tasks may queue render',prompts[2][-1]['content'])
+        self.assertIn('secret.txt is not a file',prompts[3][-1]['content'])
+        self.assertEqual(task['status'],'passed')
+        job=lai.read(lai.folder(task['queued_scripts'][0])/'task.json')
+        self.assertEqual((job['script'],job['args'],job['spawned_by']),('render',['--fast'],uid))
+        self.assertIn('def add',job['files']['calc.py'])
+        follow=lai.read(lai.folder(task['follow_up'])/'task.json')
+        self.assertEqual((follow['after'],follow['continuation'],follow['resume_from'],follow['status']),
+                         ([job['id']],1,uid,'queued'))
+        job.update(status='passed',summary='8 renders',script_result={'render':{'ok':True}},image_names={'output-0.png':'a.png'})
+        lai.save(job)
+        note=agent.continuation_note(follow)
+        self.assertIn('Continuation 1',note)
+        self.assertIn('a.png',note)
+        self.assertIn('"ok": true',note)

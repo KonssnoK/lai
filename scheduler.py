@@ -188,6 +188,12 @@ def worker(exit_when_idle=False,wait=0):
                             fail(t,InterruptedError())
                             save(t)
                             continue
+                        if t.get('after'):
+                            # A follow-up task starts once every job its earlier step queued has ended.
+                            open_jobs=[i for i in t['after'] if (read(folder(i)/'task.json') or {}).get('status') in ('queued','running')]
+                            if open_jobs:
+                                waiting(t,'Waiting for the jobs its earlier step queued: '+', '.join(i[:8] for i in open_jobs))
+                                continue
                         if t.get('script'):
                             if max(len(scripts),running_scripts)>=SCRIPT_SLOTS:
                                 waiting(t,'All script slots occupied')

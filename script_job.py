@@ -83,6 +83,23 @@ def validate(project,command,args,files,then,vision=None):
     return steps
 
 
+def queue(project_name,command,note='',priority=0,args=None,files=None,then=None,vision=None,**extra):
+    """Validate and queue a script job (run_script's core, shared with agent tasks). Returns its task ID."""
+    spec=CFG['projects'].get(project_name)
+    if not spec or command not in spec.get('commands',{}):
+        raise ValueError('Unknown project or command. options() lists project_tools.')
+    if not spec.get('image'):
+        raise ValueError('The project has no sandbox image')
+    if type(priority)!=int or not -10<=priority<=10:
+        raise ValueError('Priority must be -10 to 10')
+    if not isinstance(note,str) or len(note)>400 or SECRET.search(note):
+        raise ValueError('Invalid note')
+    steps=validate(spec,command,args,files,then,vision)
+    extra.update({k:v for k,v in dict(args=args,files=files,then=then,vision=vision).items() if v})
+    return store.enqueue(project_name,('Script '+' > '.join(steps)+(': '+note if note else '')),'developer',CFG['default_model'],0,
+                         reasoning_effort='off',script=command,mode='worktree',priority=priority,**extra)
+
+
 def comfy_timing(queued):
     """GPU and queue seconds for the prompts a job queued, from ComfyUI's own history."""
     gpu=wait=0.0

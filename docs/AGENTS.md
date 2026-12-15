@@ -90,6 +90,27 @@ In the project configuration add a commands map to authorize diagnostics. Each e
 
 Ask the agent to run focused, fix the failure, then finish. The agent can invoke run by name, read slices with an offset, and replace a unique substring. Commands run in fresh disposable containers against the current snapshot. Their outputs go into the local task trace. They cannot substitute for the mandatory final checks. All roles with project access can use its approved commands.
 
+## Agents that queue jobs
+
+A project can let its agent tasks start script jobs themselves. Set `"agent_scripts": ["round_runner", ...]` in its `local.json` entry, listing approved commands; `options().agent_scripts` shows them. A worktree agent task then has a `queue_script` action, taking `name`, `args`, `files`, `then`, `vision` and `note`, just like `run_script`:
+
+- `files` lists files of the task, such as a round folder it just wrote; their current text goes with the job.
+- `then` may add `"vision"` and other listed commands.
+- A task may queue up to 4 jobs. They run in the background, and queued jobs do not count toward the client queue limit.
+
+When an agent that queued jobs finishes, LAI queues a follow-up task for the same goal:
+
+- It carries the earlier step's edits, access and model.
+- It starts only after every queued job has ended.
+- Its prompt holds each job's status, summary, image names and `result.json`, vision answers included.
+
+A goal can chain up to 4 follow-ups. `result()` shows `queued_scripts` and `follow_up` on a task, and `after` and `continuation` on its follow-up.
+
+Choosing models:
+- The agent sees each vision model's latest `replay_vision` accuracy on the project, and sets `vision.model` per job.
+- `finish` may name `follow_up_model`.
+- If the goal names models, the agent follows the goal.
+
 ## Reasoning effort
 
 Reconnect existing MCP clients after updating LAI. Call `options()` and check `reasoning_effort` for the selected model. For example, submit a task with these arguments.
