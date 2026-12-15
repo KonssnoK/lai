@@ -124,7 +124,7 @@ class EditVisibilityTests(TestCase):
 
     def test_goal_naming_an_uncommitted_file_is_refused(self):
         (self.d/'demo'/'new_tool.py').write_text('x=1\n')
-        with self.assertRaisesRegex(ValueError,'new_tool.py \(not committed at HEAD\)'):
+        with self.assertRaisesRegex(ValueError,r'new_tool.py \(not committed at HEAD\)'):
             lai.submit('demo','Fix new_tool.py so x is 2.')
         lai.submit('demo','Create made_up.py from scratch.')  # files to be created are fine
         with self.assertRaisesRegex(ValueError,'Goal too long: 32001'):
@@ -262,3 +262,51 @@ class AgentScriptTests(TestCase):
         self.assertIn('Continuation 1',note)
         self.assertIn('a.png',note)
         self.assertIn('"ok": true',note)
+
+
+class FileToolTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d=Path(tmp.name)
+        for p in (patch.object(store,'S',self.d),
+                  patch.dict(lai.CFG['projects']['demo'],path=str(self.d/'demo'),permissions=dict(edit='allow',docker='allow'),
+                             editable=['calc*.py'],files=['*.py'])):
+            p.start()
+            self.addCleanup(p.stop)
+        lai.demo()
+
+    def test_copy_then_replace_several_and_read_by_lines(self):
+        uid=lai.submit('demo','Copy calc.py to calc2.py and make add2 return the sum.')
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='read',path='calc.py',lines='2-2'),
+                      dict(action='copy',path='calc.py',to='calc2.py'),
+                      dict(action='replace',path='calc2.py',edits=[dict(old='def add',text='def add2'),dict(old='nope',text='x')]),
+                      dict(action='replace',path='calc2.py',edits=[dict(old='def add',text='def add2'),dict(old='a - b',text='a + b')]),
+                      dict(action='finish',summary='copied and fixed'),dict(action='finish',summary='copied and fixed')])
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append(messages[-1]['content'])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('2:     return a - b',prompts[1])
+        self.assertIn('copied calc.py to calc2.py',prompts[2])
+        self.assertIn('edit 2 old text occurs 0 times',prompts[3])
+        self.assertEqual(task['status'],'passed')
+        self.assertIn('+def add2(a, b):\n+    return a + b',(lai.folder(uid)/'change.patch').read_text('utf8'))
+
+    def test_excerpt_by_lines(self):
+        text='\n'.join(f'row {i}' for i in range(1,11))
+        self.assertEqual(agent.excerpt(text,dict(lines='3-4'),'f'),'3: row 3\n4: row 4\n[10 lines in all]')
+        self.assertIn('lines must look like',agent.excerpt(text,dict(lines='x'),'f'))
+        with patch.object(agent,'LINE_CHARS',20):
+            self.assertIn('lines="3-10"',agent.excerpt(text,dict(lines='1-10'),'f'))
+
+
+class ArtRoundTests(TestCase):
+    def test_recipe_only_for_art_rounds(self):
+        self.assertTrue(agent.ART_ROUND.search('Run an art round for hero smile'))
+        self.assertTrue(agent.ART_ROUND.search('Art-round: port r11'))
+        self.assertFalse(agent.ART_ROUND.search('Fix the start round art'))
+        self.assertIn('copy the last approved runner',agent.ART_RECIPE)

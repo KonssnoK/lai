@@ -334,7 +334,7 @@ def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off
 
 @mcp.tool()
 def run_script(project:str,command:str,note:str='',priority:int=0,args:list[str]|None=None,
-               files:dict[str,str]|None=None,then:list[str]|None=None,vision:dict|None=None) -> str:
+               files:dict[str,str]|None=None,then:list[str]|None=None,vision:dict|None=None,measure:dict|None=None) -> str:
     """Queue approved project commands to run in the sandbox with no model: no agent slot, no context, no LLM steps.
     For long plain loops such as a render backlog. args are appended to the first command. files (up to 16 small text
     files, 64 KiB each) are written into the job's copy of the repo, so data rounds need no commit. then chains up to
@@ -343,9 +343,12 @@ def run_script(project:str,command:str,note:str='',priority:int=0,args:list[str]
     yes/no questions about every PNG earlier steps exported: vision={"questions": [{"q": "...", "pass_if": "yes"|"no",
     "check": "calibrated check name"}], "reference": "/live/<alias>/ref.png", "model": "..."}, or a "vision" block in an
     earlier step's result.json (with optional "by_image": {file: {...}}). Its answers become that step's result.json.
+    The built-in step "measure" reports the median CIE Lab of named boxes of every PNG and the dE76 to the same boxes
+    of reference images: measure={"patches": {"cheek": [left,top,right,bottom]}, "references": ["/live/<alias>/ref.png"],
+    "max_de": 6}. With max_de each render passes or fails; put measure before vision so finalists pass both.
     Returns a task ID."""
     refresh_settings()
-    return script_job.queue(project,command,note,priority,args,files,then,vision)
+    return script_job.queue(project,command,note,priority,args,files,then,vision,measure)
 
 
 @mcp.tool()

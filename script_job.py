@@ -14,6 +14,8 @@ import time
 
 import assets
 from access import live_path
+import measure
+from measure import MEASURE
 from agent import git, matches, safe
 from common import SECRET, task_clock
 import store
@@ -57,13 +59,19 @@ def validate_vision(project,spec,required):
     return spec
 
 
-def validate(project,command,args,files,then,vision=None):
+def validate(project,command,args,files,then,vision=None,measure_spec=None):
     """Raise ValueError unless the request fits the limits. Returns the step names."""
     steps=[command,*(then or [])]
-    if (len(steps)>MAX_STEPS+1 or not all(isinstance(s,str) and (s in project.get('commands',{}) or (s==VISION and i))
-                                          for i,s in enumerate(steps))):
-        raise ValueError(f'Commands must be registered for the project, up to {MAX_STEPS} in a chain, plus the built-in vision step')
+    builtin=(VISION,MEASURE)
+    if (len(steps)>MAX_STEPS+2 or len([s for s in steps if s not in builtin])>MAX_STEPS or len(set(steps)&set(builtin))!=sum(s in builtin for s in steps)
+            or not all(isinstance(s,str) and (s in project.get('commands',{}) or (s in builtin and i)) for i,s in enumerate(steps))):
+        raise ValueError(f'Commands must be registered for the project, up to {MAX_STEPS} in a chain, plus the built-in '
+                         'measure and vision steps once each')
     validate_vision(project,vision,VISION in steps)
+    if MEASURE in steps or measure_spec is not None:
+        if MEASURE not in steps:
+            raise ValueError('measure settings need "measure" in then')
+        measure.validate(project,measure_spec)
     if args is not None and (not isinstance(args,list) or len(args)>MAX_ARGS or
                              not all(isinstance(a,str) and len(a)<=1000 and not SECRET.search(a) for a in args)):
         raise ValueError(f'args must be up to {MAX_ARGS} strings of up to 1000 characters, without credentials')
@@ -83,7 +91,7 @@ def validate(project,command,args,files,then,vision=None):
     return steps
 
 
-def queue(project_name,command,note='',priority=0,args=None,files=None,then=None,vision=None,**extra):
+def queue(project_name,command,note='',priority=0,args=None,files=None,then=None,vision=None,measure=None,**extra):
     """Validate and queue a script job (run_script's core, shared with agent tasks). Returns its task ID."""
     spec=CFG['projects'].get(project_name)
     if not spec or command not in spec.get('commands',{}):
@@ -94,8 +102,8 @@ def queue(project_name,command,note='',priority=0,args=None,files=None,then=None
         raise ValueError('Priority must be -10 to 10')
     if not isinstance(note,str) or len(note)>400 or SECRET.search(note):
         raise ValueError('Invalid note')
-    steps=validate(spec,command,args,files,then,vision)
-    extra.update({k:v for k,v in dict(args=args,files=files,then=then,vision=vision).items() if v})
+    steps=validate(spec,command,args,files,then,vision,measure)
+    extra.update({k:v for k,v in dict(args=args,files=files,then=then,vision=vision,measure=measure).items() if v})
     return store.enqueue(project_name,('Script '+' > '.join(steps)+(': '+note if note else '')),'developer',CFG['default_model'],0,
                          reasoning_effort='off',script=command,mode='worktree',priority=priority,**extra)
 
@@ -136,7 +144,7 @@ def reporter(task,index,steps,name):
 
 def execute(task,folder,save):
     project=CFG['projects'][task['project']]
-    steps=validate(project,task['script'],task.get('args'),task.get('files'),task.get('then'),task.get('vision'))
+    steps=validate(project,task['script'],task.get('args'),task.get('files'),task.get('then'),task.get('vision'),task.get('measure'))
     default=project.get('script_timeout',project.get('command_timeout',90))
     # script_timeouts gives single commands their own limit, e.g. a batch that runs for hours.
     limits=[int((project.get('script_timeouts') or {}).get(s,default)) for s in steps]
@@ -162,7 +170,7 @@ def execute(task,folder,save):
         (root/rel).parent.mkdir(parents=True,exist_ok=True)
         (root/rel).write_text(text,encoding='utf8')
         files.add(rel)
-    commands=[[] if s==VISION else project['commands'][s]+(task.get('args') or [] if i==0 else []) for i,s in enumerate(steps)]
+    commands=[[] if s in (VISION,MEASURE) else project['commands'][s]+(task.get('args') or [] if i==0 else []) for i,s in enumerate(steps)]
     review(task,folder,save,remaining,'docker',dict(image=project['image'],commands=commands,network=network_mode(project) or False,
            script=steps,files=sorted(task.get('files') or {}),code_mounts=project.get('code_mounts',{}),
            live_mounts={a:m['path']+(' (writable for '+', '.join(m['writable_for'])+')' if m.get('writable_for') else ' (read-only)')
@@ -184,9 +192,10 @@ def execute(task,folder,save):
         limit=limits[i]
         task['progress']=dict(percent=round(100*i/len(steps),1),step=name,step_index=i+1,steps=len(steps),updated=time.time())
         store.save(task)
-        if name==VISION:
+        if name in (VISION,MEASURE):
             try:
-                out=vision_step(task,folder,project,images,results,i,remaining)
+                out=(vision_step(task,folder,project,images,results,i,remaining) if name==VISION
+                     else measure.run(task,folder,project,images,i,SKIP))
             except (ValueError,RuntimeError,OSError) as error:
                 # A vision failure fails this step only: the renders of earlier steps are still kept and published.
                 validation.append(dict(check=i+1,step=name,exit=1))

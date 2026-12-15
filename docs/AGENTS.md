@@ -110,6 +110,40 @@ Choosing models:
 - The agent sees each vision model's latest `replay_vision` accuracy on the project, and sets `vision.model` per job.
 - `finish` may name `follow_up_model`.
 - If the goal names models, the agent follows the goal.
+- For writing work on CPU, use an MoE model such as `qwen4-lora` (about 10 tok/s). Dense `q38` manages about 2 tok/s on CPU.
+
+### File tools for adapting files
+
+- `copy(path, to)` copies a readable text file to an editable path, and counts as a write. The source can be a task file, a live name, or a granted `/live/...` path.
+- `replace(path, edits=[{"old","text"}, ...])` applies several exact-string edits at once. Each `old` must occur exactly once. If one fails, none is applied.
+- `read(path, lines="120-220")` returns numbered lines, up to 12000 characters. The older `offset` still works.
+- `recall` does not show the same note twice in a task.
+
+### Measure step
+
+`"measure"` in `then` is built in and runs on the host, with no sandbox command:
+
+- `measure={"patches": {"cheek": [left,top,right,bottom]}, "references": ["/live/art/.../approved.png"], "max_de": 6}`
+- For every PNG it reports the median CIE Lab colour of each patch, and the dE76 to the same patch of each reference. A reference of another size gets the patch scaled to its size.
+- With `max_de`, each render passes or fails. Put `measure` before `vision`, so the vision finalists must also pass the dE gate.
+
+The results go into the job's `script_result`, which the follow-up task receives. `run_script` takes the same `measure` argument.
+
+### Art rounds
+
+A goal that says "art round" makes the agent prompt include a fixed recipe:
+1. Copy the last approved runner, and apply the brief's change with one multi-edit `replace`.
+2. Lint.
+3. `queue_script` the runner with `then: ["measure","vision"]`, then finish.
+4. In the follow-up task, queue the sheet command, if it is listed in `agent_scripts`.
+5. Report in at most 15 lines.
+
+A good brief names the following:
+- the model;
+- the template runner and route files;
+- the new round folder, with write access granted;
+- the cheek patch, the approved references and the dE gate;
+- the vision questions.
 
 ## Reasoning effort
 

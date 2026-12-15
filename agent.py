@@ -9,6 +9,7 @@ from permissions import review
 from common import SECRET, BLOCK, account, clean, git, matches, safe, task_clock  # noqa: F401 (re-exported)
 from sandbox import check, network_mode
 import itertools
+import re
 import tempfile
 import json
 from pathlib import Path
@@ -76,6 +77,20 @@ def vision_scores(project):
     return '; '.join(out)+(f'. Project default: {default}' if default else '')+'. Follow the goal if it names a model.'
 
 
+ART_ROUND=re.compile(r'(?i)\bart[- ]round\b')
+ART_RECIPE="""
+Art round recipe (follow it in order; one action per step, no rereads):
+1. Write the round: copy the last approved runner (and its queue.json) to the new round folder with copy, then change
+   only what the brief asks with one replace(path, edits=[...]). Change words only unless the brief names a parameter.
+   Never retype a whole file.
+2. Lint: run the project's lint command if one is approved for you; report each warning, or say it is inherited.
+3. Queue: queue_script the runner command with files = the round files you wrote, then ["measure","vision"], measure
+   with the brief's cheek patch, approved neighbours as references and its dE gate, vision with its questions. Finish.
+4. In the follow-up step: read the measure and vision results, queue the sheet command if it is approved for you
+   (CHECK of all renders, CHECK4x of candidates, PICK of passes after the approved reference), then finish.
+5. Report in at most 15 lines: pass or fail per render with the reason (dE and vision), and the sheet paths."""
+
+
 def continuation_note(task):
     """What the jobs an earlier step queued produced, for the follow-up task that continues the goal."""
     lines=[f"\nContinuation {task.get('continuation',1)} of this goal. The earlier step ({str(task.get('continues',''))[:8]}) "
@@ -94,6 +109,36 @@ def continuation_note(task):
 
 class LoopError(RuntimeError):
     pass
+
+
+LINE_CHARS=12000  # most text one read by lines returns
+
+
+def excerpt(text,action,where):
+    """The part of a text file a read asks for: lines="a-b" (1-based, inclusive) or a character offset."""
+    span=action.get('lines')
+    if span:
+        try:
+            first,_,last=str(span).partition('-')
+            first=max(1,int(first))
+            last=int(last or first)
+        except ValueError:
+            return 'lines must look like "120-220".'
+        rows=text.splitlines()
+        out=[]
+        size=0
+        for number in range(first,min(last,len(rows))+1):
+            line=f'{number}: {rows[number-1]}'
+            if size+len(line)>LINE_CHARS:
+                return '\n'.join(out)+f'\n[stopped at line {number-1}: read {where} with lines="{number}-{last}" for more]'
+            out.append(line)
+            size+=len(line)+1
+        tail=f'\n[{len(rows)} lines in all]' if last<len(rows) or first>len(rows) else ''
+        return '\n'.join(out)+tail
+    start=max(0,int(action.get('offset',0) or 0))
+    if len(text)>start+3200:
+        return text[start:start+3100]+f'\n[read again with offset={start+3100}, or lines="a-b"; {len(text.splitlines())} lines]'
+    return text[start:start+3200]
 
 
 class Session:
@@ -171,6 +216,7 @@ class Session:
         self.checks=None
         self.failures=0
         self.reads={}
+        self.recalled=set()
         self.idle=0
         self.last_failure=None
         self.repeat_failure=0
@@ -193,6 +239,8 @@ class Session:
                                      ', '.join(f'{n} = {p}' for n,p in sorted(self.live_names.items())))
         if task.get('after'):
             messages[1]['content']+=continuation_note(task)
+        if ART_ROUND.search(task['goal']) and project.get('agent_scripts'):
+            messages[1]['content']+=ART_RECIPE
         if self.attached:
             messages[1]['content']+='\nInputs: '+', '.join(self.attached)
         if task.get('shared'):
@@ -235,13 +283,14 @@ class Session:
         self.ratio=1.0
         self.sent=0
         self.handlers={'list':self.list_files,'recall':self.recall,'search':self.search,'read':self.read,
-                       'attach':self.attach,'view':self.attach,'diff':self.diff,'run':self.run_command,'write':self.write,
+                       'attach':self.attach,'view':self.attach,'copy':self.copy,'diff':self.diff,'run':self.run_command,'write':self.write,
                        'replace':self.write,'comfy_queue':self.comfy_queue,'queue_script':self.queue_script,'check':self.check_or_finish,
                        'finish':self.check_or_finish}
 
     def describe_tools(self):
         project,caps=self.project,self.caps
-        tools = 'list, read(path), search(text), recall(text) for shared project notes, check, finish(summary)'
+        tools = ('list, read(path,lines="120-220") (or offset), search(text), recall(text) for shared project notes, check, '
+                 'finish(summary)')
         if project.get('mounts'):
             tools+=', attach(path) for @alias/file at /inputs/@alias/file in Docker. Aliases: '+', '.join(project['mounts'])
         if self.vision:
@@ -250,7 +299,10 @@ class Session:
                     'or position changes). After viewing, finish '
                     'with summary and verdict object containing pass boolean, defects array of strings, notes (one or two sentences on why) and confidence number 0 to 1')
         if self.writable:
-            tools += ', write(path,text) replacing entire file, replace(path,old,text) replacing one unique substring'
+            tools += (', write(path,text) replacing entire file, replace(path,old,text) replacing one unique substring, or '
+                      'replace(path,edits=[{"old","text"},...]) for several at once, copy(path,to) copying a readable file '
+                      '(task file or /live) to a new path. To adapt an existing file, copy it and then replace: never '
+                      'retype a whole file')
         if self.commands:
             tools += ', run(name) approved commands: '+', '.join(self.commands)
         if project.get('export_png'):
@@ -267,8 +319,11 @@ class Session:
             tools += ', comfy_queue'
         if project.get('agent_scripts') and not self.chat and self.mode!='read_only':
             tools+=(f'. queue_script(name, args, files, then, vision, note) queues a sandbox job of an approved command: '
-                    f'{", ".join(project["agent_scripts"])}; then may add "vision" (yes/no questions about every PNG, '
-                    'vision={"questions":[{"q","pass_if","check","box","scale"}],"reference":"/live/...","model":...}). '
+                    f'{", ".join(project["agent_scripts"])}; then may add "measure" (median Lab of named boxes and dE to '
+                    'reference images, measure={"patches":{"cheek":[l,t,r,b]},"references":["/live/..."],"max_de":6}) '
+                    'and "vision" (yes/no questions about every PNG, '
+                    'vision={"questions":[{"q","pass_if","check","box","scale"}],"reference":"/live/...","model":...}); '
+                    'put measure before vision so vision finalists also pass the dE gate. '
                     'files lists paths of this task, sent with their current text. Up to '
                     f'{AGENT_SCRIPTS} per task. The jobs run in the background; after you finish, a follow-up task '
                     'continues this goal with their results, so finish right after queueing. finish may name '
@@ -321,13 +376,13 @@ class Session:
         # Progress is a write that landed, a command that ran, or a check after an edit. Refused writes and
         # repeated checks of an unchanged tree do not count, or a job could loop on them forever.
         text=result if isinstance(result,str) else ''
-        if ((kind in ('write','replace') and text.startswith('Written')) or (kind in ('run','queue_script') and text.startswith('{'))
+        if ((kind in ('write','replace','copy') and text.startswith('Written')) or (kind in ('run','queue_script') and text.startswith('{'))
                 or (kind in ('check','finish') and (self.changed or self.inherited))):
             self.idle=0
         else:
             self.idle+=1
         if kind=='read':
-            key=(action.get('path'),int(action.get('offset',0) or 0))
+            key=(action.get('path'),action.get('lines') or int(action.get('offset',0) or 0))
             self.reads[key]=self.reads.get(key,0)+1
             if self.reads[key]>=REPEAT_READS:
                 found=f"you have read {key[0]} at offset {key[1]} {self.reads[key]} times already"
@@ -455,6 +510,8 @@ class Session:
             kind = action['action']
             if kind=='replace' and 'text' not in action and 'new' in action:
                 action['text']=action['new']
+            if kind=='replace' and action.get('edits') and 'text' not in action:
+                action['text']=''
             if kind in self.enabled:
                 return toolbox.invoke(self.task,self.folder,self.save,self.remaining,action)
             handler=self.handlers.get(kind)
@@ -471,7 +528,37 @@ class Session:
     def recall(self,kind,action,name,value):
         if not isinstance(value,str):
             return DENIED
-        return json.dumps(memory.search(self.folder.parent,self.task['project'],value,limit=3)['results'],ensure_ascii=False)
+        results=memory.search(self.folder.parent,self.task['project'],value,limit=3)['results']
+        fresh=[r for r in results if r.get('id') not in self.recalled]
+        if results and not fresh:
+            return ('Those notes were already shown earlier in this task: '+', '.join(str(r.get('id'))[:8] for r in results)+
+                    '. Use what you have and move on to the work.')
+        self.recalled.update(r.get('id') for r in fresh)
+        return json.dumps(fresh,ensure_ascii=False)
+
+    def copy(self,kind,action,name,value):
+        """Copy a readable text file (a task file, a live name or a /live path) to an editable path, as a write."""
+        source,dest=action.get('path'),action.get('to')
+        if not isinstance(source,str) or not isinstance(dest,str) or not dest:
+            return 'copy needs path (the source) and to (the new file).'
+        if source not in self.files and source in self.live_names:
+            source=self.live_names[source]
+        if source.startswith('/live/'):
+            try:
+                path=permissions_access.live_readable(self.project,self.task,source)
+            except ValueError as error:
+                return str(error)
+        elif source in self.files:
+            path=self.root/source
+        else:
+            return f'{source} is not readable in this task. Use list, or a /live path granted to it.'
+        if path.suffix.lower() in assets.IMAGE:
+            return 'copy handles text files only.'
+        text=path.read_text('utf8',errors='replace')
+        result=self.write('write',dict(path=dest,text=text),dest,text)
+        if isinstance(result,str) and result.startswith('Written'):
+            return f'Written: copied {source} to {dest} ({len(text.splitlines())} lines). Edit it with replace; finish when ready.'
+        return result
 
     def search(self,kind,action,name,value):
         if not value:
@@ -490,11 +577,7 @@ class Session:
         if name not in self.files:
             return (f'{name} is not in this task\'s files. The task works at commit {self.task["base"][:9]}: files not '
                     'committed there, or outside the project file patterns, do not exist here. Use list to see the files.')
-        start = max(0,int(action.get('offset',0)))
-        source = (self.root/name).read_text('utf8')
-        if len(source)>start+3200:
-            return source[start:start+3100]+f'\n[read again with offset={start+3100}]'
-        return source[start:start+3200]
+        return excerpt((self.root/name).read_text('utf8'),action,name)
 
     def live_file(self,kind,action,name):
         """Read a text file or view an image in a live read-only mount, when this task's access grants it."""
@@ -508,9 +591,7 @@ class Session:
             return f'{name} is an image: use view with a vision model.'
         if path.suffix.lower() not in assets.TEXT and path.suffix.lower() not in ('.json','.md','.txt','.csv','.py','.rpy'):
             return f'{name} is neither text nor an image.'
-        text=path.read_text('utf8',errors='replace')
-        start=max(0,int(action.get('offset',0)))
-        return text[start:start+3200]+(f'\n[read again with offset={start+3100}]' if len(text)>start+3200 else '')
+        return excerpt(path.read_text('utf8',errors='replace'),action,name)
 
     def attach(self,kind,action,name,value):
         """Attach a mounted input, then read or view it. Rendered images are already attached."""
@@ -528,8 +609,7 @@ class Session:
         if kind=='view' and self.vision:
             return self.view(name,p,action)
         if kind=='read' and p.suffix.lower() in assets.TEXT:
-            start=max(0,int(action.get('offset',0)))
-            return p.read_text('utf8')[start:][:3200]
+            return excerpt(p.read_text('utf8'),action,name)
         return 'Attached '+name
 
     def view(self,name,path,action):
@@ -590,8 +670,8 @@ class Session:
         command,then=action.get('name'),action.get('then') or []
         if self.chat or self.mode=='read_only' or not allowed:
             return DENIED
-        if command not in allowed or not isinstance(then,list) or any(s!=script_job.VISION and s not in allowed for s in then):
-            return f'Not queued: agent tasks may queue {", ".join(allowed)}, with "vision" allowed in then.'
+        if command not in allowed or not isinstance(then,list) or any(s not in (script_job.VISION,script_job.MEASURE) and s not in allowed for s in then):
+            return f'Not queued: agent tasks may queue {", ".join(allowed)}, with "measure" and "vision" allowed in then.'
         if len(self.queued)>=AGENT_SCRIPTS:
             return f'Not queued: this task already queued {AGENT_SCRIPTS} jobs. Finish; the follow-up task can queue more.'
         names=action.get('files') or []
@@ -605,7 +685,7 @@ class Session:
         try:
             uid=script_job.queue(task['project'],command,str(action.get('note',''))[:400],priority=task.get('priority',0),
                                  args=action.get('args'),files=texts or None,then=then or None,vision=action.get('vision'),
-                                 spawned_by=task['id'])
+                                 measure=action.get('measure'),spawned_by=task['id'])
         except ValueError as error:
             return 'Not queued: '+str(error)
         self.queued.append(uid)
@@ -652,16 +732,26 @@ class Session:
                     'access={"write": [...]} for it.')
         if name not in self.files and (root/name).exists():
             return f'Not written: {name} exists but is outside this task\'s files.'
-        if not isinstance(action['text'],str):
+        if not isinstance(action.get('text','' if action.get('edits') else None),str):
             return DENIED
         if SECRET.search(value):
             return 'Not written: the text looks like it contains a credential. Remove it.'
         if kind=='replace':
-            old = action['old']
             current = (root/name).read_text('utf8') if name in self.files else ''
-            if not old or current.count(old)!=1:
-                raise KeyError('Unique original substring required')
-            value = current.replace(old,value,1)
+            edits=action.get('edits') or [dict(old=action['old'],text=value)]
+            if not isinstance(edits,list):
+                return 'edits must be a list of {"old","text"} objects.'
+            for number,edit in enumerate(edits,1):
+                if not isinstance(edit,dict):
+                    return 'edits must be a list of {"old","text"} objects.'
+                old,new=edit.get('old'),edit.get('text',edit.get('new'))
+                if not isinstance(old,str) or not isinstance(new,str):
+                    return f'Not written: edit {number} needs old and text strings.'
+                if not old or current.count(old)!=1:
+                    return (f'Not written: edit {number} old text occurs {current.count(old) if old else 0} times in {name}; '
+                            'it must occur exactly once. Add surrounding text. No edit was applied.')
+                current = current.replace(old,new,1)
+            value=current
             if SECRET.search(value):
                 raise RuntimeError('Sensitive edit')
         if self.live:
