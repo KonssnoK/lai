@@ -132,6 +132,29 @@ class EditVisibilityTests(TestCase):
         with self.assertRaisesRegex(ValueError,'credential'):
             lai.submit('demo','use password=hunter2')
 
+    def test_uncommitted_file_in_a_live_mount_is_read_live(self):
+        notes=self.d/'demo'/'notes'
+        notes.mkdir()
+        (notes/'APPROVED.md').write_text('approved: hero_a\n')
+        (notes/'secret.md').write_text('x\n')
+        with patch.dict(lai.CFG['projects']['demo'],live_mounts={'tree':{'path':str(self.d/'demo')}},access={'read':['*']}):
+            uid=lai.submit('demo','Use notes/APPROVED.md and /live/tree/calc.py to fix add in calc.py.')
+            task=lai.read(lai.folder(uid)/'task.json')
+            self.assertEqual(task['live_names'],{'notes/APPROVED.md':'/live/tree/notes/APPROVED.md'})
+            self.assertEqual(set(task['access']['granted']['read']),{'/live/tree/notes/APPROVED.md','/live/tree/calc.py'})
+            with self.assertRaisesRegex(ValueError,r'secret.md \(not committed'):
+                lai.submit('demo','Read notes/secret.md.')  # the deny list still applies to the live tree
+            prompts=[]
+            replies=iter([dict(action='read',path='notes/APPROVED.md'),dict(action='write',path='calc.py',text=FIX),
+                          dict(action='finish',summary='done'),dict(action='finish',summary='done')])
+            def infer(messages,*a,**k):
+                prompts.append([dict(m) for m in messages])
+                return json.dumps(next(replies)),dict(total_tokens=1),{}
+            with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+                agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('Contents of notes/APPROVED.md (live, read-only):\napproved: hero_a',prompts[0][1]['content'])
+        self.assertIn('approved: hero_a',prompts[1][-1]['content'])
+
     def test_named_file_is_preloaded_and_missing_file_is_explained(self):
         uid=lai.submit('demo','Fix add in calc.py.')
         task=lai.read(lai.folder(uid)/'task.json')

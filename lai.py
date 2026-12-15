@@ -132,9 +132,13 @@ def recall(project:str,query:str='',limit:int=5,files:bool=False) -> dict:
 PATH_WORD=re.compile(r'(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z0-9]{1,6})(?![\w/-])')
 
 
-def uncommitted(spec,text,writes=False):
+LIVE_WORD=re.compile(r'(?<![\w/.-])/live/[a-z0-9_]{1,32}/[\w./-]*[\w-]')
+
+
+def uncommitted(spec,text,writes=False,live=None):
     """Relative paths named in text that exist in the checkout but that agents cannot see: not in the HEAD commit,
-    or outside the project's file patterns."""
+    or outside the project's file patterns. A file a live mount holds is readable there instead: it goes into live
+    (relative name -> /live path) and is not reported."""
     if not spec.get('path'):
         return []
     repo=project_root(spec)
@@ -151,9 +155,16 @@ def uncommitted(spec,text,writes=False):
         if not (repo/name).is_file():
             continue
         if sp.run(['git','-C',str(repo),'cat-file','-e','HEAD:'+name],capture_output=True).returncode:
-            stale.append(name+' (not committed at HEAD)')
+            problem=' (not committed at HEAD)'
         elif not matches(name,spec.get('files',[])):
-            stale.append(name+' (outside the project file patterns)')
+            problem=' (outside the project file patterns)'
+        else:
+            continue
+        alias=permissions_access.live_alias(spec,repo,name) if live is not None else None
+        if alias and not permissions_access.denied(spec,name):
+            live[name]=alias
+        else:
+            stale.append(name+problem)
     return stale
 
 
@@ -214,16 +225,25 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
     tools=toolbox.validate(tools,spec)
     workspace.validate(mode,tools)
     request=permissions_access.validate(access)
+    live={}
+    if mode=='worktree' and not workflow:
+        # Files the goal names that only the live tree has (uncommitted or ignored) are read there, read-only.
+        text=goal+'\n'+(shared if isinstance(shared,str) else '')
+        uncommitted(spec,text,live=live)
+        named=sorted(set(live.values())|set(LIVE_WORD.findall(text)))
+        extra_reads=[n for n in named if n not in request.get('read',[])]
+        if extra_reads:
+            request=dict(request,read=[*request.get('read',[]),*extra_reads][:permissions_access.MAX_PATTERNS])
     granted,pending=permissions_access.resolve(spec,request)
     if mode=='worktree' and not workflow:
         # Check against what the task will be allowed once its access is settled, so a path it cannot reach fails here.
         view=permissions_access.effective(spec,dict(mode=mode,access=dict(granted={k:granted.get(k,[])+pending.get(k,[])
                                                                           for k in ('read','write')})))
-        stale=uncommitted(view,goal+'\n'+(shared if isinstance(shared,str) else ''),writes=preset['edits'])
+        stale=uncommitted(view,goal+'\n'+(shared if isinstance(shared,str) else ''),writes=preset['edits'],live=live)
         if stale:
             raise ValueError('The goal names files agents cannot see: '+', '.join(stale)+'. Agents work in a worktree at HEAD '
-                             'and see only committed files their access allows. Commit the file, or pass '
-                             'access={"read": [...], "write": [...]} for it.')
+                             'and see committed files their access allows, plus files a live mount holds (options().live_mounts). '
+                             'Pass access={"read": [...], "write": [...]} for it, or ask the owner for a live mount.')
     if workflow and mode!='worktree':
         raise ValueError('Workflows do not support live workspaces')
     if workflow and tools:
@@ -252,6 +272,8 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
         extra['resume_from']=resume_from
     if request:
         extra['access']=dict(requested=request,granted=granted,pending=pending)
+    if live:
+        extra['live_names']=live
     if context and len(goal)+len(shared)>context:
         # The goal and brief sit in the first message, which every step resends and compaction keeps.
         # At about four characters per token, this holds them to a quarter of the window.

@@ -92,6 +92,22 @@ def live_path(project,name):
     return path
 
 
+def live_alias(project,repo,name):
+    """The /live/<alias>/... path of a checkout file when one of the project's live mounts holds it, else None.
+    The deepest mount wins, so a mount of the whole working tree serves whatever narrower mounts do not."""
+    target=(repo/name).resolve()
+    best=None
+    for alias,spec in (project.get('live_mounts') or {}).items():
+        if not isinstance(spec,dict) or not spec.get('path'):
+            continue
+        root=project_root(spec).resolve()
+        if root in target.parents and (best is None or len(root.parts)>len(best[1].parts)):
+            best=(alias,root)
+    if not best:
+        return None
+    return f'/live/{best[0]}/'+target.relative_to(best[1]).as_posix()
+
+
 def live_readable(project,task,name):
     """Host path of a /live/<alias>/... file this agent task may read: its granted read patterns must cover it."""
     grant=((task.get('access') or {}).get('granted') or {}).get('read',[])
