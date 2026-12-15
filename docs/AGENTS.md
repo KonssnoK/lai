@@ -114,7 +114,9 @@ Choosing models:
 
 ### File tools for adapting files
 
-- `copy(path, to)` copies a readable text file to an editable path, and counts as a write. The source can be a task file, a live name, or a granted `/live/...` path.
+- `copy(path, to)` copies a readable text file to an editable path, and counts as a write. The source can be a task file, a live name, or a granted `/live/...` path. `path` may be a list of up to 16 files, copied into the folder `to="dir/"`. The reply lists each copy's lines with paths, `sys.path`, `mkdir` or environment reads, so a port can be edited without reading the whole file.
+- A granted `/live/...` folder covers every file under it.
+- Reading the same part of a file a second time returns "Already read" and a push to act, instead of the text.
 - `replace(path, edits=[{"old","text"}, ...])` applies several exact-string edits at once. Each `old` must occur exactly once. If one fails, none is applied.
 - `read(path, lines="120-220")` returns numbered lines, up to 12000 characters. The older `offset` still works.
 - `recall` does not show the same note twice in a task.

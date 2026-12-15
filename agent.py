@@ -53,7 +53,7 @@ DONE=object()    # The task passed
 MAX_REPLY=8192     # Tokens one reply may generate, so a whole file fits in one write
 PRELOAD=12000      # Characters of goal-named files put into the first prompt, in total
 PRELOAD_FILE=8000  # and per file
-REPEAT_READS=3
+REPEAT_READS=3  # the second read of a chunk already gets "Already read" and a push to act (serve)
 AGENT_SCRIPTS=4     # Script jobs one agent task may queue (project "agent_scripts" lists which commands)
 CONTINUATIONS=4     # Follow-up tasks one goal may chain while waiting on the jobs it queued
 IDLE_STEPS=12
@@ -80,9 +80,10 @@ def vision_scores(project):
 ART_ROUND=re.compile(r'(?i)\bart[- ]round\b')
 ART_RECIPE="""
 Art round recipe (follow it in order; one action per step, no rereads):
-1. Write the round: copy the last approved runner (and its queue.json) to the new round folder with copy, then change
-   only what the brief asks with one replace(path, edits=[...]). Change words only unless the brief names a parameter.
-   Never retype a whole file.
+1. Write the round: copy the source files to the new round folder in ONE copy action (path=[...], to="folder/"),
+   before reading them in full: copy lists the lines with paths and folders. Then change only what the brief asks,
+   one replace(path, edits=[...]) per file. Change words only unless the brief names a parameter. Never retype a
+   whole file, and never read the same part twice.
 2. Lint: run the project's lint command if one is approved for you; report each warning, or say it is inherited.
 3. Queue: queue_script the runner command with files = the round files you wrote, then ["measure","vision"], measure
    with the brief's cheek patch, approved neighbours as references and its dE gate, vision with its questions. Finish.
@@ -111,7 +112,9 @@ class LoopError(RuntimeError):
     pass
 
 
+PORT_LINE=re.compile(r'[A-Za-z]:\\|[A-Za-z]:/|/live/|sys\.path|mkdir|environ|getenv|Path\(')
 LINE_CHARS=12000  # most text one read by lines returns
+READ_CHARS=8000  # one read by offset
 
 
 def excerpt(text,action,where):
@@ -136,9 +139,10 @@ def excerpt(text,action,where):
         tail=f'\n[{len(rows)} lines in all]' if last<len(rows) or first>len(rows) else ''
         return '\n'.join(out)+tail
     start=max(0,int(action.get('offset',0) or 0))
-    if len(text)>start+3200:
-        return text[start:start+3100]+f'\n[read again with offset={start+3100}, or lines="a-b"; {len(text.splitlines())} lines]'
-    return text[start:start+3200]
+    if len(text)>start+READ_CHARS+100:
+        return (text[start:start+READ_CHARS]+
+                f'\n[read again with offset={start+READ_CHARS}, or lines="a-b"; {len(text.splitlines())} lines]')
+    return text[start:start+READ_CHARS+100]
 
 
 class Session:
@@ -217,6 +221,7 @@ class Session:
         self.failures=0
         self.reads={}
         self.recalled=set()
+        self.served=set()
         self.idle=0
         self.last_failure=None
         self.repeat_failure=0
@@ -301,7 +306,7 @@ class Session:
         if self.writable:
             tools += (', write(path,text) replacing entire file, replace(path,old,text) replacing one unique substring, or '
                       'replace(path,edits=[{"old","text"},...]) for several at once, copy(path,to) copying a readable file '
-                      '(task file or /live) to a new path. To adapt an existing file, copy it and then replace: never '
+                      '(task file or /live) to a new path, or a list of files into the folder to="dir/". To adapt an existing file, copy it and then replace: never '
                       'retype a whole file')
         if self.commands:
             tools += ', run(name) approved commands: '+', '.join(self.commands)
@@ -537,28 +542,44 @@ class Session:
         return json.dumps(fresh,ensure_ascii=False)
 
     def copy(self,kind,action,name,value):
-        """Copy a readable text file (a task file, a live name or a /live path) to an editable path, as a write."""
-        source,dest=action.get('path'),action.get('to')
-        if not isinstance(source,str) or not isinstance(dest,str) or not dest:
-            return 'copy needs path (the source) and to (the new file).'
-        if source not in self.files and source in self.live_names:
-            source=self.live_names[source]
-        if source.startswith('/live/'):
-            try:
-                path=permissions_access.live_readable(self.project,self.task,source)
-            except ValueError as error:
-                return str(error)
-        elif source in self.files:
-            path=self.root/source
-        else:
-            return f'{source} is not readable in this task. Use list, or a /live path granted to it.'
-        if path.suffix.lower() in assets.IMAGE:
-            return 'copy handles text files only.'
-        text=path.read_text('utf8',errors='replace')
-        result=self.write('write',dict(path=dest,text=text),dest,text)
-        if isinstance(result,str) and result.startswith('Written'):
-            return f'Written: copied {source} to {dest} ({len(text.splitlines())} lines). Edit it with replace; finish when ready.'
-        return result
+        """Copy readable text files (task files, live names or /live paths) to editable paths, as writes.
+        path is one file, or a list of files copied into the folder named by to (ending in /)."""
+        sources,dest=action.get('path'),action.get('to')
+        many=isinstance(sources,list)
+        sources=sources if many else [sources]
+        if (not sources or len(sources)>16 or not all(isinstance(x,str) and x for x in sources)
+                or not isinstance(dest,str) or not dest or (many and not dest.endswith('/'))):
+            return 'copy needs path (a file, or a list of up to 16 files) and to (a new file, or a folder ending in / for a list).'
+        done=[]
+        for source in sources:
+            target=dest+source.rstrip('/').rsplit('/',1)[-1] if dest.endswith('/') else dest
+            if source not in self.files and source in self.live_names:
+                source=self.live_names[source]
+            if source.startswith('/live/'):
+                try:
+                    path=permissions_access.live_readable(self.project,self.task,source)
+                except ValueError as error:
+                    return ('Copied '+', '.join(done)+'. ' if done else '')+str(error)
+            elif source in self.files:
+                path=self.root/source
+            else:
+                return (('Copied '+', '.join(done)+'. ' if done else '')+
+                        f'{source} is not readable in this task. Use list, or a /live path granted to it.')
+            if path.suffix.lower() in assets.IMAGE or not path.is_file():
+                return ('Copied '+', '.join(done)+'. ' if done else '')+f'{source}: copy handles text files only.'
+            text=path.read_text('utf8',errors='replace')
+            result=self.write('write',dict(path=target,text=text),target,text)
+            if not (isinstance(result,str) and result.startswith('Written')):
+                return ('Copied '+', '.join(done)+'. ' if done else '')+result
+            done.append(target)
+            self.served.add((target,'0'))
+        notes=[]
+        for target in done:
+            rows=(self.root/target).read_text('utf8').splitlines()
+            marked=[f'{n}: {r.strip()[:160]}' for n,r in enumerate(rows,1) if PORT_LINE.search(r)][:30]
+            notes.append(f'{target} ({len(rows)} lines)'+(':\n'+'\n'.join(marked) if marked else ''))
+        return ('Written: copied to '+', '.join(done)+'. Lines with paths, environment or folders, for your edits:\n'+
+                '\n\n'.join(notes)+'\nNow replace(path, edits=[{"old","text"},...]); read(path, lines="a-b") shows any other part.')
 
     def search(self,kind,action,name,value):
         if not value:
@@ -577,7 +598,17 @@ class Session:
         if name not in self.files:
             return (f'{name} is not in this task\'s files. The task works at commit {self.task["base"][:9]}: files not '
                     'committed there, or outside the project file patterns, do not exist here. Use list to see the files.')
-        return excerpt((self.root/name).read_text('utf8'),action,name)
+        return self.serve((self.root/name).read_text('utf8'),action,name)
+
+    def serve(self,text,action,name):
+        """A read's text, once. The same part again gets a push to act on it, since it is already in the conversation."""
+        key=(name,str(action.get('lines') or int(action.get('offset',0) or 0)))
+        if key in self.served and self.writable:
+            return (f'Already read: {name} at {"lines "+key[1] if action.get("lines") else "offset "+key[1]} is above. Do not read it '
+                    'again. Act now: copy it to the new path, then replace(path, edits=[...]) the lines to change, or '
+                    'write the file. Use search(text) to find a line in a file of this task.')
+        self.served.add(key)
+        return excerpt(text,action,name)
 
     def live_file(self,kind,action,name):
         """Read a text file or view an image in a live read-only mount, when this task's access grants it."""
@@ -591,7 +622,7 @@ class Session:
             return f'{name} is an image: use view with a vision model.'
         if path.suffix.lower() not in assets.TEXT and path.suffix.lower() not in ('.json','.md','.txt','.csv','.py','.rpy'):
             return f'{name} is neither text nor an image.'
-        return excerpt(path.read_text('utf8',errors='replace'),action,name)
+        return self.serve(path.read_text('utf8',errors='replace'),action,name)
 
     def attach(self,kind,action,name,value):
         """Attach a mounted input, then read or view it. Rendered images are already attached."""
@@ -609,7 +640,7 @@ class Session:
         if kind=='view' and self.vision:
             return self.view(name,p,action)
         if kind=='read' and p.suffix.lower() in assets.TEXT:
-            return excerpt(p.read_text('utf8'),action,name)
+            return self.serve(p.read_text('utf8'),action,name)
         return 'Attached '+name
 
     def view(self,name,path,action):

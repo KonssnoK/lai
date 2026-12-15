@@ -111,6 +111,10 @@ def live_alias(project,repo,name):
 def live_readable(project,task,name):
     """Host path of a /live/<alias>/... file this agent task may read: its granted read patterns must cover it."""
     grant=((task.get('access') or {}).get('granted') or {}).get('read',[])
-    if not matches(name,[p for p in grant if p.startswith('/live/')]) or denied(project,name.split('/',3)[-1]):
-        raise ValueError(f'{name} is not in this task\'s read access. Ask for it with access={{"read": ["{name}"]}}.')
+    # A granted folder covers everything under it, as a folder named in a goal is meant to.
+    patterns=[q for p in grant if p.startswith('/live/') for q in (p,p.rstrip('/')+'/*')]
+    if not matches(name,patterns) or denied(project,name.split('/',3)[-1]):
+        raise ValueError(f'{name} is not in this task\'s read access, and access cannot be added while the task runs. '
+                         'Work with the granted files; if this one is essential, finish and report that the task needs '
+                         f'access={{"read": ["{name}"]}} at submit.')
     return live_path(project,name)

@@ -291,7 +291,7 @@ class FileToolTests(TestCase):
         with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
             agent.execute(task,lai.folder(uid),lai.save)
         self.assertIn('2:     return a - b',prompts[1])
-        self.assertIn('copied calc.py to calc2.py',prompts[2])
+        self.assertIn('copied to calc2.py',prompts[2])
         self.assertIn('edit 2 old text occurs 0 times',prompts[3])
         self.assertEqual(task['status'],'passed')
         self.assertIn('+def add2(a, b):\n+    return a + b',(lai.folder(uid)/'change.patch').read_text('utf8'))
@@ -309,4 +309,52 @@ class ArtRoundTests(TestCase):
         self.assertTrue(agent.ART_ROUND.search('Run an art round for hero smile'))
         self.assertTrue(agent.ART_ROUND.search('Art-round: port r11'))
         self.assertFalse(agent.ART_ROUND.search('Fix the start round art'))
-        self.assertIn('copy the last approved runner',agent.ART_RECIPE)
+        self.assertIn('ONE copy action',agent.ART_RECIPE)
+
+
+class LiveCopyTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d=Path(tmp.name)
+        self.tree=self.d/'tree'
+        (self.tree/'route').mkdir(parents=True)
+        (self.tree/'route'/'r11.py').write_text("import sys\nsys.path.insert(0, r'D:\\src\\tools')\nSEEDS=[1]\n")
+        (self.tree/'route'/'lib.py').write_text('def f():\n    return 1\n')
+        for p in (patch.object(store,'S',self.d),
+                  patch.dict(lai.CFG['projects']['demo'],path=str(self.d/'demo'),permissions=dict(edit='allow',docker='allow'),
+                             editable=['*.py','round/*'],files=['*.py','round/*'],live_mounts={'tree':{'path':str(self.tree)}},
+                             access={'read':['*']})):
+            p.start()
+            self.addCleanup(p.stop)
+        lai.demo()
+
+    def test_folder_grant_copy_list_and_repeat_read(self):
+        uid=lai.submit('demo','Port /live/tree/route into round/ and make SEEDS [2].',access={'read':['/live/tree/route'],'write':['round/*']})
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='read',path='/live/tree/route/r11.py'),
+                      dict(action='read',path='/live/tree/route/r11.py'),
+                      dict(action='copy',path=['/live/tree/route/r11.py','/live/tree/route/lib.py'],to='round/'),
+                      dict(action='replace',path='round/r11.py',edits=[dict(old='SEEDS=[1]',text='SEEDS=[2]')]),
+                      dict(action='finish',summary='ported'),dict(action='finish',summary='ported')])
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append(messages[-1]['content'])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('SEEDS=[1]',prompts[1])  # a file under a granted folder is readable
+        self.assertIn('Already read',prompts[2])
+        self.assertIn('copied to round/r11.py, round/lib.py',prompts[3])
+        self.assertIn("2: sys.path.insert(0, r'D:\\src\\tools')",prompts[3])
+        self.assertEqual(task['status'],'passed')
+        patch_text=(lai.folder(uid)/'change.patch').read_text('utf8')
+        self.assertIn('+SEEDS=[2]',patch_text)
+        self.assertIn('b/round/lib.py',patch_text)
+
+    def test_outside_the_grant_is_refused_with_advice(self):
+        import access
+        task=dict(access=dict(granted=dict(read=['/live/tree/route'])))
+        self.assertTrue(access.live_readable(lai.CFG['projects']['demo'],task,'/live/tree/route/lib.py').is_file())
+        with self.assertRaisesRegex(ValueError,'cannot be added while the task runs'):
+            access.live_readable(lai.CFG['projects']['demo'],task,'/live/tree/routes.py')
