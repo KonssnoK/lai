@@ -300,6 +300,7 @@ class FileToolTests(TestCase):
         text='\n'.join(f'row {i}' for i in range(1,11))
         self.assertEqual(agent.excerpt(text,dict(lines='3-4'),'f'),'3: row 3\n4: row 4\n[10 lines in all]')
         self.assertIn('lines must look like',agent.excerpt(text,dict(lines='x'),'f'))
+        self.assertEqual(agent.excerpt(text,dict(lines='9-'),'f'),'9: row 9\n10: row 10')  # open range: to the end
         with patch.object(agent,'LINE_CHARS',20):
             self.assertIn('lines="3-10"',agent.excerpt(text,dict(lines='1-10'),'f'))
 
@@ -358,3 +359,27 @@ class LiveCopyTests(TestCase):
         self.assertTrue(access.live_readable(lai.CFG['projects']['demo'],task,'/live/tree/route/lib.py').is_file())
         with self.assertRaisesRegex(ValueError,'cannot be added while the task runs'):
             access.live_readable(lai.CFG['projects']['demo'],task,'/live/tree/routes.py')
+
+
+class ArtReadBudgetTests(LiveCopyTests):
+    def test_art_round_copies_before_reading_everything(self):
+        for n in range(3):
+            (self.tree/'route'/f'm{n}.py').write_text(f'X={n}\n')
+        uid=lai.submit('demo','Art round: port /live/tree/route into round/.',access={'read':['/live/tree/route'],'write':['round/*']})
+        task=lai.read(lai.folder(uid)/'task.json')
+        reads=[dict(action='read',path=f'/live/tree/route/{n}') for n in ('m0.py','m1.py','m2.py','lib.py')]
+        replies=iter([*reads,dict(action='copy',path=['/live/tree/route/lib.py'],to='round/'),
+                      dict(action='read',path='round/lib.py',lines='1-'),
+                      dict(action='finish',summary='ported'),dict(action='finish',summary='ported')])
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append(messages[-1]['content'])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]), \
+                patch.dict(lai.CFG['projects']['demo'],agent_scripts=['render'],commands={'render':['python','r.py']}):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('Art round recipe',prompts[0])
+        self.assertIn('X=2',prompts[3])
+        self.assertIn('used its 3 reads before the first write',prompts[4])
+        self.assertIn('2:     return 1',prompts[6])  # reads after the copy are free
+        self.assertEqual(task['status'],'passed')

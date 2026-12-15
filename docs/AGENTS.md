@@ -118,7 +118,7 @@ Choosing models:
 - A granted `/live/...` folder covers every file under it.
 - Reading the same part of a file a second time returns "Already read" and a push to act, instead of the text.
 - `replace(path, edits=[{"old","text"}, ...])` applies several exact-string edits at once. Each `old` must occur exactly once. If one fails, none is applied.
-- `read(path, lines="120-220")` returns numbered lines, up to 12000 characters. The older `offset` still works.
+- `read(path, lines="120-220")` returns numbered lines, up to 12000 characters. `lines="120-"` reads to the end. The older `offset` still works.
 - `recall` does not show the same note twice in a task.
 
 ### Measure step
@@ -133,7 +133,7 @@ The results go into the job's `script_result`, which the follow-up task receives
 
 ### Art rounds
 
-A goal that says "art round" makes the agent prompt include a fixed recipe:
+A goal that says "art round" allows only 3 reads before the agent's first write; later reads are refused with a push to copy. Reads of the copies are free. Such a goal also makes the agent prompt include a fixed recipe:
 1. Copy the last approved runner, and apply the brief's change with one multi-edit `replace`.
 2. Lint.
 3. `queue_script` the runner with `then: ["measure","vision"]`, then finish.

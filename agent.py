@@ -113,6 +113,7 @@ class LoopError(RuntimeError):
 
 
 PORT_LINE=re.compile(r'[A-Za-z]:\\|[A-Za-z]:/|/live/|sys\.path|mkdir|environ|getenv|Path\(')
+ART_READS=3  # reads an art round may make before its first write: copy first, then read the copies
 LINE_CHARS=12000  # most text one read by lines returns
 READ_CHARS=8000  # one read by offset
 
@@ -122,12 +123,12 @@ def excerpt(text,action,where):
     span=action.get('lines')
     if span:
         try:
-            first,_,last=str(span).partition('-')
+            first,dash,last=str(span).partition('-')
             first=max(1,int(first))
-            last=int(last or first)
+            rows=text.splitlines()
+            last=int(last) if last.strip() else (len(rows) if dash else first)  # "50-" reads to the end
         except ValueError:
             return 'lines must look like "120-220".'
-        rows=text.splitlines()
         out=[]
         size=0
         for number in range(first,min(last,len(rows))+1):
@@ -222,6 +223,8 @@ class Session:
         self.reads={}
         self.recalled=set()
         self.served=set()
+        self.early_reads=0
+        self.art_round=bool(ART_ROUND.search(task['goal']))
         self.idle=0
         self.last_failure=None
         self.repeat_failure=0
@@ -603,6 +606,12 @@ class Session:
     def serve(self,text,action,name):
         """A read's text, once. The same part again gets a push to act on it, since it is already in the conversation."""
         key=(name,str(action.get('lines') or int(action.get('offset',0) or 0)))
+        if self.art_round and self.writable and not self.changed and key not in self.served:
+            self.early_reads+=1
+            if self.early_reads>ART_READS:
+                return (f'Not read: this art round has used its {ART_READS} reads before the first write. Copy the source '
+                        'files now in one action, copy(path=[...], to="new/round/folder/"): its reply lists the lines with '
+                        'paths and folders. Then replace(path, edits=[...]); reads of the copies are free after that.')
         if key in self.served and self.writable:
             return (f'Already read: {name} at {"lines "+key[1] if action.get("lines") else "offset "+key[1]} is above. Do not read it '
                     'again. Act now: copy it to the new path, then replace(path, edits=[...]) the lines to change, or '
