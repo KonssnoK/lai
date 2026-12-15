@@ -218,8 +218,7 @@ On 2026-12-13, the 15 demo tasks contained about 38 KiB of files in total. Their
 |---|---|
 | Task records and summaries | Kept |
 | Detailed logs (`trace.jsonl`) | 30 days after completion (`--log-days`) |
-| Successful worktrees | 24 hours after completion (`--passed-hours`) |
-| Failed or cancelled worktrees | 7 days after completion (`--failed-days`) |
+| Worktrees | Removed when the task ends. Edits are kept in `change.patch`, `partial.patch` or, failing both, `recovered.patch`, git-ignored files included. `cleanup` removes any left over: successful ones after 24 hours (`--passed-hours`), failed or cancelled ones after 7 days (`--failed-days`) |
 | Validation snapshots | Removed once the task finishes |
 | Patches and generated artifacts | Kept |
 

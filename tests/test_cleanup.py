@@ -78,3 +78,42 @@ class CleanupTests(TestCase):
         (folder/'task.json').unlink()
         actions=cleanup.plan(self.state,now=self.now+8*86400)
         self.assertIn('worktree',self.kinds(actions,folder))
+
+
+class ReleaseTests(TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root=Path(self.temp.name)
+        self.state=root/'state'
+        self.state.mkdir()
+        self.repo=root/'repo'
+        self.repo.mkdir()
+        git(self.repo,'init','-b','main')
+        (self.repo/'.gitignore').write_text('/out/\n')
+        (self.repo/'a.txt').write_text('one\n')
+        git(self.repo,'add','.')
+        git(self.repo,'-c','user.name=LAI','-c','user.email=lai@localhost','commit','-m','base')
+
+    def tree(self,uid):
+        folder=self.state/uid
+        folder.mkdir()
+        git(self.repo,'worktree','add','--detach',str(folder/'tree'),'HEAD')
+        return folder
+
+    def test_release_keeps_ignored_writes_and_removes_the_tree(self):
+        folder=self.tree('a'*32)
+        (folder/'tree'/'out').mkdir()
+        (folder/'tree'/'out'/'round.py').write_text('X=1\n')
+        cleanup.release(dict(status='escalated',progress=dict(changed=['out/round.py'])),folder)
+        self.assertFalse((folder/'tree').exists())
+        self.assertIn('+X=1',(folder/'recovered.patch').read_text('utf8'))
+        self.assertEqual(len(git(self.repo,'worktree','list').splitlines()),1)
+
+    def test_release_with_a_saved_patch_writes_nothing_more(self):
+        folder=self.tree('b'*32)
+        (folder/'change.patch').write_text('saved')
+        (folder/'tree'/'a.txt').write_text('two\n')
+        cleanup.release(dict(status='passed',modified=['a.txt']),folder)
+        self.assertFalse((folder/'tree').exists())
+        self.assertFalse((folder/'recovered.patch').exists())

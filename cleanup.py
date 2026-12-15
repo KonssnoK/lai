@@ -86,16 +86,30 @@ def owner(tree):
     return root if (root/'.git').exists() else None
 
 
-def remove_worktree(tree):
+def written(task):
+    """Files a task is known to have written. They may be git-ignored, so status alone would not show them."""
+    task=task or {}
+    names=set(task.get('modified') or [])|set(task.get('partial') or [])|set((task.get('progress') or {}).get('changed') or [])
+    return sorted(n for n in names if isinstance(n,str))
+
+
+def remove_worktree(tree,names=()):
+    """Remove a task's worktree. Edits not already in change.patch or partial.patch are saved to recovered.patch."""
     folder=tree.parent
     repo=owner(tree)
     try:
         dirty=git(tree,'status','--porcelain','--untracked-files=all').strip() if repo else ''
     except sp.CalledProcessError:
         dirty=''
-    if dirty and not (folder/'change.patch').exists():
-        git(tree,'add','-A')
-        diff=git(tree,'diff','--cached','--binary','--no-ext-diff','--no-textconv')
+    names=[n for n in names if (tree/n).is_file()]
+    if (dirty or names) and not (folder/'change.patch').exists() and not (folder/'partial.patch').exists():
+        try:
+            git(tree,'add','-A')
+            if names:
+                git(tree,'add','-f','--',*names)
+            diff=git(tree,'diff','--cached','--binary','--no-ext-diff','--no-textconv')
+        except sp.CalledProcessError:
+            diff=''
         if diff:
             (folder/'recovered.patch').write_text(diff,encoding='utf8')
     if repo:
@@ -103,6 +117,14 @@ def remove_worktree(tree):
         git(repo,'worktree','prune')
     else:
         shutil.rmtree(tree)
+
+
+def release(task,folder):
+    """Remove a finished task's worktree right away: later steps (retry, follow-ups, chats) use its saved patches,
+    never the tree, and a tree left behind is one more entry in the project's `git worktree list`."""
+    tree=folder/'tree'
+    if (tree/'.git').is_file():
+        remove_worktree(tree,written(task))
 
 
 def apply(actions):
@@ -114,7 +136,7 @@ def apply(actions):
             elif action.kind=='validation':
                 shutil.rmtree(action.path)
             else:
-                remove_worktree(action.path)
+                remove_worktree(action.path,written(store.read(action.path.parent/'task.json')))
             done.append(action)
         except (OSError,sp.CalledProcessError) as error:
             errors.append((action,error))

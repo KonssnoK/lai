@@ -9,6 +9,7 @@ from PIL import Image
 
 import assets
 import calibration
+import cleanup
 import creative
 import gateway
 import memory
@@ -333,6 +334,11 @@ def run(t):
     t.setdefault('ended',time.time())  # every finished task gets an end time: completion feeds page by it
     memory.try_checkpoint(store.S,t)
     save(t)
+    if t['status'] in cleanup.FINISHED:
+        try:
+            cleanup.release(t,folder(t['id']))
+        except Exception as error:  # a stuck tree must not fail a finished task; cleanup retries it later
+            print(f"Worktree of {t['id']} not removed: {error}",flush=True)
     if t.get('provider') and t['status']=='passed':
         gateway.notify(t,'done',None)
 
