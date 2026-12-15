@@ -9,6 +9,7 @@ from permissions import review
 from common import SECRET, BLOCK, account, clean, git, matches, safe, task_clock  # noqa: F401 (re-exported)
 from sandbox import check, network_mode
 import itertools
+import subprocess as sp
 import re
 import tempfile
 import json
@@ -209,6 +210,15 @@ class Session:
                 if not all(safe(root,n) and matches(n,project['editable']) for n in self.inherited):
                     raise RuntimeError('Workspace permissions changed. Start a new chat.')
                 git(root,'apply','--index',folder.parent/parent['id']/'change.patch')
+            elif task.get('start_from'):
+                earlier=json.loads((folder.parent/task['start_from']/'task.json').read_text('utf8'))
+                self.inherited=set(earlier.get('modified',[]))
+                if not all(safe(root,n) and matches(n,project['editable']) for n in self.inherited):
+                    raise RuntimeError('The earlier task wrote files this task may not edit. Grant write access to them.')
+                try:
+                    git(root,'apply','--index',folder.parent/task['start_from']/'change.patch')
+                except sp.CalledProcessError:
+                    raise RuntimeError('The earlier task\'s patch no longer applies to HEAD. Start without start_from.') from None
             elif resume:
                 self.inherited=set(resume.get('partial',[]))
                 if not all(safe(root,n) and matches(n,project['editable']) for n in self.inherited):
@@ -293,6 +303,10 @@ class Session:
             left-=len(part)
             more=f'\n[read {where} with offset={len(part)} for the rest]' if len(part)<len(text) else ''
             messages[1]['content']+=f'\n\nContents of {name} (live, read-only):\n{part}{more}'
+        if task.get('start_from'):
+            messages[1]['content']+=(f'\nThis task starts from the files of task {task["start_from"][:8]}, already in '
+                                     'place here: '+', '.join(sorted(self.inherited))+'. Copy or edit them; they are '
+                                     'task files, not /live paths.')
         if resume:
             messages[1]['content']+=('\nResumed from an earlier attempt that stopped with: '+clean(resume.get('escalation',''))[:200]+
                                      '. Its files are already in place: '+', '.join(sorted(self.inherited))+

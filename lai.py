@@ -178,21 +178,23 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
            context:int|None=None,workflow:str|None=None,inputs:list[str]|None=None,
            parameters:dict|list[dict]|None=None,shared:str='',reasoning_effort:str='off',tools:list[str]|None=None,
            mode:str='worktree',priority:int=0,plan_source:str|None=None,vision_check:str|None=None,
-           access:dict|None=None) -> str:
+           access:dict|None=None,start_from:str|None=None) -> str:
     """Queue a registered project. Choose worktree (HEAD), read_only or workspace_write (live, approval required).
     expected_summary is a strict test: the task passes only if its final summary equals this text exactly. Describe
     what the summary should contain in the goal instead.
     For vision reviews, vision_check names the labelled check (see options vision_calibration) so a pass can be calibrated.
     access={"read": [patterns], "write": [patterns]} asks for extra paths for this task. Inside the project's ceiling
     (options().access) they are granted at once; beyond it the owner approves when the task starts. Write grants apply
-    to worktree tasks. result() shows what was granted."""
+    to worktree tasks. result() shows what was granted.
+    start_from names an earlier passed worktree task of the same project: the new task's worktree starts at HEAD with
+    that task's patch applied, so a round can build on the previous round's files without them being on disk."""
     return queue_job(project,goal,role,model,expected_summary,context,workflow,inputs,parameters,shared,reasoning_effort,
-                     tools,mode,priority,plan_source,vision_check,access=access)
+                     tools,mode,priority,plan_source,vision_check,access=access,start_from=start_from)
 
 
 def queue_job(project,goal,role='developer',model='',expected_summary=None,context=None,workflow=None,inputs=None,
               parameters=None,shared='',reasoning_effort='off',tools=None,mode='worktree',priority=0,plan_source=None,
-              vision_check=None,resume_from=None,access=None):
+              vision_check=None,resume_from=None,access=None,start_from=None):
     """submit, plus resume_from: an earlier task whose partial.patch the new job starts from."""
     refresh_settings()
     model = model or CFG['default_model']
@@ -274,6 +276,14 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
     extra={'vision_check':vision_check} if vision_check else {}
     if resume_from:
         extra['resume_from']=resume_from
+    if start_from:
+        earlier=read(folder(start_from)/'task.json') if isinstance(start_from,str) and store.TASK_ID.fullmatch(start_from) else None
+        if (not earlier or earlier['project']!=project or earlier['status']!='passed' or not earlier.get('modified')
+                or not (folder(start_from)/'change.patch').is_file()):
+            raise ValueError('start_from must be the full ID of a passed task of this project that changed files')
+        if mode!='worktree' or resume_from:
+            raise ValueError('start_from works for worktree tasks only')
+        extra['start_from']=start_from
     if request:
         extra['access']=dict(requested=request,granted=granted,pending=pending)
     if live:

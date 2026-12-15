@@ -52,7 +52,7 @@ def conversation(goal,parent_id,context):
 
 
 INTERRUPTION=(httpx.TransportError,ConnectionError)
-CARRIED=('inputs','parameters','shared','tools','mode','priority','plan_source','vision_check','role_hint','expected_summary','workflow','script','args','files','then','access','vision','live_names','after','continuation','continues','spawned_by','follow_up_model')
+CARRIED=('inputs','parameters','shared','tools','mode','priority','plan_source','vision_check','role_hint','expected_summary','workflow','script','args','files','then','access','vision','live_names','after','continuation','continues','spawned_by','follow_up_model','start_from')
 
 
 def requeue_once(t,reason):

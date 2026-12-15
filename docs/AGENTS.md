@@ -121,6 +121,10 @@ Choosing models:
 - `read(path, lines="120-220")` returns numbered lines, up to 12000 characters. `lines="120-"` reads to the end. The older `offset` still works.
 - `recall` does not show the same note twice in a task.
 
+### Building on an earlier task
+
+`submit(..., start_from="<task id>")` starts a worktree task at HEAD with an earlier passed task's `change.patch` applied. The earlier task must be in the same project. Its files are ordinary task files of the new task, so a round can `copy` the previous round's files without them existing on disk. The new task needs write access to those paths. Its own patch includes them, so a chain of rounds keeps building. LAI does not write these files into the project's working tree.
+
 ### Measure step
 
 `"measure"` in `then` is built in and runs on the host, with no sandbox command:

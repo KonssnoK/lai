@@ -454,3 +454,49 @@ class IgnoredPathTests(TestCase):
             agent.execute(task,lai.folder(uid),lai.save)
         self.assertEqual(task['status'],'passed',task.get('escalation'))
         self.assertIn('+X=1',(lai.folder(uid)/'change.patch').read_text('utf8'))
+
+
+class StartFromTests(TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d=Path(tmp.name)
+        for p in (patch.object(store,'S',self.d),
+                  patch.dict(lai.CFG['projects']['demo'],path=str(self.d/'demo'),permissions=dict(edit='allow',docker='allow'),
+                             editable=['*.py','round/*'],files=['*.py','round/*'])):
+            p.start()
+            self.addCleanup(p.stop)
+        lai.demo()
+
+    def run_agent(self,uid,replies):
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter(replies)
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append(messages[-1]['content'] if len(prompts) else messages[1]['content'])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        return task,prompts
+
+    def test_a_round_starts_from_the_previous_rounds_files(self):
+        first=lai.submit('demo','Write round/r1.py.',access={'write':['round/*']})
+        task,_=self.run_agent(first,[dict(action='write',path='round/r1.py',text='SEEDS=[1]\n'),
+                                     dict(action='finish',summary='r1'),dict(action='finish',summary='r1')])
+        self.assertEqual(task['status'],'passed')
+        lai.save(task)
+        second=lai.submit('demo','Copy round/r1.py to round/r2.py with SEEDS [2].',access={'write':['round/*']},start_from=first)
+        task,prompts=self.run_agent(second,[dict(action='copy',path='round/r1.py',to='round/r2.py'),
+                                            dict(action='replace',path='round/r2.py',edits=[dict(old='[1]',text='[2]')]),
+                                            dict(action='finish',summary='r2'),dict(action='finish',summary='r2')])
+        self.assertIn(f'starts from the files of task {first[:8]}',prompts[0])
+        self.assertEqual(task['status'],'passed',task.get('escalation'))
+        patch_text=(lai.folder(second)/'change.patch').read_text('utf8')
+        self.assertIn('+SEEDS=[2]',patch_text)
+        self.assertIn('b/round/r1.py',patch_text)  # the inherited round stays part of the chain
+
+    def test_start_from_is_validated(self):
+        with self.assertRaisesRegex(ValueError,'start_from must be'):
+            lai.submit('demo','x',start_from='0'*32)
+        with self.assertRaisesRegex(ValueError,'start_from must be'):
+            lai.submit('demo','x',start_from='abc')
