@@ -100,7 +100,9 @@ def continuation_note(task):
         job=store.read(store.folder(uid)/'task.json') or {}
         result=json.dumps(job.get('script_result'),ensure_ascii=False) if job.get('script_result') else 'none'
         lines.append(f"- {uid[:8]} {job.get('script','')}{' > '+' > '.join(job['then']) if job.get('then') else ''}: "
-                     f"{job.get('status','missing')}. {clean(job.get('summary',''))[:300]} "
+                     f"{job.get('status','missing')}. "
+                     # A failure's cause is at the end of its output (the last traceback line): show the end.
+                     f"{clean(job.get('summary',''))[:300] if job.get('status')=='passed' else clean(job.get('summary',''))[-1200:]} "
                      f"{('Escalation: '+clean(str(job['escalation']))[:200]+'. ') if job.get('escalation') else ''}"
                      f"Images: {', '.join(sorted((job.get('image_names') or {}).values()))[:600] or 'none'}. "
                      f"Results: {result[:3000]}")
@@ -126,6 +128,7 @@ class LoopError(RuntimeError):
 
 
 PORT_LINE=re.compile(r'[A-Za-z]:\\|[A-Za-z]:/|/live/|sys\.path|mkdir|environ|getenv|Path\(')
+FIX_READS=4  # reads a follow-up of a failed job may make before it edits or requeues
 ART_READS=3  # reads an art round may make before its first write: copy first, then read the copies
 LINE_CHARS=12000  # most text one read by lines returns
 READ_CHARS=8000  # one read by offset
@@ -238,6 +241,8 @@ class Session:
         self.served=set()
         self.early_reads=0
         self.art_round=bool(ART_ROUND.search(task['goal']))
+        self.fixing=bool(task.get('after')) and any((store.read(store.folder(i)/'task.json') or {}).get('status')!='passed'
+                                                    for i in task['after'])
         self.idle=0
         self.last_failure=None
         self.repeat_failure=0
@@ -627,6 +632,12 @@ class Session:
                 return (f'Not read: this art round has used its {ART_READS} reads before the first write. Copy the source '
                         'files now in one action, copy(path=[...], to="new/round/folder/"): its reply lists the lines with '
                         'paths and folders. Then replace(path, edits=[...]); reads of the copies are free after that.')
+        if self.fixing and self.writable and not self.changed and not self.queued and key not in self.served:
+            self.early_reads+=1
+            if self.early_reads>FIX_READS:
+                return (f'Not read: a fix after a failed job gets {FIX_READS} reads. The error is in the job summary above; '
+                        'its last lines name the file and line. Fix it now with replace(path, edits=[...]) and queue_script '
+                        'the job again, or finish and report the cause if you cannot fix it.')
         if key in self.served and self.writable:
             return (f'Already read: {name} at {"lines "+key[1] if action.get("lines") else "offset "+key[1]} is above. Do not read it '
                     'again. Act now: copy it to the new path, then replace(path, edits=[...]) the lines to change, or '

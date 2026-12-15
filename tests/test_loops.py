@@ -283,12 +283,27 @@ class AgentScriptTests(TestCase):
         self.assertIn('a.png',note)
         self.assertIn('"ok": true',note)
         self.assertIn('The jobs passed',note)
-        job.update(status='escalated',escalation='Script render exited 1',summary='FileNotFoundError: style.json')
+        job.update(status='escalated',escalation='Script render exited 1',
+                   summary='Traceback (most recent call last):\n'+'  File x\n'*80+'AssertionError: seeds must be 8')
         lai.save(job)
         note=agent.continuation_note(follow)
+        self.assertIn('AssertionError: seeds must be 8',note)  # the cause, at the end of the output
         self.assertIn('A job failed',note)
         self.assertIn("To requeue it: queue_script name='render'",note)
         self.assertIn('"files": ["calc.py"]',note)
+        # The follow-up that fixes it gets a few reads, then is told to fix and requeue.
+        replies=iter([*[dict(action='read',path='calc.py',lines=f'{n}-{n}') for n in range(1,6)],
+                      dict(action='finish',summary='cannot fix'),dict(action='finish',summary='cannot fix')])
+        prompts=[]
+        def infer2(messages,*a,**k):
+            prompts.append(messages[-1]['content'])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer2),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            try:
+                agent.execute(follow,lai.folder(follow['id']),lai.save)
+            except Exception:
+                pass
+        self.assertIn('a fix after a failed job gets 4 reads',prompts[5])
 
 
 class FileToolTests(TestCase):
