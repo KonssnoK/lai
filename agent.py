@@ -347,8 +347,10 @@ class Session:
                     'put measure before vision so vision finalists also pass the dE gate. '
                     'files lists paths of this task, sent with their current text. Up to '
                     f'{AGENT_SCRIPTS} per task. The jobs run in the background; after you finish, a follow-up task '
-                    'continues this goal with their results, so finish right after queueing. finish may name '
-                    'follow_up_model. Vision models and measured accuracy on this project: '+vision_scores(self.task['project']))
+                    'continues this goal with their results, so finish right after queueing. Every file this task wrote or '
+                    'copied is sent with the job, plus any listed in files. finish may name follow_up_model, the agent '
+                    '(text) model of that follow-up; leave it out to keep this one. Set the vision step model in '
+                    'vision.model, not there. Vision models and measured accuracy on this project: '+vision_scores(self.task['project']))
         if self.enabled:
             tools+=toolbox.instructions(self.enabled)
         return tools
@@ -735,6 +737,11 @@ class Session:
             if (n not in self.files and n not in self.changed) or not safe(self.root,n) or permissions_access.denied(project,n):
                 return f'Not queued: {n} is not a file of this task. Write it first.'
             texts[n]=(self.root/n).read_text('utf8')
+        # Every file this task (or the step it continues) wrote or copied goes too: a copied, unchanged queue.json is
+        # as much part of the round as the edited runner.
+        for n in sorted(self.changed|self.inherited):
+            if n not in texts and safe(self.root,n) and not permissions_access.denied(project,n) and (self.root/n).is_file():
+                texts[n]=(self.root/n).read_text('utf8')
         try:
             uid=script_job.queue(task['project'],command,str(action.get('note',''))[:400],priority=task.get('priority',0),
                                  args=action.get('args'),files=texts or None,then=then or None,vision=action.get('vision'),
@@ -760,7 +767,9 @@ class Session:
             task['partial']=task['modified']
             extra['resume_from']=task['id']
         model=action.get('follow_up_model') or task.get('follow_up_model') or task['model']
-        if model not in CFG['models']:
+        # follow_up_model is the agent model of the next step. A vision model named there (for the vision step)
+        # would run a text task on a model that cannot do it: keep the parent's.
+        if model not in CFG['models'] or (CFG['models'][model].get('mmproj') and not CFG['models'][task['model']].get('mmproj')):
             model=task['model']
         effort=task.get('reasoning_effort','off') if task.get('reasoning_effort','off') in efforts(model) else 'off'
         try:

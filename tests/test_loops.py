@@ -231,6 +231,25 @@ class AgentScriptTests(TestCase):
             self.addCleanup(p.stop)
         lai.demo()
 
+    def test_job_gets_every_written_file_and_follow_up_keeps_a_text_model(self):
+        vision=next(k for k,m in lai.CFG['models'].items() if m.get('mmproj'))
+        with patch.dict(lai.CFG['projects']['demo'],editable=['*.py','round/*'],files=['*.py','round/*']):
+            uid=lai.submit('demo','Copy calc.py and test_calc.py to round/, fix add, render it.',access={'write':['round/*']})
+            task=lai.read(lai.folder(uid)/'task.json')
+            replies=iter([dict(action='copy',path=['calc.py','test_calc.py'],to='round/'),
+                          dict(action='replace',path='round/calc.py',edits=[dict(old='a - b',text='a + b')]),
+                          dict(action='queue_script',name='render',files=['round/calc.py']),
+                          dict(action='finish',summary='queued',follow_up_model=vision),
+                          dict(action='finish',summary='queued',follow_up_model=vision)])
+            def infer(messages,*a,**k):
+                return json.dumps(next(replies)),dict(total_tokens=1),{}
+            with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+                agent.execute(task,lai.folder(uid),lai.save)
+        job=lai.read(lai.folder(task['queued_scripts'][0])/'task.json')
+        self.assertEqual(set(job['files']),{'round/calc.py','round/test_calc.py'})  # the unchanged copy goes too
+        follow=lai.read(lai.folder(task['follow_up'])/'task.json')
+        self.assertEqual(follow['model'],task['model'])  # not the vision model named by mistake
+
     def test_agent_queues_a_job_and_a_follow_up_continues_with_its_results(self):
         uid=lai.submit('demo','Fix add in calc.py, then render it.')
         task=lai.read(lai.folder(uid)/'task.json')
@@ -253,6 +272,7 @@ class AgentScriptTests(TestCase):
         job=lai.read(lai.folder(task['queued_scripts'][0])/'task.json')
         self.assertEqual((job['script'],job['args'],job['spawned_by']),('render',['--fast'],uid))
         self.assertIn('def add',job['files']['calc.py'])
+        self.assertEqual(set(job['files']),{'calc.py'})
         follow=lai.read(lai.folder(task['follow_up'])/'task.json')
         self.assertEqual((follow['after'],follow['continuation'],follow['resume_from'],follow['status']),
                          ([job['id']],1,uid,'queued'))
