@@ -572,12 +572,65 @@ def label_vision(project:str,labels:list[dict]) -> dict:
         except (KeyError,StopIteration,TypeError,ValueError) as error:
             raise ValueError(f'Label {n}: {error if isinstance(error,ValueError) else "no matching task, image or answer"}') from None
         rows.append(dict(case=check,confidence=answer['self_reported_confidence'],correct=answer['answer']==truth,
-                         model=t['model'],project=project,task=t['id'],image=label['image'],
+                         model=t['model'],project=project,task=t['id'],image=label['image'],truth=truth,
                          note=clean(str(label.get('note','')))[:300],time=time.time()))
     calibration.add_labels(store.S,project,rows)
     report=calibration.summary(store.S)
     return dict(recorded=len(rows),checks={m:report[m][project]['checks'] for m in {r['model'] for r in rows}
                                            if project in report.get(m,{})})
+
+
+def labelled_items(project):
+    """Every image with label_vision verdicts whose files still exist: its views, the labelled questions and their
+    correct answers, ready to ask again."""
+    items={}
+    for label in calibration.labels(store.S,project):
+        t=read(folder(label['task'])/'task.json') or {}
+        item=next((i for i in t.get('vision_items',[]) if i['name']==label['image']),None)
+        entry=next((e for e in t.get('images',[]) if e.get('file')==label['image']),None)
+        if not item or not entry or not all(Path(v['file']).is_file() for v in item['views']):
+            continue
+        name=lambda q:calibration.check_name(q.get('q'),q.get('check'))
+        said=next((a for a in entry['answers'] if name(a)==label['case']),None)
+        question=next((q for q in item['questions'] if name(q)==label['case']),None)
+        if not said or not question:
+            continue
+        truth=label.get('truth') or (said['answer'] if label['correct'] else {'yes':'no','no':'yes'}[said['answer']])
+        row=items.setdefault((label['task'],label['image']),dict(name=label['image'],views=item['views'],questions=[],expected=[]))
+        row['questions'].append(dict(question,check=label['case']))
+        row['expected'].append(truth)
+    return list(items.values())
+
+
+@mcp.tool()
+def replay_vision(project:str,models:list[str],priority:int=-5) -> dict:
+    """Ask every labelled vision question (see label_vision) again with each of these vision models, to compare them
+    on your own images. One low-priority job per model, through the queue: the GPU still goes to ComfyUI and the
+    training lock first (a job then runs on CPU; its report says which device). When a job ends, result(job)["replay"]
+    gives accuracy per check and seconds per image; "baseline" here is the labelled model's accuracy."""
+    refresh_settings()
+    if project not in CFG['projects']:
+        raise ValueError('Unknown project')
+    vision=[k for k,m in CFG['models'].items() if m.get('mmproj')]
+    if not models or any(m not in vision for m in models):
+        raise ValueError('Choose vision models from: '+', '.join(vision))
+    missing=[m for m in models if not all((ROOT/'models'/CFG['models'][m][k]).is_file() for k in ('file','mmproj','lora') if k in CFG['models'][m])]
+    if missing:
+        raise ValueError('Model files not installed: '+', '.join(missing))
+    items=labelled_items(project)
+    if not items:
+        raise ValueError('No labelled images with their files still present. Label answers with label_vision first')
+    views=max(len(i['views']) for i in items)
+    context=context_for('reviewer',min(CFG['max_context'],max(4096,-(-(2048*views+3072)//1024)*1024)))
+    jobs={m:store.enqueue(project,f'Vision replay with {m}: {len(items)} labelled images','reviewer',m,context,
+                          reasoning_effort='off',vision_items=items,internal=True,mode='read_only',
+                          priority=max(-10,min(int(priority),0)),inputs=[]) for m in models}
+    baseline={}
+    for r in calibration.labels(store.S,project):
+        row=baseline.setdefault(r['model'],{}).setdefault(r['case'],dict(count=0,correct=0))
+        row['count']+=1
+        row['correct']+=bool(r['correct'])
+    return dict(jobs=jobs,images=len(items),questions=sum(len(i['questions']) for i in items),baseline=baseline)
 
 
 @mcp.tool()

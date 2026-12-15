@@ -245,6 +245,7 @@ def vision_batch(t):
     remaining=task_clock(t,path,project.get('timeout',CFG['timeout']))
     done=t.setdefault('images',[])
     for i,item in enumerate(t['vision_items'][len(done):],len(done)):
+        began=time.perf_counter()
         try:
             # Questions with a box are asked about that crop (of every view), the rest about the whole images.
             groups={}
@@ -262,12 +263,17 @@ def vision_batch(t):
         except RuntimeError as error:
             done.append(dict(file=item['name'],pass_=False,answers=[],error=str(error)))
         done[-1]['pass']=done[-1].pop('pass_')
+        done[-1]['seconds']=round(time.perf_counter()-began,2)
         t['steps']=i+1
         t['progress']=dict(step=i+1,total=len(t['vision_items']),percent=round(100*(i+1)/len(t['vision_items']),1),
                            detail=item['name'],updated=time.time())
         save(t)
     passed=sum(e['pass'] for e in done)
     t['summary']=f'{passed} of {len(done)} images passed every question'
+    if all('expected' in i for i in t['vision_items']):
+        # A replay of labelled questions: score this model against the owner's or client's verdicts.
+        t['replay']=calibration.replay_report(t['vision_items'],done,t.get('device'))
+        t['summary']=f"Replay with {t['model']}: {t['replay']['accuracy']} of labelled answers correct, {t['replay']['seconds_per_image']} s per image"
     t.update(status='passed',confidence='self-reported; per-answer trust in images')
 
 

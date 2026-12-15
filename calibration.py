@@ -59,6 +59,28 @@ def add_labels(state,project,rows):
     return list(keep.values())
 
 
+def replay_report(items,images,device=None):
+    """Accuracy per check and seconds per image of a replay job: labelled questions asked again, maybe by another model."""
+    checks={}
+    seconds=[]
+    for item,entry in zip(items,images,strict=False):
+        if entry.get('seconds') is not None:
+            seconds.append(entry['seconds'])
+        answers=entry.get('answers') or []
+        for n,(q,truth) in enumerate(zip(item['questions'],item['expected'],strict=True)):
+            said=answers[n]['answer'] if n<len(answers) else None
+            row=checks.setdefault(check_name(q['q'],q.get('check')),dict(count=0,correct=0,unanswered=0))
+            row['count']+=1
+            row['correct']+=said==truth
+            row['unanswered']+=said is None
+    for row in checks.values():
+        row['accuracy']=round(row['correct']/row['count'],3)
+    total=sum(r['count'] for r in checks.values())
+    return dict(device=device,images=len(images),questions=total,
+                accuracy=round(sum(r['correct'] for r in checks.values())/total,3) if total else None,
+                seconds_per_image=round(sum(seconds)/len(seconds),2) if seconds else None,checks=checks)
+
+
 def latest(state):
     """Newest calibrated report per (model, project). Untagged reports use project '*'. Labelled real answers
     (vision-labels/<project>.jsonl) add their checks, replacing a bench check of the same name."""

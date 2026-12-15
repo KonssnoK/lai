@@ -179,3 +179,32 @@ class UnnamedQuestionLabelTests(VisionStepTests):
         key=__import__('calibration').check_name(q)
         self.assertEqual(out['checks'][self.vision_model][key]['high']['count'],1)
         self.assertEqual(key,'does_it_look_like_ancient_greece_with_no_baroque_furniture')
+
+
+class ReplayTests(VisionStepTests):
+    def test_replay_scores_another_model_against_labels(self):
+        img=self.art/'ref.png'
+        items=[{'name':'ref.png','views':[{'file':str(img),'label':'candidate ref.png'}],
+                'questions':[{'q':'Empty of people?','check':'scene_empty'},{'q':'Any writing?','pass_if':'no'}]}]
+        uid=store.enqueue('demo','v','reviewer',self.vision_model,4096,'off',internal=True,mode='read_only',vision_items=items)
+        t=lai.read(lai.folder(uid)/'task.json')
+        t.update(status='passed',images=[{'file':'ref.png','pass':False,'answers':[
+            {'q':'Empty of people?','check':'scene_empty','answer':'yes','self_reported_confidence':.9},
+            {'q':'Any writing?','answer':'yes','self_reported_confidence':.9}]}])
+        lai.save(t)
+        lai.label_vision('demo',[{'task':uid,'image':'ref.png','check':'scene_empty','correct_answer':'yes'},
+                                 {'task':uid,'image':'ref.png','question':'Any writing?','correct_answer':'no'}])
+        with self.assertRaisesRegex(ValueError,'vision models'):
+            lai.replay_vision('demo',['small'])
+        with patch.object(lai.Path,'is_file',return_value=True):
+            out=lai.replay_vision('demo',[self.vision_model])
+        self.assertEqual((out['images'],out['questions']),(1,2))
+        self.assertEqual(out['baseline'][self.vision_model],{'scene_empty':{'count':1,'correct':1},'any_writing':{'count':1,'correct':0}})
+        job=lai.read(lai.folder(out['jobs'][self.vision_model])/'task.json')
+        self.assertEqual(job['vision_items'][0]['expected'],['yes','no'])
+        reply={'answers':[{'answer':'no','confidence':.8,'notes':'a man'},{'answer':'no','confidence':.9,'notes':'blank'}]}
+        with patch.object(runner,'infer',return_value=(json.dumps(reply),{'total_tokens':5},{})):
+            runner.vision_batch(job)
+        replay=job['replay']
+        self.assertEqual((replay['accuracy'],replay['checks']['scene_empty']['accuracy'],replay['checks']['any_writing']['accuracy']),(.5,0,1))
+        self.assertIsNotNone(replay['seconds_per_image'])

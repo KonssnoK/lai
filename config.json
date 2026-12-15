@@ -17,6 +17,9 @@
       "moe": true
     },
     "vision": {"file":"Qwen3.5-4B-Q4_K_M.gguf","mmproj":"Qwen3.5-4B-mmproj-F16.gguf","gpu_mb":6500},
+    "minicpm47-vision": {"file":"MiniCPM-V-4.7-35B-A3B-Q4_K_M.gguf","mmproj":"MiniCPM-V-4.7-35B-A3B-mmproj-F16.gguf","gpu_mb":13300,"moe":true},
+    "gemma4-26b-vision": {"file":"gemma-4-26B-A4B-it-UD-Q4_K_M.gguf","mmproj":"gemma-4-26B-A4B-it-mmproj-F16.gguf","gpu_mb":12500,"moe":true},
+    "gemma4-12b-vision": {"file":"gemma-4-12b-it-Q4_K_M.gguf","mmproj":"gemma-4-12b-it-mmproj-F16.gguf","gpu_mb":9500},
     "qwen4-vision": {
       "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
       "mmproj": "Qwen4-35B-A3B-mmproj-F16.gguf",
