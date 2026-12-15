@@ -237,12 +237,22 @@ def allocation(name, profile, current=None):
 class Engine:
     proc = None
     key = None
+    suspended = False
 
     def stop(self):
         if self.proc and self.proc.poll() is None:
             self.proc.kill()
             self.proc.wait()
         self.key = None
+        self.suspended = False
+
+    def hold(self, paused):
+        """Suspend llama-server while the owner pauses LAI (no CPU at all), resume it afterwards."""
+        if paused==self.suspended or not self.proc or self.proc.poll() is not None:
+            return
+        process=psutil.Process(self.proc.pid)
+        process.suspend() if paused else process.resume()
+        self.suspended=paused
 
     def load(self, name, mode):
         if self.key == (name,mode) and self.proc.poll() is None:
@@ -374,6 +384,20 @@ def stream_reply(request,timeout,progress,preview=None):
 
 
 def infer(messages, limit, timeout, reasoning_effort='off', progress=None, *, plain=False,preview=None):
+    """Ask the loaded model. While the owner pauses LAI this waits; a request the pause interrupted is sent again."""
+    import pause
+    pause.hold()
+    before=pause.total()
+    try:
+        return request_model(messages,limit,timeout,reasoning_effort,progress,plain=plain,preview=preview)
+    except (httpx.HTTPError,TimeoutError):
+        if pause.total()==before and not pause.paused():
+            raise
+    pause.hold()
+    return request_model(messages,limit,timeout,reasoning_effort,progress,plain=plain,preview=preview)
+
+
+def request_model(messages, limit, timeout, reasoning_effort='off', progress=None, *, plain=False,preview=None):
     template={'enable_thinking':reasoning_effort!='off'}
     if reasoning_effort not in ('off','on'):
         template['reasoning_effort']=reasoning_effort

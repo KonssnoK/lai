@@ -235,6 +235,8 @@ def action(name,params):
         return lai.retry(**params)
     if name=='profile':
         return lai.profile(**params)
+    if name=='pause':
+        return lai.pause(params.get('mode','pause'),'the operator, from the dashboard')
     if name=='settings':
         values=validate_tuning(params)
         with FileLock(store.S/'queue.lock',timeout=3):

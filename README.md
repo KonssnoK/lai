@@ -137,6 +137,10 @@ Each MCP adapter starts a worker contender. One file lock owns the queue and one
 * auto uses CPU whenever that endpoint responds.
 * mixed checks queued ComfyUI work and a VRAM reserve before dispatch. Allocation changes wait for current calls. This cannot reserve memory against unrelated programs. Switch to creative and verify GPU memory before launching a large workflow.
 
+### Pause for the owner
+
+`lai.cmd pause` frees the CPU without losing work. The worker starts nothing new, and queued tasks keep their place. llama-server is suspended, so running agents wait at their next model request. A request that the pause cut off is sent again. Paused time does not count against task timeouts or `wait` timeouts. The IDE endpoint answers 503 while LAI is paused. Running script jobs continue, because they mostly wait on ComfyUI and are limited to 2 CPUs each. `lai.cmd pause --background` keeps work running at Idle priority. `lai.cmd resume` restores normal operation. The same three modes are available from the MCP tool `pause`, the dashboard's CPU selector, and `owner_pause` in metrics.
+
 Tune gpu_mb for the actual model and KV cache. The scheduler uses a unified KV cache and reserves each job's requested context until it finishes. The default pool has 32768 tokens shared by at most two agents. Each gets 16384 by default. The reviewer and creative roles default to 8192 (see [roles](docs/AGENTS.md#select-a-role)). A single 32768-token task can use the entire pool. Higher priority goes first, with FIFO ties. GPU rendering can overlap CPU inference. See [art pipelines, picks and installation](docs/PIPELINES.md). Queue capacity counts running and queued jobs together.
 
 Example local.json for four 16K agents or one 64K agent

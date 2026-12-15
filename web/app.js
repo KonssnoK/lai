@@ -396,6 +396,7 @@ $('records').onclick=async e=>{
 async function render(){
   if(!data)return;
   if(document.activeElement!==$('profile')&&!$('profile').disabled)$('profile').value=data.profile;
+  if(document.activeElement!==$('ownerPause')&&!$('ownerPause').disabled&&data.owner_pause)$('ownerPause').value=data.owner_pause.mode;
   const e=data.engine;
   const msg=!e||e.stale?'Waiting for the worker heartbeat.':!e.settings?'Older worker detected. Restart existing LAI clients to activate context settings and workflows.':'';
   $('notice').textContent=msg;$('notice').hidden=!msg;
@@ -461,6 +462,11 @@ async function perform(fn,target){
   if(target)target.disabled=true;
   try{await fn()}catch(error){toast(error.message)}finally{if(target)target.disabled=false}
 }
+$('ownerPause').onchange=()=>perform(async()=>{
+  const mode=$('ownerPause').value;
+  await request('pause',{mode});data.owner_pause={mode};
+  toast(mode==='pause'?'LAI paused: nothing new starts and the model server is suspended':mode==='background'?'LAI runs at Idle priority':'LAI resumed');
+},$('ownerPause'));
 $('profile').onchange=()=>perform(async()=>{
   const mode=$('profile').value;
   await request('profile',{mode});data.profile=mode;toast('Profile set to '+cap(mode));

@@ -10,6 +10,7 @@ from filelock import FileLock
 import psutil
 
 import gateway
+import pause
 import version
 import store
 from engine import CFG, Engine, comfy, context_for, device_choice, efforts, training_busy, tuning
@@ -129,6 +130,7 @@ def worker(exit_when_idle=False,wait=0):
                 save(t)
         busy = {}
         scripts = set()  # Script jobs: no model, no slot, no context
+        niced=None  # (low priority?, llama-server pid) last applied
         last = time.time()
         signal=store.S/'queue.signal'
         signal.touch()
@@ -160,6 +162,16 @@ def worker(exit_when_idle=False,wait=0):
                         if refresh_settings() or any(before[k]!=CFG[k] for k in ('slots','context_pool','max_context')):
                             engine.stop()
                     mode = read(store.S/'profile.json','auto')
+                    owner=pause.mode()
+                    engine.hold(owner=='pause')
+                    wanted=(owner!='normal',engine.proc.pid if engine.proc and engine.proc.poll() is None else None)
+                    if wanted!=niced:
+                        for process in (psutil.Process(),*([psutil.Process(wanted[1])] if wanted[1] else [])):
+                            try:
+                                pause.priority(process,wanted[0])
+                            except psutil.Error:
+                                pass
+                        niced=wanted
                     if not busy and engine.key:
                         queue=comfy() if engine.key[1]=='gpu' else None
                         if time.time()-last>300 or (engine.key[1]=='gpu' and (
@@ -167,6 +179,7 @@ def worker(exit_when_idle=False,wait=0):
                             engine.stop()
                     write(store.S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),direct=True,provider_port=provider,
                                               settings=tuning(),code=version.RUNNING,pid=os.getpid(),draining=draining,
+                                              owner_mode=owner,suspended=engine.suspended,
                                               reserved_context=sum(busy.values()),pool=CFG['context_pool']))
                     revision=signal.stat().st_mtime_ns
                     blocked=None
@@ -179,6 +192,13 @@ def worker(exit_when_idle=False,wait=0):
                             if t['status']=='queued' and not t.get('script'):
                                 waiting(t,'Worker restarting onto new code: starts when the running agent jobs finish')
                         rows=[t for t in rows if t.get('script')]
+                    if owner=='pause':
+                        # The owner needs the CPU: start nothing. Queued work keeps its place; running agents wait
+                        # at their next model request, which the suspended server could not answer anyway.
+                        for t in rows:
+                            if t['status']=='queued':
+                                waiting(t,'Paused by the owner: starts when LAI is resumed')
+                        rows=[]
                     # Script jobs of any worker count, including one still finishing after a handover.
                     running_scripts=sum(1 for r in rows if r['status']=='running' and r.get('script'))
                     for t in rows:

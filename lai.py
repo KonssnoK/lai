@@ -19,6 +19,7 @@ import cleanup
 import creative
 import delivery
 import memory
+import pause as owner_pause
 import access as permissions_access
 import script_job
 import store
@@ -456,7 +457,7 @@ def wait_tasks(task_ids,any_finished=False,timeout=3600,approvals=True,poll=1.0)
     for i in task_ids:
         if not read(folder(i)/'task.json'):
             raise ValueError('Unknown task '+i)
-    until=time.time()+timeout
+    until=owner_pause.clock()+timeout  # paused time does not count
     while True:
         tasks={i:read(folder(i)/'task.json') for i in task_ids}
         done=[i for i,t in tasks.items() if t['status'] in FINISHED]
@@ -466,7 +467,7 @@ def wait_tasks(task_ids,any_finished=False,timeout=3600,approvals=True,poll=1.0)
         if done and (any_finished or len(done)==len(tasks)):
             out=[result(i) for i in done]
             return (0 if all(r['status']=='passed' for r in out) else 1),out
-        if time.time()>=until:
+        if owner_pause.clock()>=until:
             return 2,[result(i) for i in task_ids]
         time.sleep(poll)
 
@@ -481,7 +482,7 @@ def wait_project(project,timeout=3600,approvals=True,poll=1.0,first=False):
     started=time.time()
     watched={t['id'] for t in tasks() if t['project']==project and t['status'] in ('queued','running')}
     done={}
-    until=started+timeout
+    until=owner_pause.clock()+timeout
     while True:
         rows=[t for t in tasks() if t['project']==project]
         watched|={t['id'] for t in rows if t['created']>=started}
@@ -499,7 +500,7 @@ def wait_project(project,timeout=3600,approvals=True,poll=1.0,first=False):
         if watched and len(done)==len(watched):
             out=list(done.values())
             return (0 if all(r['status']=='passed' for r in out) else 1),out
-        if time.time()>=until:
+        if owner_pause.clock()>=until:
             return 2,[*done.values(),*(result(i) for i in sorted(watched-set(done)))]
         time.sleep(poll)
 
@@ -523,7 +524,7 @@ def project_events(project,since=0,timeout=0.0,poll=1.0):
         since=int(since)
     if type(since) is not int or since<0:
         raise ValueError('since must be a cursor from an earlier call, or 0 for everything')
-    until=time.time()+max(0.0,timeout)
+    until=owner_pause.clock()+max(0.0,timeout)
     while True:
         with FileLock(store.S/'finish.lock',timeout=10):
             rows=tasks()
@@ -535,7 +536,7 @@ def project_events(project,since=0,timeout=0.0,poll=1.0):
             write(store.S/'finish.seq',seq)
         rows=[t for t in rows if t['project']==project]
         fresh=sorted((t for t in rows if t.get('finish_seq',0)>since),key=lambda t:t['finish_seq'])[:50]
-        if fresh or time.time()>=until:
+        if fresh or owner_pause.clock()>=until:
             return dict(cursor=fresh[-1]['finish_seq'] if fresh else since,
                         finished=[result(t['id']) for t in fresh],more=len(fresh)==50,
                         running=[dict(id=t['id'],kind=t.get('script') or t['role'],seconds=round(time.time()-(t.get('start') or t['created'])))
@@ -750,6 +751,14 @@ def profile(mode:str) -> str:
 
 
 @mcp.tool()
+def pause(mode:str='pause',reason:str='') -> dict:
+    """Free the CPU for the owner. mode 'pause': start nothing new, suspend the model server, hold running tasks at
+    their next model request; nothing fails and paused time does not count against timeouts or waits.
+    'background': keep working at Idle priority. 'normal': resume everything."""
+    return owner_pause.set_mode(mode,reason)
+
+
+@mcp.tool()
 def metrics() -> dict:
     """Queue, hardware, task throughput and actual local usage."""
     rows = tasks()
@@ -765,7 +774,8 @@ def metrics() -> dict:
                     local_tokens_per_second=round(sum(t['tokens'] for t in recent)/300,2),
                     new_tokens_per_second=round(sum(t.get('new_tokens',t['tokens']) for t in recent)/300,2),
                     generated_per_second=round(sum(t.get('generated_tokens',0) for t in recent)/300,2))
-    return dict(hardware=hardware(),code=version.status(server),engine=server,profile=read(store.S/'profile.json','auto'),throughput=throughput,
+    return dict(hardware=hardware(),code=version.status(server),engine=server,profile=read(store.S/'profile.json','auto'),
+                owner_pause=owner_pause.describe(),throughput=throughput,
                 paired_usage=aggregate(store.S),synthetic_usage=aggregate(store.S/'paired'),
                 active=[(t['id'],t['role'],round(time.time()-t['start'])) for t in rows if t['status']=='running' and not t.get('script')],
                 scripts=[(t['id'],t['script'],round(time.time()-t['start'])) for t in rows if t['status']=='running' and t.get('script')],
@@ -868,6 +878,9 @@ def main(argv):
         sys.exit(code)
     elif cmd=='profile':
         print(profile(argv[2]))
+    elif cmd in ('pause','resume'):
+        new='normal' if cmd=='resume' else 'background' if '--background' in argv[2:] else 'pause'
+        print(json.dumps(pause(new,' '.join(a for a in argv[2:] if a!='--background')),indent=2))
     elif cmd=='cleanup':
         sys.exit(cleanup.main(argv[2:]))
     elif cmd=='capture-workflow':

@@ -15,6 +15,7 @@ import time
 from PIL import Image
 import engine
 import memory
+import pause
 import store
 from common import account
 from engine import CFG,ROOT
@@ -373,6 +374,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path!='/v1/chat/completions':
             return self.error(404,'Unknown route')
+        if pause.paused():
+            return self.error(503,'LAI is paused by its owner; resume with lai.cmd resume')
         self.connection.settimeout(30)
         try:
             size=int(self.headers.get('Content-Length','0'))

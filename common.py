@@ -60,15 +60,17 @@ UNCAPPED_SLICE=3600  # With no time cap, one inference or command still gets at 
 
 def task_clock(task,folder,limit):
     """Time left for a task. Time spent waiting for an owner's approval (paused_seconds) is not counted.
-    A limit of 0 means no cap: cancellation still works, and each call gets UNCAPPED_SLICE seconds."""
+    A limit of 0 means no cap: cancellation still works, and each call gets UNCAPPED_SLICE seconds.
+    Time the owner paused LAI (pause.py) is not counted either."""
+    import pause  # the one LAI dependency, imported late so the helpers above stay importable on their own
     end=time.monotonic()+limit
-    base=task.get('paused_seconds',0)
+    base=task.get('paused_seconds',0)+pause.total()
     def remaining():
         if (folder/'cancel').exists():
             raise InterruptedError()
         if not limit:
             return UNCAPPED_SLICE
-        left=end+task.get('paused_seconds',0)-base-time.monotonic()
+        left=end+task.get('paused_seconds',0)+pause.total()-base-time.monotonic()
         if left<=0:
             raise TimeoutError()
         return left
