@@ -123,3 +123,23 @@ class EngineHoldTests(TestCase):
             server.hold(False)
             process.return_value.resume.assert_called_once()
         self.assertFalse(server.suspended)
+
+
+class CommandTests(TestCase):
+    def setUp(self):
+        self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store,'S',self.state))
+
+    def test_pause_resume_and_unknown_commands(self):
+        with patch('builtins.print'):
+            lai.main(['lai.py','pause','--background','gaming'])
+            self.assertEqual(pause.state()['reason'],'gaming')
+            self.assertEqual(pause.mode(),'background')
+            lai.main(['lai.py','pause'])
+            self.assertEqual(pause.mode(),'pause')
+            lai.main(['lai.py','resume'])
+            self.assertEqual(pause.mode(),'normal')
+            lai.main(['lai.py','help'])
+            with self.assertRaises(SystemExit) as stop:
+                lai.main(['lai.py','bogus'])
+        self.assertEqual(stop.exception.code,2)

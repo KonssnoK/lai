@@ -805,6 +805,23 @@ def demo():
 
 
 
+USAGE="""Usage: lai.cmd <command> [arguments]   (add --help after a command for its options, where shown)
+
+  mcp                     run the MCP server (the default) and start a worker if none runs
+  worker [--restart]      run the task worker; --restart drains the current one onto new code
+  dashboard               open the local dashboard
+  pause [--background]    free the CPU: hold all work, or with --background run it at Idle priority (--help)
+  resume                  undo pause or background
+  metrics                 queue, hardware, throughput and pause state as JSON
+  result <task_id>        a task's concise result
+  wait ...                block until tasks or a project finish (--help)
+  profile <mode>          auto, development, creative or mixed
+  cleanup ...             remove old task data (--help)
+  capture-workflow ...    capture a ComfyUI workflow (--help)
+  demo                    create the demo project and submit a sample task
+  help                    this list"""
+
+
 def main(argv):
     cmd = argv[1] if len(argv)>1 else 'mcp'
     if cmd=='dashboard':
@@ -879,13 +896,31 @@ def main(argv):
     elif cmd=='profile':
         print(profile(argv[2]))
     elif cmd in ('pause','resume'):
-        new='normal' if cmd=='resume' else 'background' if '--background' in argv[2:] else 'pause'
-        print(json.dumps(pause(new,' '.join(a for a in argv[2:] if a!='--background')),indent=2))
+        import argparse
+        parser=argparse.ArgumentParser(prog='lai.cmd '+cmd,description=(
+            'Restore normal operation: queued tasks start and the model server continues.' if cmd=='resume' else
+            'Free the CPU without losing work: start nothing new, suspend the model server and hold running tasks. '
+            'Paused time does not count against timeouts. Undo with lai.cmd resume.'))
+        if cmd=='pause':
+            parser.add_argument('--background',action='store_true',help='keep working, at Idle priority, instead of pausing')
+            parser.add_argument('--status',action='store_true',help='only show the current mode')
+        parser.add_argument('reason',nargs='*',help='optional note shown in metrics')
+        args=parser.parse_args(argv[2:])
+        if getattr(args,'status',False):
+            print(json.dumps(owner_pause.describe(),indent=2))
+            return
+        new='normal' if cmd=='resume' else 'background' if args.background else 'pause'
+        print(json.dumps(pause(new,' '.join(args.reason)),indent=2))
     elif cmd=='cleanup':
         sys.exit(cleanup.main(argv[2:]))
     elif cmd=='capture-workflow':
         import workflow_capture
         sys.exit(workflow_capture.main(argv[2:]))
+    elif cmd in ('help','-h','--help'):
+        print(USAGE)
+    else:
+        print(f'Unknown command {cmd!r}.\n\n{USAGE}',file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__=='__main__':
