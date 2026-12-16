@@ -250,6 +250,23 @@ class AgentScriptTests(TestCase):
         follow=lai.read(lai.folder(task['follow_up'])/'task.json')
         self.assertEqual(follow['model'],task['model'])  # not the vision model named by mistake
 
+    def test_queue_script_refuses_python_that_does_not_parse(self):
+        uid=lai.submit('demo','Fix add in calc.py, then render it.')
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='write',path='calc.py',text="def add(a, b):\n    return 'a + b\n"),
+                      dict(action='queue_script',name='render',files=['calc.py']),
+                      dict(action='write',path='calc.py',text=FIX),
+                      dict(action='queue_script',name='render',files=['calc.py']),
+                      dict(action='finish',summary='queued'),dict(action='finish',summary='queued')])
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append(messages[-1]['content'])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('Not queued: calc.py line 2: unterminated string literal',prompts[2])
+        self.assertEqual(len(task['queued_scripts']),1)  # only the fixed version was queued
+
     def test_agent_queues_a_job_and_a_follow_up_continues_with_its_results(self):
         uid=lai.submit('demo','Fix add in calc.py, then render it.')
         task=lai.read(lai.folder(uid)/'task.json')

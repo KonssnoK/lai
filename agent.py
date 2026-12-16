@@ -767,6 +767,18 @@ class Session:
         for n in sorted(self.changed|self.inherited):
             if n not in texts and safe(self.root,n) and not permissions_access.denied(project,n) and (self.root/n).is_file():
                 texts[n]=(self.root/n).read_text('utf8')
+        # Parse (never run) every Python file the job carries: a syntax error found here is fixed in this task,
+        # not discovered by a failed job after it.
+        for n,text in sorted(texts.items()):
+            if n.endswith('.py'):
+                try:
+                    compile(text,n,'exec',dont_inherit=True)
+                except (SyntaxError,ValueError) as error:
+                    line=getattr(error,'lineno',None)
+                    shown=(text.splitlines()[line-1].strip()[:160] if line and 0<line<=len(text.splitlines()) else '')
+                    return (f'Not queued: {n} line {line}: {getattr(error,"msg",error)}'+(f': {shown}' if shown else '')+
+                            f'. Fix it with replace(path, edits=[...]) (read it with lines="{max(1,(line or 1)-3)}-{(line or 1)+3}"), '
+                            'then queue_script again.')
         try:
             uid=script_job.queue(task['project'],command,str(action.get('note',''))[:400],priority=task.get('priority',0),
                                  args=action.get('args'),files=texts or None,then=then or None,vision=action.get('vision'),
