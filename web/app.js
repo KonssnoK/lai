@@ -399,9 +399,10 @@ async function render(){
   if(document.activeElement!==$('ownerPause')&&!$('ownerPause').disabled&&data.owner_pause)$('ownerPause').value=data.owner_pause.mode;
   const e=data.engine;
   const behind=(data.clients||[]).filter(c=>c.current===false||c.current===null);
-  const old=behind.length?behind.length+' LAI client'+(behind.length>1?'s run':' runs')+' older code than the checkout ('+
-    behind.map(c=>c.kind+' '+c.pid+(c.client?' under '+c.client.name+' '+c.client.pid:'')+' on '+(c.commit||'an unstamped version')).join('; ')+
-    '). Reconnect /mcp in those sessions.':'';
+  const fix=c=>c.kind==='dashboard'?'restart it with lai.cmd dashboard':c.kind==='mcp'?'reconnect /mcp in that session':'restart it';
+  const old=behind.length?behind.length+' LAI process'+(behind.length>1?'es run':' runs')+' older code than the checkout: '+
+    behind.map(c=>(c.kind==='dashboard'?'this dashboard':c.kind)+' '+c.pid+(c.client?' under '+c.client.name+' '+c.client.pid:'')+
+      ' on '+(c.commit||'an unstamped version')+', '+fix(c)).join('; ')+'.':'';
   const msg=!e||e.stale?'Waiting for the worker heartbeat.':!e.settings?'Older worker detected. Restart existing LAI clients to activate context settings and workflows.':old;
   $('notice').textContent=msg;$('notice').hidden=!msg;
   $('standalone').hidden=!data.standalone?.length;
