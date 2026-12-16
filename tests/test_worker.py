@@ -241,3 +241,24 @@ class DrainScriptTests(HandoverTests):
             thread.join(10)
         self.assertEqual(lai.result(script)['status'],'passed')
         self.assertEqual(lai.result(agent_job)['status'],'passed')
+
+
+class ClientVersionTests(TestCase):
+    def setUp(self):
+        self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(store,'S',self.state))
+
+    def test_markers_report_versions_and_dead_ones_are_removed(self):
+        import json
+        import os
+        version.stamp(self.state/f'{os.getpid()}.client','mcp')
+        (self.state/'999999.client').write_text('')  # a process that is gone
+        old=self.state/f'{os.getppid()}.client'
+        old.write_text(json.dumps(dict(pid=os.getppid(),kind='mcp',started=time.time(),commit='abc1234',fingerprint='0'*12)))
+        rows={c['pid']:c for c in version.clients(self.state)}
+        self.assertTrue(rows[os.getpid()]['current'])
+        self.assertEqual(rows[os.getpid()]['kind'],'mcp')
+        self.assertFalse(rows[os.getppid()]['current'])
+        self.assertNotIn(999999,rows)
+        self.assertFalse((self.state/'999999.client').exists())
+        self.assertIn('clients',lai.metrics())

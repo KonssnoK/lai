@@ -398,7 +398,11 @@ async function render(){
   if(document.activeElement!==$('profile')&&!$('profile').disabled)$('profile').value=data.profile;
   if(document.activeElement!==$('ownerPause')&&!$('ownerPause').disabled&&data.owner_pause)$('ownerPause').value=data.owner_pause.mode;
   const e=data.engine;
-  const msg=!e||e.stale?'Waiting for the worker heartbeat.':!e.settings?'Older worker detected. Restart existing LAI clients to activate context settings and workflows.':'';
+  const behind=(data.clients||[]).filter(c=>c.current===false||c.current===null);
+  const old=behind.length?behind.length+' LAI client'+(behind.length>1?'s run':' runs')+' older code than the checkout ('+
+    behind.map(c=>c.kind+' '+c.pid+(c.client?' under '+c.client.name+' '+c.client.pid:'')+' on '+(c.commit||'an unstamped version')).join('; ')+
+    '). Reconnect /mcp in those sessions.':'';
+  const msg=!e||e.stale?'Waiting for the worker heartbeat.':!e.settings?'Older worker detected. Restart existing LAI clients to activate context settings and workflows.':old;
   $('notice').textContent=msg;$('notice').hidden=!msg;
   $('standalone').hidden=!data.standalone?.length;
   $('standalone').textContent=(data.standalone||[]).map(j=>j.name+' running outside the queue · '+sec(data.now-j.start)).join(' / ');

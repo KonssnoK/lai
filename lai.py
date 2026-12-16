@@ -789,7 +789,7 @@ def metrics() -> dict:
                     new_tokens_per_second=round(sum(t.get('new_tokens',t['tokens']) for t in recent)/300,2),
                     generated_per_second=round(sum(t.get('generated_tokens',0) for t in recent)/300,2))
     return dict(hardware=hardware(),code=version.status(server),engine=server,profile=read(store.S/'profile.json','auto'),
-                owner_pause=owner_pause.describe(),throughput=throughput,
+                owner_pause=owner_pause.describe(),clients=version.clients(store.S),throughput=throughput,
                 paired_usage=aggregate(store.S),synthetic_usage=aggregate(store.S/'paired'),
                 active=[(t['id'],t['role'],round(time.time()-t['start'])) for t in rows if t['status']=='running' and not t.get('script')],
                 scripts=[(t['id'],t['script'],round(time.time()-t['start'])) for t in rows if t['status']=='running' and t.get('script')],
@@ -867,7 +867,7 @@ def main(argv):
             pass
     elif cmd=='mcp':
         marker = store.S/f'{os.getpid()}.client'
-        marker.touch()
+        version.stamp(marker,'mcp')
         start_worker()
         try:
             mcp.run()

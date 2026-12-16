@@ -21,6 +21,7 @@ from filelock import FileLock, Timeout
 import bench_report
 import lai
 import store
+import version
 import permissions
 import delivery
 from engine import CFG, ROOT, tuning, validate_tuning
@@ -438,7 +439,7 @@ def main():
         return
     with Console(args.port) as server:
         marker=store.S/f'{os.getpid()}.client'
-        marker.touch()
+        version.stamp(marker,'dashboard')
         try:
             threading.Thread(target=server.sample,daemon=True).start()
             threading.Thread(target=supervise,args=(server,),daemon=True).start()

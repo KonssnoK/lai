@@ -64,3 +64,55 @@ def status(worker):
                     worker=running and (not code or code['fingerprint']!=checkout['fingerprint']),
                     mcp_server=RUNNING['fingerprint']!=checkout['fingerprint']),
                 guidance='Call restart_worker to reload the worker. Restart or reconnect the MCP client to reload its server.')
+
+
+def stamp(path,kind):
+    """Write this process's code version into its client marker, so others can see which clients are behind."""
+    import json
+    import os
+    import time
+    import psutil
+    client=None
+    try:
+        process=psutil.Process()
+        for ancestor in process.parents():
+            if not ancestor.name().lower().startswith('python'):
+                client=dict(pid=ancestor.pid,name=ancestor.name())
+                break
+    except psutil.Error:
+        pass
+    path.write_text(json.dumps(dict(pid=os.getpid(),kind=kind,started=time.time(),client=client,**RUNNING)),encoding='utf8')
+
+
+def clients(state):
+    """Live LAI processes from their state/<pid>.client markers, each with its code version and whether it is behind
+    the checkout. Markers of processes that are gone are removed."""
+    import json
+    import psutil
+    now=fingerprint()
+    out=[]
+    for marker in sorted(state.glob('*.client')):
+        if not marker.stem.isdigit():
+            continue
+        pid=int(marker.stem)
+        try:
+            data=json.loads(marker.read_text('utf8') or '{}')
+        except (OSError,ValueError):
+            data={}
+        try:
+            created=psutil.Process(pid).create_time() if psutil.pid_exists(pid) else None
+            alive=created is not None and (not data.get('started') or created<=data['started']+5)
+        except psutil.Error:
+            alive=False
+        if not alive:
+            marker.unlink(missing_ok=True)  # the process ended without removing it, or the pid was reused
+            continue
+        if data.get('fingerprint'):
+            current=data['fingerprint']==now
+        else:
+            # A marker from before stamping holds no version: the process is current if it started after the newest
+            # runtime file changed.
+            current=created>max(f.stat().st_mtime for f in files() if f.is_file())
+        out.append(dict(pid=pid,kind=data.get('kind','unknown'),started=data.get('started') or created,client=data.get('client'),
+                        commit=data.get('commit'),current=current))
+    return out
