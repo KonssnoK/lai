@@ -13,7 +13,7 @@ import gateway
 import pause
 import version
 import store
-from engine import CFG, Engine, comfy, context_for, device_choice, efforts, training_busy, tuning
+from engine import CFG, MEMORY_WAIT, Engine, Shortage, comfy, context_for, device_choice, efforts, training_busy, tuning
 from runner import requeue_once, fail, run
 from store import folder, read, refresh_settings, save, tasks, write
 
@@ -61,6 +61,24 @@ def waiting(task,reason):
     if task.get('queue_reason')!=reason:
         task['queue_reason']=reason
         save(task)
+
+
+def memory_wait(t,error):
+    """Keep a task queued while memory is short at load, so it loads once VRAM or RAM frees up.
+    Returns False once it has waited MEMORY_WAIT seconds, and then the task escalates with how long it waited."""
+    if t.get('provider'):
+        return False  # an interactive request cannot wait hours for memory
+    since=t.setdefault('memory_wait_since',time.time())
+    waited=time.time()-since
+    gpu=t.get('allocation_reason','')
+    if waited>=MEMORY_WAIT:
+        error.args=(f'{error} (waited {waited/3600:.1f} h for memory; GPU: {gpu})',)
+        return False
+    t.pop('loading_at',None)
+    t.pop('load_seconds',None)
+    waiting(t,f'Waiting for memory ({int(waited/60)} of {MEMORY_WAIT//60} min): {error}; GPU: {gpu}. '
+              'If ComfyUI is idle, the free_gpu tool releases its VRAM')
+    return True
 
 
 def prepare_model(engine,t,key,reason):
@@ -287,7 +305,12 @@ def worker(exit_when_idle=False,wait=0):
                                     waiting(t,blocked)
                                     continue
                             load_for_task(engine,t,key,reason)
+                            t.pop('memory_wait_since',None)
                             busy[pool.submit(run,t)] = t['context']
+                        except Shortage as error:
+                            if not memory_wait(t,error):
+                                fail(t,error)
+                                save(t)
                         except Exception as error:
                             fail(t,error)
                             save(t)

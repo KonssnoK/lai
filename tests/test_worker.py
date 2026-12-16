@@ -262,3 +262,42 @@ class ClientVersionTests(TestCase):
         self.assertNotIn(999999,rows)
         self.assertFalse((self.state/'999999.client').exists())
         self.assertIn('clients',lai.metrics())
+
+
+class MemoryWaitTests(TestCase):
+    def test_shortage_waits_then_escalates_after_cap(self):
+        t={'id':'x','allocation_reason':'2737 MiB VRAM free, need 13848'}
+        error=scheduler.Shortage('Free more RAM before loading model: 39177 MiB RAM free, need 39829')
+        with patch.object(scheduler,'save'):
+            self.assertTrue(scheduler.memory_wait(t,error))
+            self.assertIn('Waiting for memory',t['queue_reason'])
+            self.assertIn('need 13848',t['queue_reason'])
+            t['memory_wait_since']-=scheduler.MEMORY_WAIT+1
+            self.assertFalse(scheduler.memory_wait(t,error))
+        self.assertIn('waited 2.0 h',str(error))
+
+    def test_interactive_requests_do_not_wait(self):
+        with patch.object(scheduler,'save'):
+            self.assertFalse(scheduler.memory_wait({'id':'x','provider':'ide'},scheduler.Shortage('short')))
+
+
+class FreeGpuTests(TestCase):
+    def test_refuses_while_comfy_busy_and_frees_when_idle(self):
+        import engine
+        class Reply:
+            def __init__(self,data): self.data=data
+            def raise_for_status(self): return self
+            def json(self): return self.data
+        posts=[]
+        with patch.object(engine,'training_busy',return_value=False),\
+             patch.object(engine,'hardware',side_effect=[{'gpu_free_mb':2000},{'gpu_free_mb':2000},{'gpu_free_mb':14000}]),\
+             patch.object(engine.HTTP,'get',side_effect=[Reply({'queue_running':[1],'queue_pending':[]}),
+                                                         Reply({'queue_running':[],'queue_pending':[]})]),\
+             patch.object(engine.HTTP,'post',side_effect=lambda *a,**k:posts.append(k) or Reply({})),\
+             patch.object(engine.time,'sleep'):
+            self.assertFalse(engine.free_gpu()['freed'])
+            self.assertEqual(posts,[])
+            result=engine.free_gpu()
+        self.assertTrue(result['freed'])
+        self.assertEqual(result['gpu_free_mb'],14000)
+        self.assertEqual(posts[0]['json'],{'unload_models':True,'free_memory':True})

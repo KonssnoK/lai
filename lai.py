@@ -28,7 +28,7 @@ import version
 import workspace
 from cloud_usage import aggregate
 from common import clean, git, matches, SECRET  # noqa: F401 (re-exported)
-from engine import CFG, ROOT, context_for, efforts, hardware, project_root, role_contexts, role_spec, vision_context
+from engine import CFG, ROOT, context_for, efforts, free_gpu as free_comfy_gpu, hardware, project_root, role_contexts, role_spec, vision_context
 # Re-exported so dashboard, benches and tests keep one import surface.
 from runner import answer, conversation, fail, history, run  # noqa: F401
 from scheduler import lane_estimates, live_rates, load_for_task, order, request_restart, worker  # noqa: F401
@@ -770,6 +770,14 @@ def pause(mode:str='pause',reason:str='') -> dict:
     their next model request; nothing fails and paused time does not count against timeouts or waits.
     'background': keep working at Idle priority. 'normal': resume everything."""
     return owner_pause.set_mode(mode,reason)
+
+
+@mcp.tool()
+def free_gpu() -> dict:
+    """Free VRAM held by an idle ComfyUI (it unloads its models; ComfyUI keeps running and reloads them on its next
+    prompt). Use it when a task waits for memory with little VRAM free. Refused while ComfyUI is busy or a training
+    run holds the GPU lock. Returns VRAM free before and after."""
+    return free_comfy_gpu()
 
 
 @mcp.tool()

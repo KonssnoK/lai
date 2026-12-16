@@ -198,6 +198,31 @@ def training_busy():
     return any(project_root({'path':path}).exists() for path in CFG.get('gpu_locks',[]))
 
 
+def free_gpu():
+    """Ask an idle ComfyUI to unload its models so its VRAM is free for LAI. Refuses while ComfyUI has queued or
+    running prompts or a training run holds the GPU lock; it never stops ComfyUI or touches its queue."""
+    before=hardware().get('gpu_free_mb',0)
+    if training_busy():
+        return dict(freed=False,reason='A training run holds the GPU lock',gpu_free_mb=before)
+    try:
+        jobs=HTTP.get('http://127.0.0.1:8188/queue',timeout=2).raise_for_status().json()
+    except (httpx.HTTPError,ValueError):
+        return dict(freed=False,reason='ComfyUI is not reachable',gpu_free_mb=before)
+    if jobs.get('queue_running') or jobs.get('queue_pending'):
+        return dict(freed=False,reason='ComfyUI is busy: its models stay loaded',gpu_free_mb=before)
+    try:
+        HTTP.post('http://127.0.0.1:8188/free',json=dict(unload_models=True,free_memory=True),timeout=10).raise_for_status()
+    except httpx.HTTPError as error:
+        return dict(freed=False,reason='ComfyUI refused: '+type(error).__name__,gpu_free_mb=before)
+    after=before
+    for _ in range(20):  # ComfyUI unloads after it answers
+        time.sleep(.5)
+        after=hardware().get('gpu_free_mb',0)
+        if after>before+512:
+            break
+    return dict(freed=True,gpu_free_mb_before=before,gpu_free_mb=after)
+
+
 def device_choice(name, profile, current=None):
     if profile=='creative':
         return 'cpu','Creative profile'
@@ -232,6 +257,13 @@ def allocation(name, profile, current=None):
     if profile=='development' and device!='gpu':
         raise RuntimeError('GPU unavailable: '+reason)
     return device
+
+
+class Shortage(RuntimeError):
+    """Not enough free memory to load a model right now: the task waits and tries again, it does not fail."""
+
+
+MEMORY_WAIT=7200  # seconds a task waits for memory at load before LAI escalates it
 
 
 class Engine:
@@ -273,8 +305,10 @@ class Engine:
             if not adapter.is_file():
                 raise RuntimeError('LoRA adapter missing')
             size+=adapter.stat().st_size
-        if hardware()['ram_free_mb'] < (size >> 20) + 6144:
-            raise RuntimeError('Free more RAM before loading model')
+        need=(size >> 20) + 6144
+        free=hardware()['ram_free_mb']
+        if free < need:
+            raise Shortage(f'Free more RAM before loading model: {free} MiB RAM free, need {need}')
         exe = next((ROOT/'runtime/bin').rglob('llama-server.exe'),None)
         if exe is None:
             raise RuntimeError('llama-server.exe missing. Run install.py engine first')
