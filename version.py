@@ -101,7 +101,8 @@ def clients(state):
             data={}
         try:
             created=psutil.Process(pid).create_time() if psutil.pid_exists(pid) else None
-            alive=created is not None and (not data.get('started') or created<=data['started']+5)
+            # A reused pid belongs to a process younger than the marker (stamped start, or the file's own time).
+            alive=created is not None and created<=(data.get('started') or marker.stat().st_mtime)+5
         except psutil.Error:
             alive=False
         if not alive:
