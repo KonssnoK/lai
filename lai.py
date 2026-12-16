@@ -53,6 +53,7 @@ def options() -> dict:
             'mounts':{p:list(spec.get('mounts',{})) for p,spec in CFG['projects'].items()},
             'live_mounts':{p:sorted(spec.get('live_mounts') or {}) for p,spec in CFG['projects'].items()},
             'agent_scripts':{p:spec['agent_scripts'] for p,spec in CFG['projects'].items() if spec.get('agent_scripts')},
+            'host_commands':{p:sorted(spec['host_commands']) for p,spec in CFG['projects'].items() if spec.get('host_commands')},
             'access':{p:dict(**permissions_access.ceiling(spec),deny=permissions_access.DENY+list((spec.get('access') or {}).get('deny',[])))
                       for p,spec in CFG['projects'].items()},
             'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],

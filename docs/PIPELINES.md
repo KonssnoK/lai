@@ -140,3 +140,28 @@ Use one labelled case per line with one or two local images relative to the mani
 ```
 
 Optional `box` takes the same coordinates as view. This runs locally and stores model answers. Score exact answers and inspect individual failures for refusals or invalid output. No model has been verified here as reliable on adult artwork. The built-in comparisons test synthetic marks only.
+
+## Host LoRA training
+
+LoRA training needs the GPU and a project's own training environment, so it runs on the host, outside the Docker sandbox. Each project needs the owner's approval for it. It is set up in `local.json`, which keeps machine paths out of the repository:
+
+```json
+"host_commands": {"train_lora": {"kind": "sdxl_lora", "python": ".../training/lora/.venv/python.exe",
+  "script": ".../sd-scripts/sdxl_train_network.py", "data_root": "training/lora/characters",
+  "checkpoints": "D:/src/ComfyUI/models/checkpoints", "output_dir": "D:/src/ComfyUI/models/loras/characters",
+  "gpu_lock": "D:/projects/rules/out/.gpu_train.lock", "timeout": 21600}}
+```
+
+Queue it like any script job, `run_script(project, "train_lora", args=["jobs/hero.json"], files={"jobs/hero.json": "..."})`. An agent can queue it with `queue_script` when it is listed in `agent_scripts`. The config is:
+
+```json
+{"output_name": "hero_face_v1", "train_data_dir": "training/lora/characters/hero_face_v1/train",
+ "pretrained_model": "waiIllustriousSDXL_v170.safetensors", "args": {"network_dim": 16, "network_alpha": 8, "cache_latents": true}}
+```
+
+- **Arguments:** only allowlisted sd-scripts flags with plain values are passed.
+- **Dataset:** it must be an existing folder under `data_root` in the repository.
+- **Checkpoint:** it must be a file in `checkpoints`.
+- **Output:** it goes only to `output_dir`. The job is refused if a LoRA of that name already exists there; nothing is overwritten.
+- **GPU:** training waits until ComfyUI's queue is empty and no one holds the GPU lock. It then creates the lock and removes it when it ends, but only if the lock is still its own. LAI's GPU agents yield to the lock.
+- **Result:** `result()` reports the saved files and the tail of `train.log`. A cancel stops the trainer.

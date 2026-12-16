@@ -14,6 +14,7 @@ import time
 
 import assets
 from access import live_path
+import host_train
 import measure
 from measure import MEASURE
 from agent import git, matches, safe
@@ -64,7 +65,8 @@ def validate(project,command,args,files,then,vision=None,measure_spec=None):
     steps=[command,*(then or [])]
     builtin=(VISION,MEASURE)
     if (len(steps)>MAX_STEPS+2 or len([s for s in steps if s not in builtin])>MAX_STEPS or len(set(steps)&set(builtin))!=sum(s in builtin for s in steps)
-            or not all(isinstance(s,str) and (s in project.get('commands',{}) or (s in builtin and i)) for i,s in enumerate(steps))):
+            or not all(isinstance(s,str) and (s in project.get('commands',{}) or s in (project.get('host_commands') or {})
+                                              or (s in builtin and i)) for i,s in enumerate(steps))):
         raise ValueError(f'Commands must be registered for the project, up to {MAX_STEPS} in a chain, plus the built-in '
                          'measure and vision steps once each')
     validate_vision(project,vision,VISION in steps)
@@ -94,7 +96,7 @@ def validate(project,command,args,files,then,vision=None,measure_spec=None):
 def queue(project_name,command,note='',priority=0,args=None,files=None,then=None,vision=None,measure=None,**extra):
     """Validate and queue a script job (run_script's core, shared with agent tasks). Returns its task ID."""
     spec=CFG['projects'].get(project_name)
-    if not spec or command not in spec.get('commands',{}):
+    if not spec or (command not in spec.get('commands',{}) and command not in (spec.get('host_commands') or {})):
         raise ValueError('Unknown project or command. options() lists project_tools.')
     if not spec.get('image'):
         raise ValueError('The project has no sandbox image')
@@ -184,7 +186,8 @@ def execute(task,folder,save):
         (root/rel).parent.mkdir(parents=True,exist_ok=True)
         (root/rel).write_text(text,encoding='utf8')
         files.add(rel)
-    commands=[[] if s in (VISION,MEASURE) else project['commands'][s]+(task.get('args') or [] if i==0 else []) for i,s in enumerate(steps)]
+    host=project.get('host_commands') or {}
+    commands=[[] if s in (VISION,MEASURE) or s in host else project['commands'][s]+(task.get('args') or [] if i==0 else []) for i,s in enumerate(steps)]
     review(task,folder,save,remaining,'docker',dict(image=project['image'],commands=commands,network=network_mode(project) or False,
            script=steps,files=sorted(task.get('files') or {}),code_mounts=project.get('code_mounts',{}),
            live_mounts={a:m['path']+(' (writable for '+', '.join(m['writable_for'])+')' if m.get('writable_for') else ' (read-only)')
@@ -218,6 +221,21 @@ def execute(task,folder,save):
             validation.append(dict(check=i+1,step=name,exit=out['exit']))
             results[name]=json.loads((folder/out['result']).read_text('utf8'))
             step_images=[]
+            if out['exit']:
+                break
+            continue
+        if name in host:
+            # An owner-approved host step (LoRA training): no sandbox, its own GPU lock and limits.
+            try:
+                out=host_train.run(task,folder,project,name,root,remaining,progress=reporter(task,i,len(steps),name))
+            except InterruptedError:
+                raise  # a cancel request: the task is cancelled, not failed
+            except (ValueError,RuntimeError,TimeoutError,OSError) as error:
+                out=dict(exit=1,output=f'{name}: {error}',images=[])
+            validation.append(dict(check=i+1,step=name,exit=out['exit']))
+            step_images=[]
+            if out.get('result'):
+                results[name]=json.loads((folder/out['result']).read_text('utf8'))
             if out['exit']:
                 break
             continue
