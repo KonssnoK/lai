@@ -25,7 +25,7 @@ class HostTrainTests(TestCase):
         trainer=self.d/'train.py'
         trainer.write_text('import sys,pathlib\na=sys.argv\nout=pathlib.Path(a[a.index("--output_dir")+1])\n'
                            'name=a[a.index("--output_name")+1]\n(out/(name+"-000002.safetensors")).write_bytes(b"e")\n'
-                           '(out/(name+".safetensors")).write_bytes(b"f")\nprint("steps: 100% done", " ".join(a[1:]))\n')
+                           '(out/(name+".safetensors")).write_bytes(b"f")\nprint("steps: 100% done \u2713\u2588", " ".join(a[1:]))\n',encoding='utf8')
         self.lock=self.d/'gpu.lock'
         self.spec={'kind':'sdxl_lora','python':sys.executable,'script':str(trainer),'data_root':'data',
                    'checkpoints':str(self.d/'ckpt'),'output_dir':str(self.d/'loras'),'gpu_lock':str(self.lock),'timeout':60,'launch':False}

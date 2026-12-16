@@ -159,7 +159,7 @@ Queue it like any script job, `run_script(project, "train_lora", args=["jobs/her
  "pretrained_model": "waiIllustriousSDXL_v170.safetensors", "args": {"network_dim": 16, "network_alpha": 8, "cache_latents": true}}
 ```
 
-- **Arguments:** only allowlisted sd-scripts flags with plain values are passed.
+- **Arguments:** `args` is an object mapping sd-scripts flags, written without `--`, to plain values. Only allowlisted flags are passed. LAI adds `--network_module networks.lora` itself, so `args` cannot set it.
 - **Dataset:** it must be an existing folder under `data_root` in the repository.
 - **Checkpoint:** it must be a file in `checkpoints`.
 - **Output:** it goes only to `output_dir`. The job is refused if a LoRA of that name already exists there; nothing is overwritten.

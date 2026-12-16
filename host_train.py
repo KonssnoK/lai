@@ -79,12 +79,13 @@ def build(project,spec,config):
         raise ValueError(f'pretrained_model must be a .safetensors file name in {Path(spec["checkpoints"]).name}')
     args=config.get('args') or {}
     if not isinstance(args,dict):
-        raise ValueError('args must map sd-scripts flags to values')
+        raise ValueError('args must be an object mapping sd-scripts flags (without --) to values, e.g. {"network_dim": 16}')
     line=[]
     for flag,value in args.items():
         kind=FLAGS.get(flag)
         if not kind:
-            raise ValueError(f'--{flag} is not allowed. Allowed: '+', '.join(sorted(FLAGS)))
+            hint=' (LAI adds --network_module networks.lora itself)' if flag=='network_module' else ''
+            raise ValueError(f'--{flag} is not allowed{hint}. Allowed: '+', '.join(sorted(FLAGS)))
         if kind=='bool':
             if value is not True and value is not False:
                 raise ValueError(f'--{flag} takes true or false')
@@ -139,6 +140,7 @@ def run(task,folder,project,command,root,cancel,progress=None):
         with log_path.open('wb') as log:
             env={k:v for k,v in os.environ.items() if k.upper() in ('SYSTEMROOT','TEMP','TMP','PATH','WINDIR','USERPROFILE',
                                                                      'LOCALAPPDATA','APPDATA','HOMEDRIVE','HOMEPATH')}
+            env.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8')  # sd-scripts prints non-ASCII; a cp1252 log pipe crashes it
             proc=sp.Popen(line,cwd=Path(spec['script']).parent,stdout=log,stderr=sp.STDOUT,stdin=sp.DEVNULL,env=env)
             try:
                 while (code:=proc.poll()) is None:
