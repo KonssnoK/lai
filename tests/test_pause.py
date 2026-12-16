@@ -143,3 +143,21 @@ class CommandTests(TestCase):
             with self.assertRaises(SystemExit) as stop:
                 lai.main(['lai.py','bogus'])
         self.assertEqual(stop.exception.code,2)
+
+
+class SleepTests(TestCase):
+    def test_a_timeout_after_the_computer_slept_is_retried_once(self):
+        calls=[]
+        clock=[1000.0]
+        def request(*args,**kwargs):
+            calls.append(1)
+            if len(calls)==1:
+                clock[0]+=9*3600  # the machine slept through the request
+                raise TimeoutError()
+            return 'ok',{},{}
+        with patch.object(engine,'request_model',request),patch.object(engine.time,'time',lambda: clock[0]):
+            self.assertEqual(engine.infer([],10,3600)[0],'ok')
+        self.assertEqual(len(calls),2)
+        with patch.object(engine,'request_model',side_effect=TimeoutError()):
+            with self.assertRaises(TimeoutError):
+                engine.infer([],10,3600)  # an ordinary timeout still fails

@@ -383,15 +383,22 @@ def stream_reply(request,timeout,progress,preview=None):
                 usage=usage,timings=timing)
 
 
+SLEEP_GRACE=300  # seconds a timeout may fire late before LAI assumes the computer slept
+
+
 def infer(messages, limit, timeout, reasoning_effort='off', progress=None, *, plain=False,preview=None):
     """Ask the loaded model. While the owner pauses LAI this waits; a request the pause interrupted is sent again."""
     import pause
     pause.hold()
     before=pause.total()
+    started=time.time()
     try:
         return request_model(messages,limit,timeout,reasoning_effort,progress,plain=plain,preview=preview)
     except (httpx.HTTPError,TimeoutError):
-        if pause.total()==before and not pause.paused():
+        # A timeout that fires far past its limit means the clock jumped: the computer slept. Like a pause, that is
+        # no fault of the request, so it is sent again once instead of failing the task.
+        slept=time.time()-started>timeout+SLEEP_GRACE
+        if pause.total()==before and not pause.paused() and not slept:
             raise
     pause.hold()
     return request_model(messages,limit,timeout,reasoning_effort,progress,plain=plain,preview=preview)
