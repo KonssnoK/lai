@@ -26,7 +26,7 @@ class WorkerVersionTests(TestCase):
         self.assertTrue(version.status(dict(loaded=None,code=dict(now,fingerprint='0'*12)))['restart_needed']['worker'])
         self.assertFalse(version.status(dict(loaded=None,stopped=True,code=now))['worker_running'])
         self.assertIn('restart_needed',lai.options()['code'])
-        with patch.object(version,'RUNNING',dict(now,fingerprint='0'*12)):
+        with patch.object(version,'RUNNING',dict(now,fingerprint='0'*12)),patch.object(version,'MODULES',None):
             self.assertTrue(version.status(None)['restart_needed']['mcp_server'])
 
     def test_result_warns_about_stale_code(self):
@@ -34,7 +34,7 @@ class WorkerVersionTests(TestCase):
         self.assertNotIn('code_warning',lai.result(uid))
         lai.write(self.state/'engine.json',dict(loaded=None,heartbeat=time.time()))
         self.assertIn('restart_worker',lai.result(uid)['code_warning'])
-        with patch.object(version,'RUNNING',dict(version.RUNNING,fingerprint='0'*12)):
+        with patch.object(version,'RUNNING',dict(version.RUNNING,fingerprint='0'*12)),patch.object(version,'MODULES',None):
             self.assertIn('Reconnect',lai.result(uid)['code_warning'])
 
     def test_restart_tool(self):
@@ -262,6 +262,13 @@ class ClientVersionTests(TestCase):
         self.assertNotIn(999999,rows)
         self.assertFalse((self.state/'999999.client').exists())
         self.assertIn('clients',lai.metrics())
+
+    def test_only_loaded_files_count(self):
+        code=dict(version.running(),fingerprint='0'*12)
+        self.assertFalse(version.behind(code))  # an unrelated change elsewhere in the checkout does not matter
+        self.assertTrue(version.behind(dict(code,modules={'lai.py':'0'*12})))
+        self.assertEqual(version.changed(dict(code,modules={'lai.py':'0'*12})),['lai.py'])
+        self.assertTrue(version.behind(None))
 
 
 class MemoryWaitTests(TestCase):

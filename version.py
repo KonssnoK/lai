@@ -1,6 +1,9 @@
 """Identify the code a process runs, so clients can tell when a worker or MCP server is older than the checkout."""
 import hashlib
 import subprocess as sp
+import sys
+
+from pathlib import Path
 
 from engine import ROOT
 
@@ -39,16 +42,53 @@ def current():
 
 # What this process loaded at startup.
 RUNNING=current()
+MODULES=None  # file name -> hash of each runtime file this process loaded, taken once by running()
+
+
+def _hash(path):
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    except OSError:
+        return None
+
+
+def running():
+    """RUNNING plus the hashes of the checkout modules this process imported (and config.json). Call it once the
+    process has finished importing: a process is behind only when one of those files changed, not on any commit."""
+    global MODULES
+    if MODULES is None:
+        names={Path(m.__file__).name for m in list(sys.modules.values())
+               if getattr(m,'__file__',None) and Path(m.__file__).parent==ROOT and m.__file__.endswith('.py')}
+        MODULES={name:_hash(ROOT/name) for name in sorted(names|{'config.json'})}
+    return dict(RUNNING,modules=MODULES)
+
+
+def behind(code):
+    """Whether a process with this code record runs older code than the checkout. Records with module hashes compare
+    only the files that process loaded; older records compare the whole fingerprint."""
+    if not code:
+        return True
+    if code.get('modules'):
+        return any(_hash(ROOT/name)!=digest for name,digest in code['modules'].items())
+    return code.get('fingerprint')!=fingerprint()
+
+
+def changed(code):
+    """Names of the loaded files that changed since the process started (empty for older records)."""
+    return [name for name,digest in (code or {}).get('modules',{}).items() if _hash(ROOT/name)!=digest]
+
+
+def own():
+    return dict(RUNNING,modules=MODULES) if MODULES else RUNNING
 
 
 def warnings(worker):
     """Short notices for tool results, without the git call status() makes."""
-    now=fingerprint()
     notes=[]
-    if RUNNING['fingerprint']!=now:
+    if behind(own()):
         notes.append('This LAI MCP server runs older code than the checkout. Reconnect or restart the MCP client.')
     running=bool(worker) and not worker.get('stale') and not worker.get('stopped')
-    if running and (worker.get('code') or {}).get('fingerprint')!=now:
+    if running and behind(worker.get('code')):
         notes.append('The LAI worker runs older code than the checkout. Call restart_worker.')
     return notes
 
@@ -58,11 +98,12 @@ def status(worker):
     checkout=current()
     running=bool(worker) and not worker.get('stale') and not worker.get('stopped')
     code=worker.get('code') if running else None
-    return dict(checkout=checkout,mcp_server=RUNNING,worker=code,worker_running=running,
+    brief=lambda c:{k:v for k,v in c.items() if k!='modules'} if c else c
+    return dict(checkout=checkout,mcp_server=RUNNING,worker=brief(code),worker_running=running,
                 restart_needed=dict(
                     # Workers from before version stamping report no code and are always older than the checkout.
-                    worker=running and (not code or code['fingerprint']!=checkout['fingerprint']),
-                    mcp_server=RUNNING['fingerprint']!=checkout['fingerprint']),
+                    worker=running and behind(code),
+                    mcp_server=behind(own())),
                 guidance='Call restart_worker to reload the worker. Restart or reconnect the MCP client to reload its server.')
 
 
@@ -81,7 +122,7 @@ def stamp(path,kind):
                 break
     except psutil.Error:
         pass
-    path.write_text(json.dumps(dict(pid=os.getpid(),kind=kind,started=time.time(),client=client,**RUNNING)),encoding='utf8')
+    path.write_text(json.dumps(dict(pid=os.getpid(),kind=kind,started=time.time(),client=client,**running())),encoding='utf8')
 
 
 def clients(state):
@@ -89,7 +130,6 @@ def clients(state):
     the checkout. Markers of processes that are gone are removed."""
     import json
     import psutil
-    now=fingerprint()
     out=[]
     for marker in sorted(state.glob('*.client')):
         if not marker.stem.isdigit():
@@ -109,11 +149,11 @@ def clients(state):
             marker.unlink(missing_ok=True)  # the process ended without removing it, or the pid was reused
             continue
         if data.get('fingerprint'):
-            current=data['fingerprint']==now
+            current=not behind(data)
         else:
             # A marker from before stamping holds no version: the process is current if it started after the newest
             # runtime file changed.
             current=created>max(f.stat().st_mtime for f in files() if f.is_file())
         out.append(dict(pid=pid,kind=data.get('kind','unknown'),started=data.get('started') or created,client=data.get('client'),
-                        commit=data.get('commit'),current=current))
+                        commit=data.get('commit'),current=current,changed=changed(data)))
     return out

@@ -162,7 +162,7 @@ def worker(exit_when_idle=False,wait=0):
                             # Only script jobs remain. They need no model, so hand over now instead of holding the
                             # queue for hours: stop the model, free the lock and port, then wait for them here.
                             engine.stop()
-                            write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time(),stopped=True,code=version.RUNNING,
+                            write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time(),stopped=True,code=version.running(),
                                                               handed_off_scripts=len(scripts)))
                             handed_off=True
                             held.close()
@@ -196,7 +196,7 @@ def worker(exit_when_idle=False,wait=0):
                                 mode=='creative' or training_busy() or queue or (mode=='auto' and queue is not None))):
                             engine.stop()
                     write(store.S/'engine.json',dict(loaded=engine.key,heartbeat=time.time(),direct=True,provider_port=provider,
-                                              settings=tuning(),code=version.RUNNING,pid=os.getpid(),draining=draining,
+                                              settings=tuning(),code=version.running(),pid=os.getpid(),draining=draining,
                                               owner_mode=owner,suspended=engine.suspended,
                                               reserved_context=sum(busy.values()),pool=CFG['context_pool']))
                     revision=signal.stat().st_mtime_ns
@@ -329,5 +329,5 @@ def worker(exit_when_idle=False,wait=0):
         finally:
             engine.stop()
             if not handed_off:  # after a handover, engine.json belongs to the next worker
-                write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time(),stopped=True,code=version.RUNNING))
+                write(store.S/'engine.json',dict(loaded=None,heartbeat=time.time(),stopped=True,code=version.running()))
 
