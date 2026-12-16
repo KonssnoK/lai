@@ -117,7 +117,10 @@ def continuation_note(task):
         lines.append('A job failed. The files of the earlier step are already in place in this task: do not copy or '
                      'rewrite them. 1) Read the error above and name its cause. 2) Read only the lines it points to, '
                      'with lines="a-b". 3) Fix only that, with replace(path, edits=[...]). 4) queue_script the same job '
-                     'again with the same name, args, files, then and settings. 5) Finish, saying what you fixed.')
+                     'again with the same name, args, files, then and settings. 5) Finish, saying what you fixed. '
+                     'An assert or threshold that failed is a correctness gate: never lower, loosen or delete it, or '
+                     'change its expected values, to make the job pass. Fix what it caught, or finish and report the '
+                     'failing values and the evidence you read.')
     else:
         lines.append('The jobs passed. Continue from the step after queueing (judge results, sheets, report). Do not '
                      'redo finished steps, and do not copy or rewrite the files again.')
@@ -129,6 +132,15 @@ class LoopError(RuntimeError):
 
 
 PORT_LINE=re.compile(r'[A-Za-z]:\\|[A-Za-z]:/|/live/|sys\.path|mkdir|environ|getenv|Path\(')
+ASSERT_LINE=re.compile(r'^\s*(assert\b|raise AssertionError\b)')
+
+
+def removed_asserts(before,after):
+    """Assert lines of before that after no longer has verbatim: a fix must not loosen or drop its own gates."""
+    kept={line.strip() for line in after.splitlines()}
+    return [line.strip() for line in before.splitlines() if ASSERT_LINE.match(line) and line.strip() not in kept]
+
+
 FIX_READS=4  # reads a follow-up of a failed job may make before it edits or requeues
 ART_READS=3  # reads an art round may make before its first write: copy first, then read the copies
 LINE_CHARS=12000  # most text one read by lines returns
@@ -853,6 +865,12 @@ class Session:
             value=current
             if SECRET.search(value):
                 raise RuntimeError('Sensitive edit')
+        if self.fixing and (root/name).is_file():
+            gone=removed_asserts((root/name).read_text('utf8',errors='replace'),value)
+            if gone:
+                return ('Not written: a follow-up of a failed job may not change or remove an assert, because asserts '
+                        'are correctness gates: '+' | '.join(gone)[:400]+'. Fix the cause the assert caught. If you '
+                        'cannot find it, finish and report the failing values and what you read.')
         if self.live:
             if self.policy.get('edit','ask') not in ('ask','allow'):
                 raise RuntimeError('Blocked by project policy: edit')
