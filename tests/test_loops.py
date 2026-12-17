@@ -250,6 +250,33 @@ class AgentScriptTests(TestCase):
         follow=lai.read(lai.folder(task['follow_up'])/'task.json')
         self.assertEqual(follow['model'],task['model'])  # not the vision model named by mistake
 
+    def test_a_goal_that_says_queue_script_cannot_finish_without_queueing(self):
+        uid=lai.submit('demo','Fix add in calc.py, then queue_script render.')
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='write',path='calc.py',text=FIX),
+                      dict(action='finish',summary='9 outputs: a.png, b.png'),
+                      dict(action='queue_script',name='render',files=['calc.py']),
+                      dict(action='finish',summary='queued'),dict(action='finish',summary='queued')])
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append(messages[-1]['content'])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('Not finished: the goal asks you to queue_script',prompts[2])
+        self.assertEqual(task['status'],'passed')
+        self.assertEqual(len(task['queued_scripts']),1)
+
+    def test_finishing_again_and_again_without_the_queue_escalates(self):
+        uid=lai.submit('demo','Fix add in calc.py, then queue_script render.')
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='write',path='calc.py',text=FIX)]+[dict(action='finish',summary='done')]*4)
+        def infer(messages,*a,**k):
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            with self.assertRaisesRegex(RuntimeError,'without queueing'):
+                agent.execute(task,lai.folder(uid),lai.save)
+
     def test_queue_script_refuses_python_that_does_not_parse(self):
         uid=lai.submit('demo','Fix add in calc.py, then render it.')
         task=lai.read(lai.folder(uid)/'task.json')
