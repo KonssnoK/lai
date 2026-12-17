@@ -6,7 +6,7 @@ import toolbox
 import workspace
 import memory
 from permissions import review
-from common import SECRET, BLOCK, account, clean, git, matches, safe, task_clock  # noqa: F401 (re-exported)
+from common import SECRET, BLOCK, account, clean, git, matches, regular, safe, task_clock  # noqa: F401 (re-exported)
 from sandbox import check, network_mode
 import itertools
 import subprocess as sp
@@ -54,9 +54,11 @@ DONE=object()    # The task passed
 MAX_REPLY=8192     # Tokens one reply may generate, so a whole file fits in one write
 PRELOAD=12000      # Characters of goal-named files put into the first prompt, in total
 PRELOAD_FILE=8000  # and per file
+PRELOAD_CODE=3000  # per goal-named code-mount tool: enough for its docstring and usage
 REPEAT_READS=3  # the second read of a chunk already gets "Already read" and a push to act (serve)
 QUEUE_GOAL=re.compile(r'\bqueue_script\b')
 NOT_STEPS={'finish','done','end','stop','none',''}  # then values that mean "nothing more", dropped
+CODE_HITS=60  # search lines shown at most; code mounts can hold many files
 QUEUE_REMINDERS=2  # finishes refused for a missing queue_script before the task escalates
 AGENT_SCRIPTS=4     # Script jobs one agent task may queue (project "agent_scripts" lists which commands)
 CONTINUATIONS=4     # Follow-up tasks one goal may chain while waiting on the jobs it queued
@@ -287,6 +289,7 @@ class Session:
         self.queued=list(task.get('queued_scripts') or [])
         self.unqueued_finishes=0
         self.live_names=task.get('live_names') or {}
+        self._code=None
         if self.live_names:
             messages[1]['content']+=('\nRead-only from the live working tree (not in this worktree): '+
                                      ', '.join(f'{n} = {p}' for n,p in sorted(self.live_names.items())))
@@ -320,6 +323,22 @@ class Session:
             left-=len(part)
             more=f'\n[read {where} with offset={len(part)} for the rest]' if len(part)<len(text) else ''
             messages[1]['content']+=f'\n\nContents of {name} (live, read-only):\n{part}{more}'
+        # A code-mount tool the goal names by file name: its head (docstring, usage) and where it is, so the task
+        # starts from the tool instead of searching the project for it.
+        brief=task['goal']+' '+task.get('shared','')
+        for path,file in sorted(self.code_files().items()):
+            if left<=0:
+                break
+            if not re.search(r'(?<![\w/.-])'+re.escape(path.rsplit('/',1)[-1])+r'(?![\w.-])',brief):
+                continue
+            try:
+                text=file.read_text('utf8',errors='replace')
+            except OSError:
+                continue
+            part=text[:min(left,PRELOAD_CODE)]
+            left-=len(part)
+            more=f'\n[read {path} with offset={len(part)} for the rest]' if len(part)<len(text) else ''
+            messages[1]['content']+=f'\n\nStart of {path} (read-only code mount, on PYTHONPATH in commands):\n{part}{more}'
         if task.get('start_from'):
             messages[1]['content']+=(f'\nThis task starts from the files of task {task["start_from"][:8]}, already in '
                                      'place here: '+', '.join(sorted(self.inherited))+'. Copy or edit them; they are '
@@ -371,7 +390,8 @@ class Session:
         if live:
             tools+=(', read(path) and view(path) also accept live read-only files granted to this task: '+', '.join(live))
         if project.get('code_mounts'):
-            tools+=' Read-only Python imports on PYTHONPATH: '+str({n:s['files'] for n,s in project['code_mounts'].items()})
+            tools+=(' Read-only Python imports on PYTHONPATH: '+str({'/code/'+n:s['files'] for n,s in project['code_mounts'].items()})+
+                    '. read(path) and search(text) cover these files too, e.g. read("/code/<name>/tool.py"); list(path="/code") lists them')
         if self.spec['workflows']:
             tools += ', comfy_queue'
         if project.get('agent_scripts') and not self.chat and self.mode!='read_only':
@@ -510,7 +530,7 @@ class Session:
             room=task.get('context',CFG['context'])-self.prompt
             if room < 128:
                 raise RuntimeError(f"Context window full: the prompt needs about {round(self.prompt)} of {task.get('context',CFG['context'])} "
-                                   'tokens. Raise context, attach less or read smaller slices.')
+                                   'tokens. Raise context (retry raises it to fit), attach less or read smaller slices.')
             # Only the part of the prompt added since the last step is new work.
             fresh=max(0,self.prompt-self.sent)
             if left-fresh < 128:
@@ -587,7 +607,24 @@ class Session:
             return 'Invalid action. Use one JSON object with action and arguments.'
 
     def list_files(self,kind,action,name,value):
+        if isinstance(name,str) and name.startswith('/code'):
+            return '\n'.join(n for n in sorted(self.code_files()) if n.startswith(name)) or f'No code-mount files under {name}.'
         return '\n'.join(sorted(self.files|set(self.attached)|set(self.images)))
+
+    def code_files(self):
+        """The project's read-only code-mount files by their /code/<alias>/ path, as the sandbox mounts them."""
+        if self._code is None:
+            self._code={}
+            for alias,spec in self.project.get('code_mounts',{}).items():
+                src=project_root(spec)
+                if not re.fullmatch(r'[a-zA-Z0-9_-]+',alias) or not src.is_dir():
+                    continue
+                for file in src.rglob('*'):
+                    rel=file.relative_to(src).as_posix()
+                    if (file.is_file() and matches(rel,spec['files']) and not matches(rel,spec.get('exclude',[]))
+                            and regular(src,rel)):
+                        self._code[f'/code/{alias}/{rel}']=file
+        return self._code
 
     def recall(self,kind,action,name,value):
         if not isinstance(value,str):
@@ -643,15 +680,33 @@ class Session:
     def search(self,kind,action,name,value):
         if not value:
             return DENIED
-        hits='\n'.join(f'{n}:{i}: {line}' for n in sorted(self.files)
-                        for i,line in enumerate((self.root/n).read_text('utf8').splitlines(),1) if value in line)
-        return hits or f'No matches for {value!r} in the task\'s {len(self.files)} files.'
+        hits=[f'{n}:{i}: {line}' for n in sorted(self.files)
+              for i,line in enumerate((self.root/n).read_text('utf8').splitlines(),1) if value in line]
+        code=self.code_files()
+        named=[n for n in sorted(code) if value in n.rsplit('/',1)[-1]]
+        if named:
+            hits[:0]=[f'{n}: file (read-only code mount; read it with read("{n}"))' for n in named]
+        for n in sorted(code):
+            if len(hits)>=CODE_HITS:
+                break
+            if code[n].suffix.lower() in ('.py','.json','.md','.txt','.toml','.yaml','.yml'):
+                hits.extend(f'{n}:{i}: {line}' for i,line in enumerate(code[n].read_text('utf8',errors='replace').splitlines(),1)
+                            if value in line)
+        if hits:
+            return '\n'.join(hits[:CODE_HITS])+(f'\n(first {CODE_HITS} matches)' if len(hits)>CODE_HITS else '')
+        where=f' or the {len(code)} code-mount files' if code else ''
+        return f'No matches for {value!r} in the task\'s {len(self.files)} files{where}.'
 
     def read(self,kind,action,name,value):
         if isinstance(name,str) and name not in self.files and name in self.live_names:
             name=self.live_names[name]
         if isinstance(name,str) and name.startswith('/live/'):
             return self.live_file(kind,action,name)
+        if isinstance(name,str) and name.startswith('/code/'):
+            path=self.code_files().get(name)
+            if path is None:
+                return f'{name} is not a code-mount file. Use list(path="/code") to see them.'
+            return self.serve(path.read_text('utf8',errors='replace'),action,name)
         if name.startswith('@') or name in self.images:
             return self.attach(kind,action,name,value)
         if name not in self.files:

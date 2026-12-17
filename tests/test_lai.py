@@ -177,6 +177,20 @@ class Tests(TestCase):
             repeat=lai.result(lai.retry(uid,'q38'))
             self.assertEqual((repeat['model'],repeat['context']),('q38',8192))
 
+    def test_retry_raises_context_after_context_full(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)),patch.dict(lai.CFG,max_context=65536,context_pool=65536):
+            uid=lai.submit('demo','fix',context=16384)
+            task=lai.read(lai.folder(uid)/'task.json')
+            task.update(status='escalated',escalation='RuntimeError Context window full: the prompt needs about 19970 of 16384 '
+                        'tokens. Raise context, attach less or read smaller slices.')
+            lai.save(task)
+            self.assertEqual(lai.result(lai.retry(uid))['context'],32768)
+            self.assertEqual(lai.result(lai.retry(uid,context=24576))['context'],24576)
+            task['escalation']=task['escalation'].replace('19970','70000')
+            lai.save(task)
+            with self.assertRaisesRegex(ValueError,'maximum is 65536'):
+                lai.retry(uid)
+
     def test_gate(self):
         with tempfile.TemporaryDirectory() as d,patch.object(store,'S',Path(d)),patch.dict(lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),permissions=dict(edit='allow',docker='allow')):
             lai.demo()

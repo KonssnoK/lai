@@ -82,3 +82,44 @@ class WritableLiveMountTests(TestCase):
             self.assertEqual(sandbox.live_binds(project,'artcheck'),['--mount',f'type=bind,src={src},dst=/live/game,readonly'])
             with self.assertRaises(ValueError):
                 sandbox.live_binds({'live_mounts':{'game':{'path':game,'writable_for':'smoke'}}})
+
+
+class AgentCodeMountTests(TestCase):
+    def test_agent_reads_searches_and_lists_code_mount_files(self):
+        import json
+        import agent
+        import lai
+        import store
+        with tempfile.TemporaryDirectory() as d:
+            tools=Path(d)/'tools'
+            tools.mkdir()
+            (tools/'lora_test_sheet.py').write_text('"""Usage: --lora PATH --seeds 1,2"""\n')
+            (tools/'secret_helper.py').write_text('TOKEN_PLACE=1\n')
+            mounts={'rules':{'path':str(tools),'files':['*.py'],'exclude':['secret_helper.py']}}
+            with patch.object(store,'S',Path(d)),patch.dict(lai.CFG['projects']['demo'],path=str(Path(d)/'demo'),
+                                                                    code_mounts=mounts,permissions=dict(edit='allow',docker='allow')):
+                lai.demo()
+                uid=lai.submit('demo','Run lora_test_sheet.py')
+                task=lai.read(lai.folder(uid)/'task.json')
+                replies=iter([dict(action='search',text='lora_test_sheet'),dict(action='read',path='/code/rules/lora_test_sheet.py'),
+                              dict(action='list',path='/code'),dict(action='read',path='/code/rules/secret_helper.py'),
+                              dict(action='finish',summary='read it')])
+                prompts=[]
+                def infer(messages,*_):
+                    prompts.append(messages[1]['content'])
+                    return json.dumps(next(replies)),dict(total_tokens=5),{}
+                with patch.object(agent,'infer',side_effect=infer),patch.object(
+                        agent,'check',return_value=[dict(exit=0,output='ok')]):
+                    try:
+                        agent.execute(task,lai.folder(uid),lai.save)
+                    except (RuntimeError,StopIteration):
+                        pass  # a finish with no change is refused; only the four replies above matter
+                results=[r['result'] for r in map(json.loads,(lai.folder(uid)/'trace.jsonl').read_text('utf8').splitlines())
+                         if 'result' in r]
+        self.assertIn('Start of /code/rules/lora_test_sheet.py',prompts[0])
+        self.assertIn('Usage: --lora PATH',prompts[0])
+        self.assertNotIn('secret_helper',prompts[0].split('Start of')[-1])
+        self.assertIn('/code/rules/lora_test_sheet.py: file',results[0])
+        self.assertIn('Usage: --lora PATH',results[1])
+        self.assertEqual(results[2],'/code/rules/lora_test_sheet.py')
+        self.assertIn('is not a code-mount file',results[3])

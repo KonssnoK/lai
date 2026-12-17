@@ -677,10 +677,32 @@ def request_cancel(task_id,by):
     return 'already finished'
 
 
+CONTEXT_FULL=re.compile(r'Context window full: the prompt needs about (\d+) of (\d+) tokens')
+
+
+def retry_context(t,context=None):
+    """The context for a retry: the one asked for, else room for the prompt a context-full failure needed, else the
+    task's own."""
+    if context is not None:
+        return context
+    full=CONTEXT_FULL.search(str(t.get('escalation') or ''))
+    if not full:
+        return t.get('context')
+    needed=int(full[1])
+    maximum=min(CFG.get('context_pool',CFG['context']*CFG['slots']),CFG.get('max_context',CFG['context']))
+    # Half again as much, so the steps after the one that overflowed fit too, in 4096-token steps.
+    raised=min(maximum,-(-(needed*3//2)//4096)*4096)
+    if raised<=needed:
+        raise ValueError(f'The task needed about {needed} tokens of context; the maximum is {maximum}. '
+                         'Resubmit with a shorter goal or fewer attached files.')
+    return max(raised,t.get('context') or 0)
+
+
 @mcp.tool()
-def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
-    """Retry a failed task in a fresh worktree, optionally with a different local model. If the task left a partial
-    patch, the retry starts from it on the same base commit."""
+def retry(task_id:str,model:str='',reasoning_effort:str|None=None,context:int|None=None) -> str:
+    """Retry a failed task in a fresh worktree, optionally with a different local model or context. If the task left a
+    partial patch, the retry starts from it on the same base commit. After a context-full failure the retry raises the
+    context to fit, unless context is given."""
     t = read(folder(task_id)/'task.json')
     if not t:
         raise ValueError('Unknown task')
@@ -689,17 +711,18 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None) -> str:
     if t['status'] not in ('rejected','escalated','cancelled'):
         raise ValueError('Not retryable')
     effort=t.get('reasoning_effort','off') if reasoning_effort is None else reasoning_effort
+    size=retry_context(t,context)
     # Retry asks for the model the client chose, not a fallback the scheduler picked.
     original=t.get('model_fallback',{}).get('requested',t['model'])
     if t.get('compare'):
         return compare(t['project'],t['goal'],t['compare'],model or original,t.get('vision_check'),effort,t.get('priority',0))
     if t.get('direct'):
-        return prompt(t['goal'],model or original,t['context'],effort,t.get('parent_id'),t.get('tools'),
+        return prompt(t['goal'],model or original,size,effort,t.get('parent_id'),t.get('tools'),
                       t['project'] if t.get('mode') else None,t.get('mode'),mcp_chat=t.get('mcp_chat',False))
     # A job that wrote files before failing continues from them on the same base commit.
     resume=task_id if t.get('partial') and (folder(task_id)/'partial.patch').is_file() and t.get('mode','worktree')=='worktree' else None
     return queue_job(t['project'],t['goal'],t.get('role_hint',t['role']),model or original,t.get('expected_summary'),
-                     t.get('context'),t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
+                     size,t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
                      t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'),t.get('vision_check'),resume,
                      access=(t.get('access') or {}).get('requested'))
 
