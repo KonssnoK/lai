@@ -277,7 +277,9 @@ def execute(task,folder,save):
         task['artifacts'].append(str(dest))
     if out['exit']:
         step=validation[-1]['step']
-        task.update(status='escalated',escalation=f"Script {step} exited {out['exit']}",issues=[out['output'][-400:]])
+        why=(f"Script {step} timed out after {out['timed_out']} s and was stopped; {len(images)} images it finished are kept"
+             if out.get('timed_out') else f"Script {step} exited {out['exit']}")
+        task.update(status='escalated',escalation=why,issues=[out['output'][-400:]])
     else:
         task.update(status='passed',confidence='script exit 0')
 

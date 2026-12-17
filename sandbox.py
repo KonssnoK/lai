@@ -90,6 +90,19 @@ SIGNALS={137:'SIGKILL: most often the container ran out of memory',139:'SIGSEGV:
          143:'SIGTERM: the process was asked to stop',134:'SIGABRT: the process aborted'}
 
 
+STOP_GRACE=120  # seconds a timed-out script job gets to stop its command and export /output
+
+
+def stop_gracefully(container,proc):
+    """Ask the container's shell to stop its command and export /output. True once the container has exited."""
+    try:
+        sp.run(['docker','kill','--signal=TERM',container],capture_output=True,timeout=20)
+        proc.wait(timeout=STOP_GRACE)
+        return True
+    except (sp.TimeoutExpired,OSError):
+        return False
+
+
 def exit_reason(code,args):
     """Say what an exit code above 128 means (killed by signal code-128), with the container's memory limit."""
     memory=next((a.split('=',1)[1] for a in args if isinstance(a,str) and a.startswith('--memory=')),'?')
@@ -168,7 +181,11 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
             args[args.index(f'--memory={896+scratch}m')]=f"--memory={896+scratch+caps['output_mib']}m"
             args[2:2]=['--tmpfs',f"/output:size={caps['output_mib']+8}m,mode=1777"]
             # keep_failed (script jobs): export /output even when the command fails, so a check tool's report survives.
-            args[args.index('-c')+1]=('cp -R /source/. . && { echo "LAI disk: '+DISK_REPORT+'" >&2; "$@" >&2; code=$?; '
+            # Script jobs run the command in the background so a TERM from LAI (on timeout) stops only the command;
+            # the shell then still exports /output.
+            args[args.index('-c')+1]=('cp -R /source/. . && { echo "LAI disk: '+DISK_REPORT+'" >&2; '
+                                      '"$@" >&2 & pid=$!; trap \'kill -TERM $pid 2>/dev/null; stopped=1\' TERM; '
+                                      'wait $pid; code=$?; if [ -n "$stopped" ]; then wait $pid; code=124; fi; '
                                       'tar -C /output -cf - .; exit $code; }' if keep_failed
                                       else 'cp -R /source/. . && "$@" >&2 && tar -C /output -cf - .')
         networked=network_mode(project)
@@ -203,6 +220,7 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
                     if export:
                         collector=threading.Thread(target=collect)
                         collector.start()
+                    timed_out=False
                     try:
                         limit=min(project.get('command_timeout',90),remaining())
                         if cancel is None:
@@ -212,6 +230,11 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
                             while (code:=proc.poll()) is None:
                                 cancel()
                                 if time.monotonic()>until:
+                                    # A script job keeps what it finished: stop its command, let the container
+                                    # export /output, and report the timeout as a failed step.
+                                    if keep_failed and export and stop_gracefully(container,proc):
+                                        code,timed_out=proc.returncode,True
+                                        break
                                     raise sp.TimeoutExpired(args,limit)
                                 time.sleep(1)
                     except BaseException:
@@ -223,9 +246,15 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
                         collector.join()
                     # Keep the end of the output: that is where a traceback or the last progress line is.
                     text=clean(buf.decode(errors='replace'))[-2000:]
-                    if code and code>128:
+                    if timed_out:
+                        text+=(f'\nLAI: timed out after {round(limit)} s (this step\'s limit: script_timeout, or '
+                               'script_timeouts for this command); the command was stopped and the PNGs it had written '
+                               'to /output were kept.')
+                    elif code and code>128:
                         text+='\n'+exit_reason(code,args)
                     entry=dict(command=command,exit=code,output=text[-2400:])
+                    if timed_out:
+                        entry['timed_out']=round(limit)
                     if export and (not code or (keep_failed and archive.tell())):
                         if archive.tell()>ceiling:
                             raise RuntimeError('Output budget exceeded')

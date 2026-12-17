@@ -79,6 +79,43 @@ class ScriptJobTests(TestCase):
         self.assertTrue(Proc.killed)
 
 
+class TimeoutExportTests(TestCase):
+    def test_a_timed_out_script_step_keeps_its_finished_pngs(self):
+        import tarfile
+        import sandbox
+        from PIL import Image
+        png=io.BytesIO()
+        Image.new('RGB',(4,4)).save(png,'PNG')
+        blob=io.BytesIO()
+        with tarfile.open(fileobj=blob,mode='w:') as tar:
+            info=tarfile.TarInfo('./a.png')
+            info.size=len(png.getvalue())
+            tar.addfile(info,io.BytesIO(png.getvalue()))
+        class Proc:
+            returncode=None
+            def __init__(self,*a,**k):
+                self.stdout=io.BytesIO(blob.getvalue())
+                self.stderr=io.BytesIO(b'saved a.png\n')
+            def __enter__(self):
+                return self
+            def __exit__(self,*a):
+                pass
+            def poll(self):
+                return self.returncode
+        def stop(container,proc):
+            proc.returncode=124
+            return True
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sandbox.sp,'Popen',Proc), \
+                patch.object(sandbox,'stop_gracefully',stop),patch.object(sandbox.time,'sleep'):
+            folder=Path(tmp)/'job'
+            folder.mkdir()
+            project={'checks':[['python','x.py']],'image':'img','export_png':True,'command_timeout':0}
+            out=sandbox.check(folder,Path(tmp),[],project,lambda:0,cancel=lambda:None,keep_failed=True)[0]
+        self.assertEqual((out['exit'],out['timed_out']),(124,0))
+        self.assertEqual(len(out['images']),1)
+        self.assertIn('timed out after 0 s',out['output'])
+
+
 class ResultFileTests(TestCase):
     def test_result_json_is_exported_beside_pngs(self):
         import tarfile
