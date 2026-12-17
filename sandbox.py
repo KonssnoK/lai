@@ -86,6 +86,17 @@ def live_binds(project,command=None):
 PROGRESS=re.compile(rb'LAI_PROGRESS[ \t]+(\d{1,9})[ \t]*/[ \t]*(\d{1,9})[ \t]*([^\r\n]{0,160})')
 
 
+SIGNALS={137:'SIGKILL: most often the container ran out of memory',139:'SIGSEGV: the process crashed',
+         143:'SIGTERM: the process was asked to stop',134:'SIGABRT: the process aborted'}
+
+
+def exit_reason(code,args):
+    """Say what an exit code above 128 means (killed by signal code-128), with the container's memory limit."""
+    memory=next((a.split('=',1)[1] for a in args if isinstance(a,str) and a.startswith('--memory=')),'?')
+    return (f'LAI: exit {code} means the process was killed by signal {code-128} '
+            f'({SIGNALS.get(code,"see the signal number")}). Container memory limit: {memory}.')
+
+
 SCRIPT_SCRATCH_MIB=1024  # /tmp of a script job's container: the repo copy plus whatever the job writes inside it
 DISK_REPORT=('/tmp $(df -m /tmp | awk \'NR==2{print $4}\') MiB free of $(df -m /tmp | awk \'NR==2{print $2}\'), '
              '/output $(df -m /output | awk \'NR==2{print $4}\') MiB free')
@@ -210,7 +221,11 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
                     reader.join()
                     if export:
                         collector.join()
-                    entry=dict(command=command,exit=code,output=clean(buf.decode(errors='replace'))[:2000])
+                    # Keep the end of the output: that is where a traceback or the last progress line is.
+                    text=clean(buf.decode(errors='replace'))[-2000:]
+                    if code and code>128:
+                        text+='\n'+exit_reason(code,args)
+                    entry=dict(command=command,exit=code,output=text[-2400:])
                     if export and (not code or (keep_failed and archive.tell())):
                         if archive.tell()>ceiling:
                             raise RuntimeError('Output budget exceeded')

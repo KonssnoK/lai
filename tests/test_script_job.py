@@ -285,6 +285,28 @@ class ProgressTests(ChainTests):
         self.assertTrue(out[0]['output'].endswith('end'))
 
 
+class FailedOutputTests(TestCase):
+    def test_a_failed_command_keeps_the_end_of_its_output_and_names_the_signal(self):
+        import sandbox
+        class Proc:
+            def __init__(self,*a,**k):
+                self.stdout=io.BytesIO(b''.join(b'saved frame_%04d.png\n'%i for i in range(400))+b'Traceback: boom\n')
+                self.stderr=io.BytesIO(b'')
+            def __enter__(self):
+                return self
+            def __exit__(self,*a):
+                pass
+            def wait(self,timeout=None):
+                return 137
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sandbox.sp,'Popen',Proc):
+            folder=Path(tmp)/'job'
+            folder.mkdir()
+            out=sandbox.check(folder,Path(tmp),[],{'checks':[['python','x.py']],'image':'img'},lambda:60)
+        self.assertIn('Traceback: boom',out[0]['output'])
+        self.assertIn('signal 9',out[0]['output'])
+        self.assertIn('out of memory',out[0]['output'])
+
+
 class SkippedExportTests(TestCase):
     def test_stray_files_are_left_out_not_fatal(self):
         import tarfile
