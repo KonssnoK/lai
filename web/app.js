@@ -420,6 +420,14 @@ async function render(){
     behind.map(c=>(c.kind==='dashboard'&&c.pid===data.dashboard_pid?'this dashboard':c.kind)+' '+c.pid+(c.client?' under '+c.client.name+' '+c.client.pid:'')+
       ' on '+(c.commit||'an unstamped version')+(c.changed&&c.changed.length?' ('+c.changed.join(', ')+' changed)':'')+', '+fix(c)).join('; ')+'.':'';
   const msg=!e||e.stale?'Waiting for the worker heartbeat.':!e.settings?'Older worker detected. Restart existing LAI clients to activate context settings and workflows.':old;
+  const held=data.owner_pause?.mode==='pause';
+  if($('live').classList.contains('on')||$('live').classList.contains('paused')){
+    $('live').className='live '+(held?'paused':'on');
+    $('live').textContent=held?'Paused':data.owner_pause?.mode==='background'?'Live · background':'Live';
+  }
+  $('paused').hidden=!held;
+  if(held)$('pausedText').textContent='LAI is paused'+(data.owner_pause.paused_for!=null?' for '+sec(data.owner_pause.paused_for):'')+
+    (data.owner_pause.reason?' ('+data.owner_pause.reason+')':'')+'. Nothing new starts and the model server is suspended; queued tasks wait.';
   $('noticeText').textContent=msg;$('notice').hidden=!msg;
   $('restartDashboard').hidden=!(data.restartable&&msg===old&&behind.some(c=>c.kind==='dashboard'&&c.pid===data.dashboard_pid));
   $('restartDashboardSettings').disabled=!data.restartable;
@@ -486,9 +494,13 @@ async function perform(fn,target){
   if(target)target.disabled=true;
   try{await fn()}catch(error){toast(error.message)}finally{if(target)target.disabled=false}
 }
+$('resume').onclick=()=>perform(async()=>{
+  await request('pause',{mode:'normal'});data.owner_pause={mode:'normal'};$('ownerPause').value='normal';
+  toast('LAI resumed');await render();
+},$('resume'));
 $('ownerPause').onchange=()=>perform(async()=>{
   const mode=$('ownerPause').value;
-  await request('pause',{mode});data.owner_pause={mode};
+  await request('pause',{mode});data.owner_pause={mode};render().catch(()=>{});
   toast(mode==='pause'?'LAI paused: nothing new starts and the model server is suspended':mode==='background'?'LAI runs at Idle priority':'LAI resumed');
 },$('ownerPause'));
 $('profile').onchange=()=>perform(async()=>{

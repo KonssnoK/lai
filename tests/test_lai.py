@@ -14,6 +14,15 @@ from bench import paired
 
 
 class Tests(TestCase):
+    def setUp(self):
+        # infer() holds while LAI is paused: never read the machine's real pause.json. Tests that need their own state
+        # folder still patch store.S again inside.
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        override=patch.object(store,'S',Path(tmp.name))
+        override.start()
+        self.addCleanup(override.stop)
+
     def test_stream_counts_and_final_usage(self):
         events=[
             dict(choices=[dict(delta=dict(reasoning_content='private'))],

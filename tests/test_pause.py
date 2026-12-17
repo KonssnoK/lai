@@ -146,6 +146,14 @@ class CommandTests(TestCase):
 
 
 class SleepTests(TestCase):
+    def setUp(self):
+        # infer() holds while LAI is paused: use an empty state folder, not the machine's real pause.json.
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        override=patch.object(store,'S',Path(tmp.name))
+        override.start()
+        self.addCleanup(override.stop)
+
     def test_a_timeout_after_the_computer_slept_is_retried_once(self):
         calls=[]
         clock=[1000.0]
