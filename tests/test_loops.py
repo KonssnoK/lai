@@ -215,7 +215,9 @@ class RefusedWriteTests(EditVisibilityTests):
             with patch.object(agent,'infer',infer),self.assertRaisesRegex(RuntimeError,'Loop'):
                 agent.execute(task,lai.folder(uid),lai.save)
         self.assertIn('calc.py is not editable in this task. Editable paths match: lai_*.py',seen[1])
-        self.assertEqual(task['steps'],24)  # warned at 12, ended at 24: refused writes are not progress
+        # The same refused write twice gets the refusal quoted back; a third ends the task.
+        self.assertIn('refused again with: "Not written: calc.py is not editable',seen[2])
+        self.assertEqual(task['steps'],3)
 
 
 class AgentScriptTests(TestCase):
@@ -277,6 +279,23 @@ class AgentScriptTests(TestCase):
             with self.assertRaisesRegex(RuntimeError,'without queueing'):
                 agent.execute(task,lai.folder(uid),lai.save)
 
+    def test_then_finish_is_dropped_and_a_bad_step_is_named(self):
+        uid=lai.submit('demo','Fix add in calc.py, then queue_script render.')
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='write',path='calc.py',text=FIX),
+                      dict(action='queue_script',name='render',files=['calc.py'],then=['polish']),
+                      dict(action='queue_script',name='render',files=['calc.py'],then='finish'),
+                      dict(action='finish',summary='queued'),dict(action='finish',summary='queued')])
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append(messages[-1]['content'])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn("then holds 'polish', which is not a step",prompts[2])
+        job=lai.read(lai.folder(task['queued_scripts'][0])/'task.json')
+        self.assertFalse(job.get('then'))
+
     def test_queue_script_refuses_python_that_does_not_parse(self):
         uid=lai.submit('demo','Fix add in calc.py, then render it.')
         task=lai.read(lai.folder(uid)/'task.json')
@@ -310,7 +329,7 @@ class AgentScriptTests(TestCase):
         with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
             agent.execute(task,lai.folder(uid),lai.save)
         self.assertIn('queue_script',prompts[0][0]['content'])
-        self.assertIn('agent tasks may queue render',prompts[2][-1]['content'])
+        self.assertIn("name 'nope' is not a command agent tasks may queue. Allowed: render",prompts[2][-1]['content'])
         self.assertIn('secret.txt is not a file',prompts[3][-1]['content'])
         self.assertEqual(task['status'],'passed')
         job=lai.read(lai.folder(task['queued_scripts'][0])/'task.json')

@@ -56,6 +56,7 @@ PRELOAD=12000      # Characters of goal-named files put into the first prompt, i
 PRELOAD_FILE=8000  # and per file
 REPEAT_READS=3  # the second read of a chunk already gets "Already read" and a push to act (serve)
 QUEUE_GOAL=re.compile(r'\bqueue_script\b')
+NOT_STEPS={'finish','done','end','stop','none',''}  # then values that mean "nothing more", dropped
 QUEUE_REMINDERS=2  # finishes refused for a missing queue_script before the task escalates
 AGENT_SCRIPTS=4     # Script jobs one agent task may queue (project "agent_scripts" lists which commands)
 CONTINUATIONS=4     # Follow-up tasks one goal may chain while waiting on the jobs it queued
@@ -269,6 +270,7 @@ class Session:
                                                     for i in task['after'])
         self.idle=0
         self.last_failure=None
+        self.last_refusal=None
         self.repeat_failure=0
         self.nudged=False
         self.policy=project.get('permissions',{})
@@ -454,6 +456,11 @@ class Session:
             self.last_failure=outcome
             if self.repeat_failure>=REPEAT_FAILURES:
                 found=f"run {outcome[0]} failed the same way {self.repeat_failure} times"
+        # The same action refused the same way twice: the model is not reading the refusal. Quote it back.
+        refusal=(json.dumps(action,sort_keys=True),text) if text.startswith('Not ') else None
+        if refusal and refusal==self.last_refusal:
+            found=f'you sent the same {kind} action again and it was refused again with: "{text[:300]}". Change the field it names'
+        self.last_refusal=refusal
         if self.writable and self.idle>=IDLE_STEPS:
             found=found or f'{self.idle} steps passed without a write, run or check'
         if not found:
@@ -765,8 +772,20 @@ class Session:
         command,then=action.get('name'),action.get('then') or []
         if self.chat or self.mode=='read_only' or not allowed:
             return DENIED
-        if command not in allowed or not isinstance(then,list) or any(s not in (script_job.VISION,script_job.MEASURE) and s not in allowed for s in then):
-            return f'Not queued: agent tasks may queue {", ".join(allowed)}, with "measure" and "vision" allowed in then.'
+        if isinstance(then,str):
+            then=[then]
+        if not isinstance(then,list):
+            return 'Not queued: then must be a list of step names, e.g. ["measure"]. Leave then out for no extra steps.'
+        # Models write then:"finish" meaning "and then finish": that is not a step, so drop it instead of refusing.
+        then=[s for s in then if not (isinstance(s,str) and s.strip().lower() in NOT_STEPS)]
+        options=f'{", ".join(allowed)}; then may also hold "measure" and "vision"'
+        if command not in allowed:
+            return f'Not queued: name {command!r} is not a command agent tasks may queue. Allowed: {options}.'
+        bad=[s for s in then if s not in (script_job.VISION,script_job.MEASURE) and s not in allowed]
+        if bad:
+            return (f'Not queued: then holds {", ".join(map(repr,bad))}, which is not a step. Allowed: {options}. '
+                    'Leave then out to run only the command; finish separately afterwards.')
+        action=dict(action,then=then)
         if len(self.queued)>=AGENT_SCRIPTS:
             return f'Not queued: this task already queued {AGENT_SCRIPTS} jobs. Finish; the follow-up task can queue more.'
         names=action.get('files') or []
