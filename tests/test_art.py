@@ -37,6 +37,14 @@ class ArtTests(unittest.TestCase):
                 {'queue_running':[],'queue_pending':[1]}, {'devices':[{'vram_free':2**34}]}]
             self.assertEqual(engine.device_choice('small','mixed')[0],'cpu')
 
+    def test_vram_tolerance(self):
+        need=engine.CFG['models']['small']['gpu_mb']+engine.CFG['reserve_mb']
+        slack=engine.CFG['reserve_mb']//2
+        for free,device in ((need-39,'gpu'),(need-slack,'gpu'),(need-slack-1,'cpu')):
+            with patch.dict(engine.CFG,gpu_locks=[]),patch.object(engine,'comfy',return_value=None), \
+                    patch.object(engine,'hardware',return_value={'gpu_free_mb':free}):
+                self.assertEqual(engine.device_choice('small','mixed')[0],device,free)
+
     def test_mount_and_crop(self):
         (self.root/'bad.md').write_text('password=unsafe')
         for bad in ['@art/bad.md','@art/../sample.png','@art/.hidden.png','@art/C:/sample.png',

@@ -249,6 +249,11 @@ def device_choice(name, profile, current=None):
         required = CFG['reserve_mb']
     if free>=required:
         return 'gpu',f'{free} MiB VRAM free'
+    # llama-server runs with --fit-target reserve_mb and keeps fewer layers on the GPU when the card is tighter, so a
+    # shortfall within half the reserve still loads on the GPU, far faster than the CPU.
+    slack=CFG['reserve_mb']//2
+    if current!=(name,'gpu') and free>=required-slack:
+        return 'gpu',f'{free} MiB VRAM free, {required-free} MiB short of {required}: within the {slack} MiB tolerance'
     return 'cpu',f'{free} MiB VRAM free, need {required}'
 
 
