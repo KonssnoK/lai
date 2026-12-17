@@ -47,6 +47,19 @@ class ScriptJobTests(TestCase):
         self.assertEqual(task['summary'],'did 3 items')
         self.assertEqual(task['image_names'],{'output-0.png':'a.png'})
 
+    def test_pngs_left_out_of_the_export_escalate(self):
+        uid=lai.run_script('demo','filler')
+        task=lai.read(lai.folder(uid)/'task.json')
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
+            return [dict(command=spec['checks'][0],exit=0,output='rendered 150',images=[],lost_png=150,
+                         skipped=['a/b/c/d/x.png','log.txt'])]
+        task.update(status='running',start=time.time())
+        with patch.object(script_job,'check',fake_check),patch.object(runner.assets,'publish'):
+            runner.run(task)
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertEqual(task['status'],'escalated')
+        self.assertIn('Script filler wrote 150 PNGs that were not exported (a/b/c/d/x.png)',task['escalation'])
+
     def test_unknown_command_is_refused(self):
         with self.assertRaises(ValueError):
             lai.run_script('demo','rm_everything')
@@ -356,15 +369,17 @@ class SkippedExportTests(TestCase):
         png=io.BytesIO()
         Image.new('RGB',(4,4)).save(png,'PNG')
         with tarfile.open(fileobj=blob,mode='w') as archive:
-            for name,data in (('a.png',png.getvalue()),('prompts_r12.json',b'{}'),('sub/b.png',png.getvalue())):
+            for name,data in (('a.png',png.getvalue()),('prompts_r12.json',b'{}'),('sub/b.png',png.getvalue()),
+                              ('sub__b.png',png.getvalue()),('a/b/c/d/e.png',png.getvalue()),('sub/bad name.png',png.getvalue())):
                 info=tarfile.TarInfo(name)
                 info.size=len(data)
                 archive.addfile(info,io.BytesIO(data))
         skipped=[]
-        out=assets.unpack_images(blob.getvalue(),folder,{},skipped)
-        self.assertEqual([p.name for p in out],['a.png'])
-        self.assertEqual(skipped,['prompts_r12.json','sub/b.png'])
-        with self.assertRaisesRegex(ValueError,'not a flat .png name'):
+        out=assets.unpack_images(blob.getvalue(),folder,{'limits':{'outputs':10}},skipped)
+        self.assertEqual([p.name for p in out],['a.png','sub__b.png'])
+        self.assertEqual(skipped,['prompts_r12.json','sub__b.png (same exported name as another PNG)','a/b/c/d/e.png',
+                                  'sub/bad name.png'])
+        with self.assertRaisesRegex(ValueError,'not a .png name'):
             assets.unpack_images(blob.getvalue(),Path(tempfile.mkdtemp(dir=folder)),{})  # strict when no list is given
 
 

@@ -195,7 +195,7 @@ def execute(task,folder,save):
            project.get('permissions',{}).get('docker','ask'))
     live_binds(project)  # fail early on a bad live_mounts entry
     caps=assets.limits(project)
-    images,results,queued,validation=[],{},[],[]
+    images,results,queued,validation,lost=[],{},[],[],[]
     out,step_images=None,[]
     for i,(name,command) in enumerate(zip(steps,commands,strict=True)):
         if i:
@@ -247,6 +247,8 @@ def execute(task,folder,save):
             out=dict(exit=1,output=f'{name}: {error}',images=[])
         validation.append(dict(check=i+1,step=name,exit=out['exit']))
         queued+=out.get('prompts',[])
+        if out.get('lost_png'):
+            lost.append((name,out['lost_png'],[n for n in out.get('skipped',[]) if '.png' in n.lower()][:5]))
         step_images=[folder/n for n in out.get('images',[])]
         images+=step_images
         if out.get('result'):
@@ -280,6 +282,12 @@ def execute(task,folder,save):
         why=(f"Script {step} timed out after {out['timed_out']} s and was stopped; {len(images)} images it finished are kept"
              if out.get('timed_out') else f"Script {step} exited {out['exit']}")
         task.update(status='escalated',escalation=why,issues=[out['output'][-400:]])
+    elif lost:
+        # PNGs the script wrote but LAI could not export: passing would hide lost renders.
+        why='; '.join(f'Script {step} wrote {n} PNGs that were not exported ({", ".join(names)})' for step,n,names in lost)
+        task.update(status='escalated',escalation=(why+'. Use names of letters, digits, _ and -, at most '
+                    f'{assets.NESTED_DEPTH-1} subfolders deep, and no two that export to the same name. '
+                    f'{len(images)} images were exported.')[:900],issues=[out['output'][-400:]])
     else:
         task.update(status='passed',confidence='script exit 0')
 

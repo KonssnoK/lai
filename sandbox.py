@@ -265,9 +265,12 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
                         if skipped:
                             # Keep the renders; say what was left out, at the end where summaries look.
                             entry['skipped']=skipped[:50]
+                            lost=[n for n in skipped if n.split(' (')[0].lower().endswith('.png')]
+                            if lost:
+                                entry['lost_png']=len(lost)
                             entry['output']=(entry['output']+'\nExport warning: left out '+str(len(skipped))+
-                                             ' entries that are not flat .png files (write logs and JSON to RUNNER_WORK, '
-                                             'or result.json): '+', '.join(skipped[:10]))[-2000:]
+                                             ' entries that are not exportable .png files (write logs and JSON to '
+                                             'RUNNER_WORK, or result.json): '+', '.join((lost or skipped)[:10]))[-2000:]
                         manifest=directory/'render.json'
                         if manifest.is_file():
                             entry['plan']=manifest.relative_to(folder).as_posix()

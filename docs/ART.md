@@ -69,7 +69,7 @@ Add `mode="edges"` to compare outlines only, so a repainted shading change drops
 
 Ask an automation agent to write `tools/lai_job.py`, use the named `pipeline` command, and save `/output/sheet.png`. Include the exact input names. Only configured commands run. The example's mandatory compile check alone does not run the script. Verify the expected files in `artifact_info` and inspect the previews in dashboard task details.
 
-Each command gets fresh temporary output storage. Default limits allow eight flat PNG files totaling 64 MiB with simple names using letters, numbers, underscores or hyphens. Outputs from the latest named run and final checks can accompany a patch. LAI records sizes and SHA-256 hashes and exports successful PNGs under `output_dir/<task-id>/`. Input copies, intermediate files, parameters, logs and outputs persist locally until removed.
+Each command gets fresh temporary output storage. Default limits allow eight PNG files totaling 64 MiB with simple names using letters, numbers, underscores or hyphens. Script jobs may put them in subfolders; each is exported under its path joined by `__`. Outputs from the latest named run and final checks can accompany a patch. LAI records sizes and SHA-256 hashes and exports successful PNGs under `output_dir/<task-id>/`. Input copies, intermediate files, parameters, logs and outputs persist locally until removed.
 
 ## Parameterize ComfyUI
 

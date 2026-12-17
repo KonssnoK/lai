@@ -382,7 +382,7 @@ class Session:
         if self.commands:
             tools += ', run(name) approved commands: '+', '.join(self.commands)
         if project.get('export_png'):
-            tools += f". Write up to {caps['outputs']} flat PNGs to /output during a command. Run again after editing"
+            tools += f". Write up to {caps['outputs']} PNGs to /output during a command (subfolders are exported flat, joined by __). Run again after editing"
         if project.get('workflows') and project.get('export_png'):
             tools+=(' Optionally write /output/render.json as a list of {workflow,parameters} passes for later dispatch. '
                     'Registered workflows: '+str(list(project['workflows'])))

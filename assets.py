@@ -177,12 +177,24 @@ def verdict(obj):
 
 
 RESULT_MAX=16<<20     # largest result.json a job may export
+NESTED_DEPTH=4        # /output/a/b/c/x.png at most; deeper PNGs are left out
 RESULT_INLINE=65536   # largest result returned inline by result(); larger ones are referenced by path
 
 
+def png_name(name):
+    """The exported file name of a PNG in /output: as it is when flat, and with subfolders joined by __ when nested
+    (c08/meg_s11.png becomes c08__meg_s11.png). None for anything else. Archive paths are never extracted."""
+    parts=name.split('/')
+    if (len(parts)>NESTED_DEPTH or not re.fullmatch(r'[\w-]{1,100}\.png',parts[-1])
+            or not all(re.fullmatch(r'[\w-]{1,100}',p) for p in parts[:-1])):
+        return None
+    flat='__'.join(parts)
+    return flat if len(flat)<=200 else None
+
+
 def unpack_images(blob,folder,project=None,skipped=None):
-    """Read only flat PNG files from the sandbox. Never extract archive paths. Other entries (a JSON log, a folder,
-    a link) are left out and named in skipped, so one stray file does not discard the job's renders."""
+    """Read only PNG files from the sandbox, flat or in subfolders (exported flat, see png_name). Other entries (a JSON
+    log, a link) are left out and named in skipped, so one stray file does not discard the job's renders."""
     outputs=[]
     caps=limits(project or {})
     budget=caps['output_mib']<<20
@@ -210,27 +222,30 @@ def unpack_images(blob,folder,project=None,skipped=None):
                 with (folder/name).open('x',encoding='utf8') as f:
                     json.dump(data,f)
                 continue
-            if not entry.isfile() or not re.fullmatch(r'[\w-]{1,100}\.png',name):
-                if skipped is not None and name and not entry.isdir():
-                    skipped.append(name[:120])
-                if skipped is not None:
+            if entry.isdir():
+                continue
+            flat=png_name(name)
+            if not entry.isfile() or not flat or (folder/flat).exists():
+                if skipped is not None and name:
+                    skipped.append(name[:120]+(' (same exported name as another PNG)' if flat and (folder/flat).exists() else ''))
                     continue
-            if (not entry.isfile() or not re.fullmatch(r'[\w-]{1,100}\.png',name)
+            if (not entry.isfile() or not flat or (folder/flat).exists()
                     or len(outputs)>=caps['outputs'] or not 0<entry.size<=min(budget,LIMIT) or entry.sparse):
-                why=(f'{name} is not a flat .png name' if not re.fullmatch(r'[\w-]{1,100}\.png',name) else
+                why=(f'{name} is not a .png name (letters, digits, _ and -, in up to {NESTED_DEPTH-1} subfolders)' if not flat else
+                     f'{name} has the same exported name as another PNG' if (folder/flat).exists() else
                      f'more than {caps["outputs"]} PNGs' if len(outputs)>=caps['outputs'] else
                      f'{name} is {entry.size>>20} MiB; the limit is {min(budget,LIMIT)>>20} MiB left of the output budget'
                      if entry.size>min(budget,LIMIT) else f'{name} is not a regular file')
                 raise ValueError('Export refused: '+why)
             budget-=entry.size
-            relative(name)
+            relative(flat)
             content=archive.extractfile(entry).read()
             with Image.open(io.BytesIO(content),formats=['PNG']) as im:
                 if im.width*im.height>32000000:
                     raise ValueError(f'Export refused: {name} is {im.width}x{im.height} ({im.width*im.height/1e6:.0f} megapixels); '
                                      'the limit is 32 megapixels per image. Split it into pages.')
                 im.verify()
-            target=folder/name
+            target=folder/flat
             with target.open('xb') as f:
                 f.write(content)
             outputs.append(target)
