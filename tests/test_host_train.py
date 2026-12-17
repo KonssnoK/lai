@@ -73,6 +73,15 @@ class HostTrainTests(TestCase):
         self.assertEqual(result['saved'],['hero_v1-000002.safetensors','hero_v1.safetensors'])
         self.assertIn('--network_dim 16 --cache_latents --learning_rate 0.0001',(lai.folder(uid)/'train.log').read_text())
 
+    def test_progress_comes_from_the_trainer_log(self):
+        log=self.d/'train.log'
+        log.write_text('loading\r'+''.join(f'steps:  {n*100//1525}%|\u2588\u2588    | {n}/1525 [15:{n%60:02d}<09:53,  1.01it/s, '
+                                            f'avr_loss=0.05{n%10}]\r' for n in range(900,928)),encoding='utf8')
+        self.assertEqual(host_train.steps_from(log),(927,1525,'step 927/1525, 15:27 elapsed, 09:53 left, loss 0.057'))
+        log.write_text('caching latents\n',encoding='utf8')
+        self.assertIsNone(host_train.steps_from(log))
+        self.assertIsNone(host_train.steps_from(self.d/'missing.log'))
+
     def test_a_held_lock_is_never_taken_over(self):
         self.lock.write_text('{"owner": "rules"}')
         self.assertFalse(host_train.gpu_free(self.spec))

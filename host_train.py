@@ -40,6 +40,8 @@ VALUE={'int':r'\d{1,7}','num':r'\d{1,6}(\.\d{1,8})?(e-?\d{1,2})?','word':r'[A-Za
        'reso':r'\d{3,4}(,\d{3,4})?'}
 NAME=re.compile(r'[A-Za-z0-9_-]{1,64}')
 POLL=5.0
+# sd-scripts' tqdm bar: "steps:  61%|██████    | 927/1525 [15:19<09:53,  1.01it/s, avr_loss=0.0571]"
+STEPS=re.compile(r'steps:\s*\d+%\|[^|]*\|\s*(\d+)/(\d+)\s*\[([^<\]]*)<([^,\]]*)(?:,[^\]]*?avr_loss=([\d.]+))?')
 
 
 def spec_of(project,command):
@@ -109,6 +111,24 @@ def gpu_free(spec):
     return not Path(spec['gpu_lock']).exists() and not comfy()
 
 
+def steps_from(log_path):
+    """The training's last reported step from the end of its log: (done, total, detail) or None."""
+    try:
+        with log_path.open('rb') as f:
+            f.seek(max(0,f.seek(0,2)-4096))
+            tail=f.read().decode('utf8',errors='replace')
+    except OSError:
+        return None
+    found=STEPS.findall(tail)
+    if not found:
+        return None
+    done,total,elapsed,left,loss=found[-1]
+    if not 0<int(total):
+        return None
+    detail=f'step {done}/{total}, {elapsed.strip()} elapsed, {left.strip()} left'+(f', loss {loss}' if loss else '')
+    return min(int(done),int(total)),int(total),detail
+
+
 def run(task,folder,project,command,root,cancel,progress=None):
     """Train. root is the job's worktree, holding the config. Returns the step's output dict."""
     spec=spec_of(project,command)
@@ -143,8 +163,12 @@ def run(task,folder,project,command,root,cancel,progress=None):
             env.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8')  # sd-scripts prints non-ASCII; a cp1252 log pipe crashes it
             proc=sp.Popen(line,cwd=Path(spec['script']).parent,stdout=log,stderr=sp.STDOUT,stdin=sp.DEVNULL,env=env)
             try:
+                if progress:
+                    progress(0,1,'training started')
                 while (code:=proc.poll()) is None:
                     cancel()
+                    if progress and (step:=steps_from(log_path)):
+                        progress(*step)
                     if time.time()-begun>limit:
                         raise TimeoutError(f'Training ran over {limit:.0f} s')
                     time.sleep(POLL)
