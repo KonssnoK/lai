@@ -31,6 +31,11 @@ ASSETS={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),
         '/style.css':('style.css','text/css')}
 
 
+# lai.cmd sets LAI_RESTARTABLE and runs the dashboard again when it exits with RESTART_EXIT.
+RESTART_EXIT=75
+RESTARTABLE=os.environ.get('LAI_RESTARTABLE')=='1'
+
+
 def comparisons():
     base=store.S/'repo-bench'
     path=base/'results.jsonl'
@@ -179,6 +184,8 @@ def snapshot():
     data['standalone']=standalone()
     data['vision_reports']=vision_reports()
     data['now']=time.time()
+    data['restartable']=RESTARTABLE
+    data['dashboard_pid']=os.getpid()
     data['options']=lai.options()
     data['settings']=tuning()
     data['models']={k:{'file':m['file'],'installed':all((ROOT/'models'/m[f]).is_file()
@@ -304,6 +311,7 @@ class Console(ThreadingHTTPServer):
     def __init__(self,port):
         super().__init__(('127.0.0.1',port),Handler)
         self.token=secrets.token_urlsafe(32)
+        self.restart=False
         self.history=deque(maxlen=60)
         self.data=None
         self.stop_event=threading.Event()
@@ -396,6 +404,14 @@ class Handler(BaseHTTPRequestHandler):
             params=json.loads(self.rfile.read(n))
             if not isinstance(params,dict) or not self.path.startswith('/api/'):
                 raise ValueError('Invalid request')
+            if self.path=='/api/restart':
+                if not RESTARTABLE:
+                    raise ValueError('This dashboard was not started with lai.cmd dashboard, so it cannot start itself again. '
+                                     'Stop it and run lai.cmd dashboard.')
+                self.server.restart=True
+                self.send({'result':'restarting'})
+                self.server.shutdown()
+                return
             if self.path=='/api/stop':
                 self.send({'result':'stopping'})
                 self.server.shutdown()
@@ -450,3 +466,6 @@ def main():
         finally:
             server.stop_event.set()
             marker.unlink(missing_ok=True)
+    if server.restart:
+        # lai.cmd starts the dashboard again on this exit code, so the new process loads the current checkout.
+        sys.exit(RESTART_EXIT)

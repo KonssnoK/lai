@@ -73,6 +73,15 @@ class DashboardTests(unittest.TestCase):
     def test_stop(self):
         self.assertEqual(self.call('stop'),'stopping')
 
+    def test_restart_needs_the_launcher(self):
+        response=self.client.post('/api/restart',json={})
+        self.assertEqual(response.status_code,400)
+        self.assertIn('lai.cmd dashboard',response.json()['error'])
+        self.assertFalse(self.server.restart)
+        with patch.object(dashboard,'RESTARTABLE',True):
+            self.assertEqual(self.call('restart'),'restarting')
+        self.assertTrue(self.server.restart)
+
     def test_bulk_chats(self):
         def finish(uid):
             task=lai.read(lai.folder(uid)/'task.json')

@@ -393,18 +393,37 @@ $('records').onclick=async e=>{
   if(!id||!confirm('Permanently delete this memory record? The original task stays in Tasks.'))return;
   try{await request('forget',{id,project:$('noteProject').value});await findNotes()}catch(err){toast(err.message)}
 };
+async function restartDashboard(){
+  if(!confirm('Restart the dashboard? Running jobs and the worker continue. This page reloads when the dashboard is back.'))return;
+  const token=document.querySelector('meta[name=session]').content;
+  try{await request('restart',{})}catch(err){return toast(err.message)}
+  toast('Restarting the dashboard');
+  for(let i=0;i<60;i++){
+    await new Promise(r=>setTimeout(r,1000));
+    try{
+      const response=await fetch('/',{cache:'no-store'});
+      if(response.ok&&!(await response.text()).includes(token))return location.reload();
+    }catch{}
+  }
+  toast('The dashboard did not come back. Run lai.cmd dashboard.');
+}
+$('restartDashboard').onclick=restartDashboard;
+$('restartDashboardSettings').onclick=restartDashboard;
 async function render(){
   if(!data)return;
   if(document.activeElement!==$('profile')&&!$('profile').disabled)$('profile').value=data.profile;
   if(document.activeElement!==$('ownerPause')&&!$('ownerPause').disabled&&data.owner_pause)$('ownerPause').value=data.owner_pause.mode;
   const e=data.engine;
   const behind=(data.clients||[]).filter(c=>c.current===false||c.current===null);
-  const fix=c=>c.kind==='dashboard'?'restart it with lai.cmd dashboard':c.kind==='mcp'?'reconnect /mcp in that session':'restart it';
+  const fix=c=>c.kind==='dashboard'?(data.restartable&&c.pid===data.dashboard_pid?'use Restart dashboard':'restart it with lai.cmd dashboard'):c.kind==='mcp'?'reconnect /mcp in that session':'restart it';
   const old=behind.length?behind.length+' LAI process'+(behind.length>1?'es run':' runs')+' older code than the checkout: '+
-    behind.map(c=>(c.kind==='dashboard'?'this dashboard':c.kind)+' '+c.pid+(c.client?' under '+c.client.name+' '+c.client.pid:'')+
+    behind.map(c=>(c.kind==='dashboard'&&c.pid===data.dashboard_pid?'this dashboard':c.kind)+' '+c.pid+(c.client?' under '+c.client.name+' '+c.client.pid:'')+
       ' on '+(c.commit||'an unstamped version')+(c.changed&&c.changed.length?' ('+c.changed.join(', ')+' changed)':'')+', '+fix(c)).join('; ')+'.':'';
   const msg=!e||e.stale?'Waiting for the worker heartbeat.':!e.settings?'Older worker detected. Restart existing LAI clients to activate context settings and workflows.':old;
-  $('notice').textContent=msg;$('notice').hidden=!msg;
+  $('noticeText').textContent=msg;$('notice').hidden=!msg;
+  $('restartDashboard').hidden=!(data.restartable&&msg===old&&behind.some(c=>c.kind==='dashboard'&&c.pid===data.dashboard_pid));
+  $('restartDashboardSettings').disabled=!data.restartable;
+  $('restartDashboardSettings').title=data.restartable?'':'Started without lai.cmd dashboard, so it cannot start itself again';
   $('standalone').hidden=!data.standalone?.length;
   $('standalone').textContent=(data.standalone||[]).map(j=>j.name+' running outside the queue · '+sec(data.now-j.start)).join(' / ');
   $('visionReports').innerHTML=table(['Model','Suite','Correct','Time','Finished'],(data.vision_reports||[]).map(r=>
