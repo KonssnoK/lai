@@ -86,6 +86,11 @@ def live_binds(project,command=None):
 PROGRESS=re.compile(rb'LAI_PROGRESS[ \t]+(\d{1,9})[ \t]*/[ \t]*(\d{1,9})[ \t]*([^\r\n]{0,160})')
 
 
+SCRIPT_SCRATCH_MIB=1024  # /tmp of a script job's container: the repo copy plus whatever the job writes inside it
+DISK_REPORT=('/tmp $(df -m /tmp | awk \'NR==2{print $4}\') MiB free of $(df -m /tmp | awk \'NR==2{print $2}\'), '
+             '/output $(df -m /output | awk \'NR==2{print $4}\') MiB free')
+
+
 def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
     """Run the project's checks. cancel, when given, is called about once a second while a command runs and
     raises to stop it (script jobs pass their task clock so a cancel request ends a long command)."""
@@ -132,9 +137,12 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
                 not all(isinstance(s,str) and not SECRET.search(s) for s in command)):
             raise RuntimeError('Invalid or sensitive command configuration')
         container = 'lai-'+(folder.parent.name+'-' if folder.name.startswith('python-') else '')+folder.name
+        # /tmp holds the copied repo and everything a command writes inside it. Script jobs (long render loops) get
+        # a larger one; tmpfs pages count against the container's memory, so the memory limit grows with it.
+        scratch=SCRIPT_SCRATCH_MIB if keep_failed else 128
         args = ['docker','run','--rm','--pull=never','--name',container,'--network=none',
-                '--memory=1g','--cpus=2','--pids-limit=96','--cap-drop=ALL','--user=65534',
-                '--security-opt=no-new-privileges','--read-only','--tmpfs','/tmp:size=128m',
+                f'--memory={896+scratch}m','--cpus=2','--pids-limit=96','--cap-drop=ALL','--user=65534',
+                '--security-opt=no-new-privileges','--read-only','--tmpfs',f'/tmp:size={scratch}m',
                 '--mount',f'type=bind,src={stage},dst=/source,readonly','-w','/tmp',
                 '--entrypoint','sh',project['image'],'-c',
                 'cp -R /source/. . && exec "$@"','check',*command]
@@ -146,10 +154,11 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
         if live:
             args[2:2]=live_binds(project,step)
         if export:
-            args[args.index('--memory=1g')]=f"--memory={1024+caps['output_mib']}m"
+            args[args.index(f'--memory={896+scratch}m')]=f"--memory={896+scratch+caps['output_mib']}m"
             args[2:2]=['--tmpfs',f"/output:size={caps['output_mib']+8}m,mode=1777"]
             # keep_failed (script jobs): export /output even when the command fails, so a check tool's report survives.
-            args[args.index('-c')+1]=('cp -R /source/. . && { "$@" >&2; code=$?; tar -C /output -cf - .; exit $code; }' if keep_failed
+            args[args.index('-c')+1]=('cp -R /source/. . && { echo "LAI disk: '+DISK_REPORT+'" >&2; "$@" >&2; code=$?; '
+                                      'tar -C /output -cf - .; exit $code; }' if keep_failed
                                       else 'cp -R /source/. . && "$@" >&2 && tar -C /output -cf - .')
         networked=network_mode(project)
         queued=[]
