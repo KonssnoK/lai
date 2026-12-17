@@ -35,7 +35,8 @@ def comfy_network(name,upstream='http://host.docker.internal:8188',queued=None):
     queued, if given, receives (prompt_id, time queued) for every prompt the proxy forwarded."""
     net,proxy=name+'-net',name+'-proxy'
     if training_busy():
-        raise RuntimeError('GPU training lock present. Networked ComfyUI commands wait until it is gone.')
+        raise RuntimeError('GPU training lock present when this ComfyUI step started. Queued ComfyUI script jobs wait for '
+                           'training to end before they start; a later step of a running job cannot. Queue it again after training.')
     # The proxy (not the job) sees each training lock's folder live, so it can refuse prompts while one appears.
     locks,lock_mounts=[],[]
     for i,lock in enumerate(CFG.get('gpu_locks',[])):

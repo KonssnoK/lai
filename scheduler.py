@@ -105,6 +105,12 @@ RESTART='worker.restart'
 SCRIPT_SLOTS=2  # Concurrent script jobs across projects
 
 
+def comfy_script(t):
+    """A sandbox script job of a project that reaches ComfyUI. Host steps (LoRA training) are not."""
+    project=CFG['projects'].get(t['project']) or {}
+    return t['script'] not in (project.get('host_commands') or {}) and project.get('network')=={'comfyui':True}
+
+
 def request_restart():
     """Ask the running worker to finish its active jobs, take no new ones and exit."""
     (store.S/RESTART).touch()
@@ -235,6 +241,11 @@ def worker(exit_when_idle=False,wait=0):
                         if t.get('script'):
                             if max(len(scripts),running_scripts)>=SCRIPT_SLOTS:
                                 waiting(t,'All script slots occupied')
+                                continue
+                            if comfy_script(t) and training_busy():
+                                # Its ComfyUI calls would be refused while a training run holds the GPU: start it
+                                # once the lock is gone instead of failing it now.
+                                waiting(t,'Waiting for GPU training to finish: this job uses ComfyUI')
                                 continue
                             t.pop('queue_reason',None)
                             t.update(status='running',start=time.time(),device='docker',worker_pid=os.getpid(),

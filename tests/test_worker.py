@@ -157,6 +157,26 @@ class ScriptLaneTests(TestCase):
         self.assertTrue(release.is_set())  # the agent job ran while the script held its own lane
 
 
+    def test_comfyui_script_waits_for_the_training_lock(self):
+        script=lai.run_script('demo','filler')
+        lock=[True]
+        reasons=[]
+        def busy():
+            reasons.append(lai.read(lai.folder(script)/'task.json').get('queue_reason'))
+            if len(reasons)>=3:
+                lock[0]=False  # training ends
+            return lock[0]
+        def run(task):
+            self.assertFalse(lock[0])  # never started while the lock was present
+            task['status']='passed'
+            lai.save(task)
+        with patch.dict(lai.CFG['projects']['demo'],network={'comfyui':True}),patch.object(scheduler,'training_busy',busy), \
+                patch.object(scheduler,'run',run):
+            lai.worker(exit_when_idle=True)
+        self.assertEqual(lai.result(script)['status'],'passed')
+        self.assertIn('Waiting for GPU training to finish: this job uses ComfyUI',reasons)
+
+
 class ReplacementWorkerTests(TestCase):
     def setUp(self):
         self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))
