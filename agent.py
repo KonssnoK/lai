@@ -30,6 +30,32 @@ def token_progress(task,folder,save):
     return update
 
 
+USAGE_CHARS=700  # of a command script's docstring shown to agents
+
+
+def command_usage(project):
+    """For each agent_scripts command: its command line and the start of its script's docstring (read with ast, never run),
+    so an agent sees the args contract the project wrote down instead of guessing."""
+    import ast
+    lines=[]
+    root=project_root(project)
+    for name in project.get('agent_scripts') or []:
+        line=(project.get('commands') or {}).get(name)
+        if not isinstance(line,list):
+            continue  # a host step (train_lora): its config format is in its own help
+        text=f'- {name}: '+' '.join(line)+' <args>'
+        script=next((a for a in line[1:] if a.endswith('.py') and not a.startswith('/')),None)
+        if script and safe(root,script) and (root/script).is_file():
+            try:
+                doc=ast.get_docstring(ast.parse((root/script).read_text('utf8',errors='replace')))
+            except (SyntaxError,ValueError,OSError):
+                doc=None
+            if doc:
+                text+='\n  '+doc[:USAGE_CHARS].replace('\n','\n  ')+('...' if len(doc)>USAGE_CHARS else '')
+        lines.append(text)
+    return '\n'.join(lines)
+
+
 def execute(task,folder,save,history=None,parent=None):
     mode=task.get('mode','worktree')
     workspace.validate(mode,task.get('tools',[]))
@@ -408,6 +434,10 @@ class Session:
                     'copied is sent with the job, plus any listed in files. finish may name follow_up_model, the agent '
                     '(text) model of that follow-up; leave it out to keep this one. Set the vision step model in '
                     'vision.model, not there. Vision models and measured accuracy on this project: '+vision_scores(self.task['project']))
+            usage=command_usage(project)
+            if usage:
+                tools+=('\nHow each queue_script command is called (its command line, then its own usage text; args are '
+                        'appended to the command line):\n'+usage)
         if self.enabled:
             tools+=toolbox.instructions(self.enabled)
         return tools

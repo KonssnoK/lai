@@ -80,6 +80,36 @@ class LoopTests(TestCase):
         self.assertIn('Context window full',line)
         self.assertIn('retried automatically as '+task['retried_as'][:8],line)
 
+    def test_command_usage_comes_from_the_script_docstring(self):
+        project=dict(lai.CFG['projects']['demo'])
+        root=Path(project['path'])
+        (root/'tools').mkdir(exist_ok=True)
+        (root/'tools'/'launch.py').write_text('"""Usage: launch.py <folder>/<round>; runs <folder>/runner.py."""\nimport sys\n')
+        project.update(commands={'runner':['python','tools/launch.py'],'bare':['python','-c','pass']},agent_scripts=['runner','bare'])
+        usage=agent.command_usage(project)
+        self.assertIn('- runner: python tools/launch.py <args>\n  Usage: launch.py <folder>/<round>; runs <folder>/runner.py.',usage)
+        self.assertIn('- bare: python -c pass <args>',usage)
+
+    def test_a_step_that_only_queued_jobs_says_the_goal_goes_on(self):
+        job=lai.run_script('demo','filler') if 'filler' in lai.CFG['projects']['demo'].get('commands',{}) else lai.submit('demo','job')
+        follow=lai.submit('demo','fix')
+        step=lai.submit('demo','fix')
+        task=lai.read(lai.folder(step)/'task.json')
+        task.update(status='passed',summary='fix queued',queued_scripts=[job],follow_up=follow)
+        lai.save(task)
+        failed=lai.read(lai.folder(job)/'task.json')
+        failed.update(status='escalated',escalation='Script round_runner exited 1')
+        lai.save(failed)
+        goal=lai.result(step)['goal']
+        self.assertEqual((goal['status'],goal['last_task'],goal['failed_jobs']),('continuing',follow,[job[:8]]))
+        self.assertIn('the goal is not finished',goal['note'])
+        line=next(h for h in lai.project_events('demo',0)['headlines'] if step[:8] in h)
+        self.assertTrue(line.startswith(f'STEP PASSED, GOAL CONTINUING {step[:8]}'),line)
+        done=lai.read(lai.folder(follow)/'task.json')
+        done.update(status='escalated',escalation='Loop')
+        lai.save(done)
+        self.assertEqual(lai.result(step)['goal']['status'],'escalated')
+
     def test_idle_steps_and_no_step_cap(self):
         # Distinct reads with nothing written yet: a write-now warning at 6 steps, the loop at 12.
         uid=lai.submit('demo','fix')

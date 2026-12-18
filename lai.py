@@ -437,12 +437,39 @@ def parallel(jobs:list[dict],shared:str='',inputs:list[str]|None=None,reasoning_
                        'inputs':(inputs or [])+(job.get('inputs') or [])}) for job in jobs]
 
 
+def goal_state(task):
+    """Where the goal a task belongs to stands: a step that queued jobs passes, but the goal goes on in its follow-up.
+    None for a task with no follow-up."""
+    if not task.get('follow_up'):
+        return None
+    last,seen=task,{task['id']}
+    while last.get('follow_up') and last['follow_up'] not in seen:
+        nxt=read(folder(last['follow_up'])/'task.json')
+        if not nxt:
+            break
+        seen.add(nxt['id'])
+        last=nxt
+    jobs=[read(folder(i)/'task.json') or {} for i in task.get('queued_scripts') or []]
+    failed=[j['id'][:8] for j in jobs if j.get('status') in ('escalated','rejected','cancelled')]
+    status='continuing' if last['status'] in ('queued','running') else last['status']
+    out=dict(status=status,last_task=last['id'],steps=len(seen))
+    if failed:
+        out['failed_jobs']=failed
+    if status=='continuing':
+        out['note']=('This step only queued jobs and passed; the goal is not finished. Its follow-up '+last['id'][:8]+
+                     ' continues it'+(' and must deal with the failed jobs '+', '.join(failed) if failed else '')+'.')
+    return out
+
+
 def summarize(task):
     summary={k:v for k,v in task.items() if k not in ('goal','timings','created','start','expected_summary','shared','inputs','parameters','files')}
     if task.get('files'):
         summary['file_names']=sorted(task['files'])
     if (task.get('model_fallback') or {}).get('warning'):
         summary['quality_warning']=task['model_fallback']['warning']
+    goal=goal_state(task)
+    if goal:
+        summary['goal']=goal
     if task.get('approval'):
         summary['approval']={k:task['approval'][k] for k in ('kind','expires')}
     if task.get('seconds'):
@@ -544,7 +571,11 @@ def headline(t):
     """ESCALATED 1d2ba1a3 developer: LoopError ... (one line for a completion feed)."""
     kind=t.get('script') or t.get('workflow') or t['role']
     why=t.get('escalation') or t.get('cancel_reason') if t['status']!='passed' else t.get('summary')
-    line=f"{t['status'].upper()} {t['id'][:8]} {kind}"+(f": {clean(str(why))}" if why else '')
+    goal=goal_state(t) if t['status']=='passed' else None
+    state=('STEP PASSED, GOAL '+goal['status'].upper()) if goal else t['status'].upper()
+    line=f"{state} {t['id'][:8]} {kind}"+(f" (goal continues in {goal['last_task'][:8]})" if goal and goal['status']=='continuing' else
+                                          f" (goal ended {goal['status']} in {goal['last_task'][:8]})" if goal else '')
+    line+=(f": {clean(str(why))}" if why else '')
     if t.get('retried_as'):
         line+=f' (retried automatically as {t["retried_as"][:8]})'
     if (t.get('model_fallback') or {}).get('warning'):
