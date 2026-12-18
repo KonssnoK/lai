@@ -40,6 +40,12 @@ class DashboardTests(unittest.TestCase):
         for headers in [{'Origin':'https://example.com'},{'X-LAI':'no'},{'Sec-Fetch-Site':'cross-site'}]:
             self.assertEqual(self.client.post('/api/profile',json={'mode':'mixed'},headers=headers).status_code,403)
         self.assertEqual(self.client.get('/',headers={'Host':'elsewhere.test'}).status_code,403)
+        # Opening the page from a link in another app is a cross-site navigation: the page loads, the data does not.
+        nav={'Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}
+        self.assertEqual(self.client.get('/',headers=nav).status_code,200)
+        self.assertEqual(self.client.get('/api/state',headers=nav).status_code,403)
+        self.assertEqual(self.client.get('/',headers={'Sec-Fetch-Site':'cross-site'}).status_code,403)
+        self.assertEqual(self.client.get('/',headers=dict(nav,Host='elsewhere.test')).status_code,403)
         self.assertEqual(self.client.get('/config.json').status_code,404)
         self.assertFalse((self.state/'profile.json').exists())
         self.assertEqual(self.call('profile',mode='mixed'),'mixed')

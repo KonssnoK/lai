@@ -354,6 +354,11 @@ class Handler(BaseHTTPRequestHandler):
         host=self.headers.get('Host')
         if host not in (f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}'):
             return False
+        if (urlsplit(self.path).path=='/' and self.command=='GET' and self.headers.get('Sec-Fetch-Mode')=='navigate'
+                and self.headers.get('Sec-Fetch-Dest')=='document'):
+            # Opening the page from a link in another app (an editor, a chat) is a cross-site navigation. The other
+            # site cannot read the page or frame it (frame-ancestors 'none'); every API call stays same-origin only.
+            return True
         return (self.headers.get('Origin','http://'+host)=='http://'+host and
                 self.headers.get('Sec-Fetch-Site','none') in ('same-origin','none'))
 
