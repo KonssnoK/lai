@@ -116,13 +116,29 @@ def request_restart():
     (store.S/RESTART).touch()
 
 
+# Said wherever a client sees a task that ran on agent_fallback: the small model is much weaker than the one asked for.
+WEAK_FALLBACK=('LOW QUALITY: ran on the small fallback model {model} instead of {requested}, because {requested} did not fit '
+               'the GPU. It is far weaker: expect mistakes in code and judgement, and check its work before using it. To '
+               'insist on {requested}, submit again with fallback=False (it then runs on CPU or waits), or retry() a '
+               'failed task.')
+
+
+def fallback_for(t):
+    """The project's fallback setting for this task: vision_fallback for a vision model, agent_fallback for a text one."""
+    vision=bool(CFG['models'].get(t['model'],{}).get('mmproj'))
+    key='vision_fallback' if vision else 'agent_fallback'
+    return key,CFG['projects'].get(t['project'],{}).get(key)
+
+
 def vision_fallback(t,mode,current):
-    """In mixed mode, swap to the project's smaller vision model when the requested one would run on CPU but the
-    fallback fits the GPU. Returns the allocation reason, or None to keep the requested model."""
-    name=CFG['projects'].get(t['project'],{}).get('vision_fallback')
+    """In mixed mode, swap to the project's smaller model (vision_fallback for vision tasks, agent_fallback for text
+    ones) when the requested one would run on CPU but the fallback fits the GPU. Returns the allocation reason, or None
+    to keep the requested model."""
+    key,name=fallback_for(t)
     models=CFG['models']
     if (mode!='mixed' or not name or name==t['model'] or t.get('provider') or t.get('direct') or t.get('model_fallback')
-            or not models.get(t['model'],{}).get('mmproj') or not models.get(name,{}).get('mmproj')
+            or t.get('no_fallback')
+            or name not in models or bool(models[name].get('mmproj'))!=(key=='vision_fallback')
             or t.get('reasoning_effort','off') not in efforts(name)):
         return None
     if device_choice(t['model'],mode,current)[0]=='gpu':
@@ -292,8 +308,10 @@ def worker(exit_when_idle=False,wait=0):
                                 continue
                             fallback=None if rendering else vision_fallback(t,mode,engine.key)
                             if fallback:
-                                t['model_fallback']=dict(requested=t['model'],model=CFG['projects'][t['project']]['vision_fallback'],
-                                                         reason=fallback)
+                                key,name=fallback_for(t)
+                                t['model_fallback']=dict(requested=t['model'],model=name,reason=fallback)
+                                if key=='agent_fallback':
+                                    t['model_fallback']['warning']=WEAK_FALLBACK.format(model=name,requested=t['model'])
                                 t['model']=t['model_fallback']['model']
                                 save(t)
                             if engine.key and engine.key[0]!=t['model']:

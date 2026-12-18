@@ -126,6 +126,41 @@ class VisionFallbackTests(TestCase):
         self.assertEqual((result['model'],result['model_fallback']['requested']),('vision','qwen4-vision'))
 
 
+class AgentFallbackTests(VisionFallbackTests):
+    def test_text_task_swaps_to_the_small_model_with_a_warning(self):
+        lai.profile('mixed')
+        with patch.dict(lai.CFG['projects']['demo'],agent_fallback='small'):
+            uid=lai.submit('demo','fix',model='qwen4')
+            self.assertIsNone(scheduler.vision_fallback(dict(self.task,model='qwen4'),'mixed',None))  # vision key unset here
+            def load(engine,t,key,reason):
+                engine.key=key
+                t.update(status='running',start=time.time(),device=key[1])
+                lai.save(t)
+            def run(task):
+                task['status']='passed'
+                lai.save(task)
+            with patch.object(scheduler,'device_choice',self.choice({'small'})),patch.object(scheduler,'load_for_task',load), \
+                    patch.object(scheduler,'run',run):
+                lai.worker(exit_when_idle=True)
+            result=lai.result(uid)
+            self.assertEqual((result['model'],result['model_fallback']['requested']),('small','qwen4'))
+            self.assertIn('LOW QUALITY',result['quality_warning'])
+            self.assertIn('far weaker',result['quality_warning'])
+            self.assertTrue(lai.project_events('demo',0)['headlines'][0].startswith('[LOW QUALITY: small fallback model small]'))
+            self.assertEqual(lai.options()['agent_fallback']['demo']['model'],'small')
+            task=lai.read(lai.folder(uid)/'task.json')
+            task['status']='escalated'
+            lai.save(task)
+            again=lai.result(lai.retry(uid))
+            self.assertEqual((again['model'],again.get('no_fallback')),('qwen4',True))  # the retry insists on qwen4
+            insist=lai.submit('demo','fix',model='qwen4',fallback=False)
+            self.assertIsNone(scheduler.vision_fallback(lai.read(lai.folder(insist)/'task.json'),'mixed',None))
+            # A vision model is never an agent fallback, and a text model never a vision one.
+            with patch.dict(lai.CFG['projects']['demo'],agent_fallback='vision'), \
+                    patch.object(scheduler,'device_choice',self.choice({'vision'})):
+                self.assertIsNone(scheduler.vision_fallback(dict(self.task,model='qwen4'),'mixed',None))
+
+
 class ScriptLaneTests(TestCase):
     def setUp(self):
         self.state=Path(self.enterContext(tempfile.TemporaryDirectory()))

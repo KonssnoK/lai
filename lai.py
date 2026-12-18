@@ -54,6 +54,10 @@ def options() -> dict:
             'live_mounts':{p:sorted(spec.get('live_mounts') or {}) for p,spec in CFG['projects'].items()},
             'agent_scripts':{p:spec['agent_scripts'] for p,spec in CFG['projects'].items() if spec.get('agent_scripts')},
             'host_commands':{p:sorted(spec['host_commands']) for p,spec in CFG['projects'].items() if spec.get('host_commands')},
+            'agent_fallback':{p:dict(model=spec['agent_fallback'],note='Mixed mode only: a text agent task whose model would run on '
+                                     'CPU runs on this small model on the GPU instead. It is far weaker; its result carries '
+                                     'quality_warning. Check its work, or retry() to ask for the requested model again.')
+                              for p,spec in CFG['projects'].items() if spec.get('agent_fallback')},
             'access':{p:dict(**permissions_access.ceiling(spec),deny=permissions_access.DENY+list((spec.get('access') or {}).get('deny',[])))
                       for p,spec in CFG['projects'].items()},
             'vision':[k for k,m in CFG['models'].items() if m.get('mmproj')],
@@ -179,7 +183,7 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
            context:int|None=None,workflow:str|None=None,inputs:list[str]|None=None,
            parameters:dict|list[dict]|None=None,shared:str='',reasoning_effort:str='off',tools:list[str]|None=None,
            mode:str='worktree',priority:int=0,plan_source:str|None=None,vision_check:str|None=None,
-           access:dict|None=None,start_from:str|None=None) -> str:
+           access:dict|None=None,start_from:str|None=None,fallback:bool=True) -> str:
     """Queue a registered project. Choose worktree (HEAD), read_only or workspace_write (live, approval required).
     expected_summary is a strict test: the task passes only if its final summary equals this text exactly. Describe
     what the summary should contain in the goal instead.
@@ -188,14 +192,16 @@ def submit(project:str,goal:str,role:str='developer',model:str='',expected_summa
     (options().access) they are granted at once; beyond it the owner approves when the task starts. Write grants apply
     to worktree tasks. result() shows what was granted.
     start_from names an earlier passed worktree task of the same project: the new task's worktree starts at HEAD with
-    that task's patch applied, so a round can build on the previous round's files without them being on disk."""
+    that task's patch applied, so a round can build on the previous round's files without them being on disk.
+    fallback=False keeps the requested model when the project has an agent_fallback (options()): the task waits for or
+    runs on CPU instead of running on the small, far weaker fallback model."""
     return queue_job(project,goal,role,model,expected_summary,context,workflow,inputs,parameters,shared,reasoning_effort,
-                     tools,mode,priority,plan_source,vision_check,access=access,start_from=start_from)
+                     tools,mode,priority,plan_source,vision_check,access=access,start_from=start_from,fallback=fallback)
 
 
 def queue_job(project,goal,role='developer',model='',expected_summary=None,context=None,workflow=None,inputs=None,
               parameters=None,shared='',reasoning_effort='off',tools=None,mode='worktree',priority=0,plan_source=None,
-              vision_check=None,resume_from=None,access=None,start_from=None):
+              vision_check=None,resume_from=None,access=None,start_from=None,fallback=True):
     """submit, plus resume_from: an earlier task whose partial.patch the new job starts from."""
     refresh_settings()
     model = model or CFG['default_model']
@@ -285,6 +291,10 @@ def queue_job(project,goal,role='developer',model='',expected_summary=None,conte
         if mode!='worktree' or resume_from:
             raise ValueError('start_from works for worktree tasks only')
         extra['start_from']=start_from
+    if fallback is not True:
+        if fallback is not False:
+            raise ValueError('fallback must be true or false')
+        extra['no_fallback']=True
     if request:
         extra['access']=dict(requested=request,granted=granted,pending=pending)
     if live:
@@ -431,6 +441,8 @@ def summarize(task):
     summary={k:v for k,v in task.items() if k not in ('goal','timings','created','start','expected_summary','shared','inputs','parameters','files')}
     if task.get('files'):
         summary['file_names']=sorted(task['files'])
+    if (task.get('model_fallback') or {}).get('warning'):
+        summary['quality_warning']=task['model_fallback']['warning']
     if task.get('approval'):
         summary['approval']={k:task['approval'][k] for k in ('kind','expires')}
     if task.get('seconds'):
@@ -535,6 +547,8 @@ def headline(t):
     line=f"{t['status'].upper()} {t['id'][:8]} {kind}"+(f": {clean(str(why))}" if why else '')
     if t.get('retried_as'):
         line+=f' (retried automatically as {t["retried_as"][:8]})'
+    if (t.get('model_fallback') or {}).get('warning'):
+        line=f"[LOW QUALITY: small fallback model {t['model_fallback']['model']}] "+line
     return line[:300]
 
 
@@ -719,7 +733,9 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None,context:int|No
     return queue_job(t['project'],t['goal'],t.get('role_hint',t['role']),model or original,t.get('expected_summary'),
                      size,t.get('workflow'),t.get('inputs'),t.get('parameters'),t.get('shared',''),effort,t.get('tools'),
                      t.get('mode','worktree'),t.get('priority',0),t.get('plan_source'),t.get('vision_check'),resume,
-                     access=(t.get('access') or {}).get('requested'))
+                     access=(t.get('access') or {}).get('requested'),
+                     # A task that failed on the weak agent fallback is retried on the model the client asked for.
+                     fallback=not (t.get('no_fallback') or (t.get('model_fallback') or {}).get('warning')))
 
 
 @mcp.tool()
