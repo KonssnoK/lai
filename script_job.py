@@ -339,6 +339,12 @@ def execute(task,folder,save):
         task.update(status='escalated',escalation=(why+'. Use names of letters, digits, _ and -, at most '
                     f'{assets.NESTED_DEPTH-1} subfolders deep, and no two that export to the same name. '
                     f'{len(images)} images were exported.')[:900],issues=[out['output'][-400:]])
+    elif not images and [x for x in validation if x['step'] in project.get('image_commands',[])]:
+        # A renderer that exported nothing did not do its job, whatever its exit code says.
+        step=next(x['step'] for x in validation if x['step'] in project.get('image_commands',[]))
+        task.update(status='escalated',escalation=f'Script {step} exited 0 but exported no images (project '
+                    '"image_commands" lists it as one that must). Check that it renders and writes PNGs to /output.',
+                    issues=[out['output'][-400:]])
     else:
         task.update(status='passed',confidence='script exit 0')
 

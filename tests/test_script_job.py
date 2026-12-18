@@ -60,6 +60,19 @@ class ScriptJobTests(TestCase):
         self.assertEqual(task['status'],'escalated')
         self.assertIn('Script filler wrote 150 PNGs that were not exported (a/b/c/d/x.png)',task['escalation'])
 
+    def test_a_renderer_that_exports_nothing_escalates(self):
+        def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
+            return [dict(command=spec['checks'][0],exit=0,output='Jobs completed.',images=[])]
+        for listed,status in ((['filler'],'escalated'),([],'passed')):
+            with patch.dict(lai.CFG['projects']['demo'],image_commands=listed):
+                uid=lai.run_script('demo','filler')
+                task=lai.read(lai.folder(uid)/'task.json')
+                task.update(status='running',start=time.time())
+                with patch.object(script_job,'check',fake_check),patch.object(runner.assets,'publish'):
+                    runner.run(task)
+            task=lai.read(lai.folder(uid)/'task.json')
+            self.assertEqual(task['status'],status)
+
     def test_copies_make_files_from_a_template_with_exact_edits(self):
         template=self.d/'demo'/'runs'/'r1'
         template.mkdir(parents=True)

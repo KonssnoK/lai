@@ -89,6 +89,8 @@ QUEUE_REMINDERS=2  # finishes refused for a missing queue_script before the task
 AGENT_SCRIPTS=4     # Script jobs one agent task may queue (project "agent_scripts" lists which commands)
 CONTINUATIONS=4     # Follow-up tasks one goal may chain while waiting on the jobs it queued
 IDLE_STEPS=12
+COPIED_ROWS=10  # copies shorter than this are not guarded
+KEEP_COPIED=0.6  # share of a copied file's lines a later write must keep: below it the write is a rewrite, not an edit
 WRITE_FIRST=6  # steps of only reads, lists and searches before anything is written: the first warning comes sooner
 REPEAT_FAILURES=3
 
@@ -265,6 +267,8 @@ class Session:
                     raise RuntimeError('The earlier task\'s patch no longer applies to HEAD. Start without start_from.') from None
             elif resume:
                 self.inherited=set(resume.get('partial',[]))
+                if resume.get('copied'):
+                    task.setdefault('copied',{}).update(resume['copied'])
                 if not all(safe(root,n) and matches(n,project['editable']) for n in self.inherited):
                     raise RuntimeError('Workspace permissions changed. Retry from HEAD.')
                 git(root,'apply','--index',folder.parent/resume['id']/'partial.patch')
@@ -722,6 +726,7 @@ class Session:
             if not (isinstance(result,str) and result.startswith('Written')):
                 return ('Copied '+', '.join(done)+'. ' if done else '')+result
             done.append(target)
+            self.task.setdefault('copied',{})[target]=source
             self.served.add((target,'0'))
         notes=[]
         for target in done:
@@ -941,7 +946,7 @@ class Session:
         if depth>CONTINUATIONS:
             task.setdefault('warnings',[]).append(f'Queued jobs {self.queued}; no follow-up: {CONTINUATIONS} continuations reached.')
             return
-        extra={k:task[k] for k in ('access','live_names','tools','shared','inputs','role_hint','vision_check') if task.get(k)}
+        extra={k:task[k] for k in ('access','live_names','tools','shared','inputs','role_hint','vision_check','copied') if task.get(k)}
         if task.get('modified') and (folder/'change.patch').is_file():
             shutil.copyfile(folder/'change.patch',folder/'partial.patch')
             task['partial']=task['modified']
@@ -996,6 +1001,9 @@ class Session:
             value=current
             if SECRET.search(value):
                 raise RuntimeError('Sensitive edit')
+        dropped=kind=='write' and self.rewrites_copy(name,value)
+        if dropped:
+            return dropped
         if self.fixing and (root/name).is_file():
             gone=removed_asserts((root/name).read_text('utf8',errors='replace'),value)
             if gone:
@@ -1020,6 +1028,25 @@ class Session:
         self.images.clear()
         self.checks = None
         return 'Written. Finish when ready.'
+
+    def rewrites_copy(self,name,value):
+        """Refuse a write that drops most of a file this task (or the one it resumes) copied: a copy is changed by
+        exact edits, and a rewrite from memory loses what the source did (a stub runner that renders nothing)."""
+        source=(self.task.get('copied') or {}).get(name)
+        if not source:
+            return None
+        try:
+            path=(permissions_access.live_readable(self.project,self.task,source) if source.startswith('/live/')
+                  else self.root/source)
+            rows={r.strip() for r in path.read_text('utf8',errors='replace').splitlines() if r.strip()}
+        except (ValueError,OSError):
+            return None
+        kept={r.strip() for r in value.splitlines()}&rows
+        if len(rows)<COPIED_ROWS or len(kept)>=KEEP_COPIED*len(rows):
+            return None
+        return (f'Not written: {name} is a copy of {source}, and this text keeps only {len(kept)} of its {len(rows)} '
+                'lines, so it is a rewrite, not an edit. Change the copy with replace(path, edits=[{"old","text"},...]) '
+                'on exact text you read from it, or copy it again to start over. Nothing was written.')
 
     def comfy_queue(self,kind,action,name,value):
         return str(comfy()) if self.spec['workflows'] else DENIED

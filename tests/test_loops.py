@@ -459,6 +459,25 @@ class FileToolTests(TestCase):
         self.assertEqual(task['status'],'passed')
         self.assertIn('+def add2(a, b):\n+    return a + b',(lai.folder(uid)/'change.patch').read_text('utf8'))
 
+    def test_a_copy_is_edited_not_rewritten(self):
+        uid=lai.submit('demo','Copy calc.py to calc2.py and fix add.')
+        task=lai.read(lai.folder(uid)/'task.json')
+        replies=iter([dict(action='copy',path='calc.py',to='calc2.py'),
+                      dict(action='write',path='calc2.py',text='print("Jobs completed.")\n'),
+                      dict(action='write',path='calc2.py',text='def add(a, b):\n    return a - b\n\ndef add(a, b):\n    return a + b\n'),
+                      dict(action='finish',summary='fixed'),dict(action='finish',summary='fixed')])
+        prompts=[]
+        def infer(messages,*a,**k):
+            prompts.append(messages[-1]['content'])
+            return json.dumps(next(replies)),dict(total_tokens=1),{}
+        with (patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]),
+              patch.object(agent,'COPIED_ROWS',1)):
+            agent.execute(task,lai.folder(uid),lai.save)
+        self.assertIn('is a copy of calc.py, and this text keeps only 0 of its 2 lines',prompts[2])
+        self.assertTrue(prompts[3].startswith('Written'),prompts[3])  # keeps both lines: an edit
+        self.assertEqual(task['copied'],{'calc2.py':'calc.py'})
+        self.assertEqual(task['status'],'passed')
+
     def test_excerpt_by_lines(self):
         text='\n'.join(f'row {i}' for i in range(1,11))
         self.assertEqual(agent.excerpt(text,dict(lines='3-4'),'f'),'3: row 3\n4: row 4\n[10 lines in all]')
