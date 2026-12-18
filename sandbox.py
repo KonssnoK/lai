@@ -241,6 +241,12 @@ def check(folder,root,files,project,remaining,cancel=None,live=False,keep_failed
                     except BaseException:
                         proc.kill()
                         sp.run(['docker','rm','-f',container],capture_output=True,timeout=10)
+                        # A cancelled or stopped command still says where it was: keep the end of its output.
+                        reader.join(timeout=5)
+                        try:
+                            (folder/'stopped_output.txt').write_text(clean(buf.decode(errors='replace'))[-4000:],encoding='utf8')
+                        except OSError:
+                            pass
                         raise
                     reader.join()
                     if export:

@@ -113,6 +113,10 @@ def fail(t,error):
         t['cancel_reason']=(f"Cancelled by {marker.get('by','an unknown source')}"+(f' at {when}' if when else '') if marker
                             else 'Cancelled: no cancel request recorded (stopped by LAI itself)')
         t['issues']=[t['cancel_reason']]
+        stopped=folder(t['id'])/'stopped_output.txt'
+        if stopped.is_file() and not t.get('summary'):
+            # What a cancelled command printed last: where it was when it was stopped.
+            t['summary']='Output when cancelled:\n'+stopped.read_text('utf8',errors='replace')[-900:]
     if t['status']=='escalated' and isinstance(error,INTERRUPTION):
         reason='Interrupted: the model server connection was lost ('+type(error).__name__+')'
         t.update(escalation=reason,issues=[reason],interrupted=True)

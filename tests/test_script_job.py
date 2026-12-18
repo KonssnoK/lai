@@ -101,8 +101,8 @@ class ScriptJobTests(TestCase):
         class Proc:
             killed=False
             def __init__(self,*a,**k):
-                self.stdout=io.BytesIO(b'')
-                self.stderr=io.BytesIO(b'')
+                self.stdout=io.BytesIO(b'start: 40 jobs\nwaiting on lock\n')
+                self.stderr=io.BytesIO(b'start: 40 jobs\nwaiting on lock\n')
             def __enter__(self):
                 return self
             def __exit__(self,*a):
@@ -123,6 +123,7 @@ class ScriptJobTests(TestCase):
             with self.assertRaises(InterruptedError):
                 sandbox.check(folder,self.d,[],project,lambda:7200,cancel=cancel)
         self.assertTrue(Proc.killed)
+        self.assertIn('waiting on lock',(folder/'stopped_output.txt').read_text('utf8'))  # where it was when stopped
 
 
 class TimeoutExportTests(TestCase):
