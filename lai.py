@@ -30,7 +30,7 @@ from cloud_usage import aggregate
 from common import clean, git, matches, SECRET  # noqa: F401 (re-exported)
 from engine import CFG, ROOT, context_for, efforts, free_gpu as free_comfy_gpu, hardware, project_root, role_contexts, role_spec, vision_context
 # Re-exported so dashboard, benches and tests keep one import surface.
-from runner import answer, conversation, fail, history, run  # noqa: F401
+from runner import CONTEXT_FULL, answer, conversation, fail, history, retry_context, run  # noqa: F401
 from scheduler import lane_estimates, live_rates, load_for_task, order, request_restart, worker  # noqa: F401
 from store import chat_index, enqueue, folder, read, refresh_settings, save, tasks, write  # noqa: F401
 
@@ -345,7 +345,8 @@ def prompt(goal:str,model:str='',context:int|None=None,reasoning_effort:str='off
 
 @mcp.tool()
 def run_script(project:str,command:str,note:str='',priority:int=0,args:list[str]|None=None,
-               files:dict[str,str]|None=None,then:list[str]|None=None,vision:dict|None=None,measure:dict|None=None) -> str:
+               files:dict[str,str]|None=None,then:list[str]|None=None,vision:dict|None=None,measure:dict|None=None,
+               copies:dict|None=None) -> str:
     """Queue approved project commands to run in the sandbox with no model: no agent slot, no context, no LLM steps.
     For long plain loops such as a render backlog. args are appended to the first command. files (up to 16 small text
     files, 64 KiB each) are written into the job's copy of the repo, so data rounds need no commit. then chains up to
@@ -357,9 +358,12 @@ def run_script(project:str,command:str,note:str='',priority:int=0,args:list[str]
     The built-in step "measure" reports the median CIE Lab of named boxes of every PNG and the dE76 to the same boxes
     of reference images: measure={"patches": {"cheek": [left,top,right,bottom]}, "references": ["/live/<alias>/ref.png"],
     "max_de": 6}. With max_de each render passes or fails; put measure before vision so finalists pass both.
+    copies makes files from existing ones with no model: {"out/r2/runner.py": {"from": "out/r1/runner.py" or
+    "/live/<alias>/...", "edits": [{"old": exact text, "text": replacement}]}}, up to 8. Each old must occur exactly
+    once, or the call is refused naming the edit. The results join files.
     Returns a task ID."""
     refresh_settings()
-    return script_job.queue(project,command,note,priority,args,files,then,vision,measure)
+    return script_job.queue(project,command,note,priority,args,files,then,vision,measure,copies)
 
 
 @mcp.tool()
@@ -524,6 +528,16 @@ def finished_at(t):
     return t.get('ended') or ((t.get('start') or t['created'])+(t.get('seconds') or 0))
 
 
+def headline(t):
+    """ESCALATED 1d2ba1a3 developer: LoopError ... (one line for a completion feed)."""
+    kind=t.get('script') or t.get('workflow') or t['role']
+    why=t.get('escalation') or t.get('cancel_reason') if t['status']!='passed' else t.get('summary')
+    line=f"{t['status'].upper()} {t['id'][:8]} {kind}"+(f": {clean(str(why))}" if why else '')
+    if t.get('retried_as'):
+        line+=f' (retried automatically as {t["retried_as"][:8]})'
+    return line[:300]
+
+
 def project_events(project,since=0,timeout=0.0,poll=1.0):
     """Every task of the project that finished after the cursor `since`, oldest first, plus a new cursor and the
     project's running and queued tasks. Blocks up to timeout seconds while nothing new has finished. A client that
@@ -553,6 +567,8 @@ def project_events(project,since=0,timeout=0.0,poll=1.0):
         if fresh or owner_pause.clock()>=until:
             return dict(cursor=fresh[-1]['finish_seq'] if fresh else since,
                         finished=[result(t['id']) for t in fresh],more=len(fresh)==50,
+                        # One line per finished task, so an escalation stands out in a log of the feed.
+                        headlines=[headline(t) for t in fresh],
                         running=[dict(id=t['id'],kind=t.get('script') or t['role'],seconds=round(time.time()-(t.get('start') or t['created'])))
                                  for t in rows if t['status']=='running'],
                         queued=[dict(id=t['id'],kind=t.get('script') or t['role'],reason=t.get('queue_reason'))
@@ -675,27 +691,6 @@ def request_cancel(task_id,by):
             write(marker,dict(by=by,time=time.time()))
         return 'requested'
     return 'already finished'
-
-
-CONTEXT_FULL=re.compile(r'Context window full: the prompt needs about (\d+) of (\d+) tokens')
-
-
-def retry_context(t,context=None):
-    """The context for a retry: the one asked for, else room for the prompt a context-full failure needed, else the
-    task's own."""
-    if context is not None:
-        return context
-    full=CONTEXT_FULL.search(str(t.get('escalation') or ''))
-    if not full:
-        return t.get('context')
-    needed=int(full[1])
-    maximum=min(CFG.get('context_pool',CFG['context']*CFG['slots']),CFG.get('max_context',CFG['context']))
-    # Half again as much, so the steps after the one that overflowed fit too, in 4096-token steps.
-    raised=min(maximum,-(-(needed*3//2)//4096)*4096)
-    if raised<=needed:
-        raise ValueError(f'The task needed about {needed} tokens of context; the maximum is {maximum}. '
-                         'Resubmit with a shorter goal or fewer attached files.')
-    return max(raised,t.get('context') or 0)
 
 
 @mcp.tool()

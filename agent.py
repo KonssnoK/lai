@@ -63,6 +63,7 @@ QUEUE_REMINDERS=2  # finishes refused for a missing queue_script before the task
 AGENT_SCRIPTS=4     # Script jobs one agent task may queue (project "agent_scripts" lists which commands)
 CONTINUATIONS=4     # Follow-up tasks one goal may chain while waiting on the jobs it queued
 IDLE_STEPS=12
+WRITE_FIRST=6  # steps of only reads, lists and searches before anything is written: the first warning comes sooner
 REPEAT_FAILURES=3
 
 
@@ -481,8 +482,10 @@ class Session:
         if refusal and refusal==self.last_refusal:
             found=f'you sent the same {kind} action again and it was refused again with: "{text[:300]}". Change the field it names'
         self.last_refusal=refusal
-        if self.writable and self.idle>=IDLE_STEPS:
-            found=found or f'{self.idle} steps passed without a write, run or check'
+        first=not (self.changed or self.inherited or self.queued)
+        if self.writable and self.idle>=(WRITE_FIRST if first else IDLE_STEPS):
+            found=found or (f'{self.idle} steps passed with only reads and nothing written yet' if first else
+                            f'{self.idle} steps passed without a write, run or check')
         if not found:
             return ''
         if self.nudged:
@@ -492,6 +495,10 @@ class Session:
         self.reads.clear()
         self.idle=self.repeat_failure=0
         self.last_failure=None
+        if first:
+            return (f'\nLoop warning: {found}. Write the file now with what you have: copy(path, to) the closest '
+                    'existing file and replace(path, edits=[...]) its lines, or write(path, text). Gaps can be fixed '
+                    'after a first run. A further loop ends this task.')
         return (f'\nLoop warning: {found}. Stop reading what you already have. '
                 'Write the file or change the approach now. A further loop ends this task.')
 
@@ -607,9 +614,26 @@ class Session:
             return 'Invalid action. Use one JSON object with action and arguments.'
 
     def list_files(self,kind,action,name,value):
-        if isinstance(name,str) and name.startswith('/code'):
+        """Files of the task, or of one folder: a task folder, /code/..., or a /live/... folder this task may read."""
+        name=name.strip() if isinstance(name,str) else ''
+        if name.startswith('/code'):
             return '\n'.join(n for n in sorted(self.code_files()) if n.startswith(name)) or f'No code-mount files under {name}.'
-        return '\n'.join(sorted(self.files|set(self.attached)|set(self.images)))
+        if name.startswith('/live'):
+            try:
+                entries=permissions_access.live_listing(self.project,self.task,name)
+            except ValueError as error:
+                return str(error)
+            return '\n'.join(entries) or f'Nothing under {name} is in this task\'s read access.'
+        everything=sorted(self.files|set(self.attached)|set(self.images))
+        folder=name.strip('/')
+        if not folder or folder=='.':
+            return '\n'.join(everything)
+        inside=[n for n in everything if n.startswith(folder+'/')]
+        if inside:
+            return '\n'.join(inside)
+        live=permissions_access.live_alias(self.project,project_root(self.project),folder+'/x')
+        hint=f' It may exist in the working tree: list("{live.rsplit("/",1)[0]}").' if live else ''
+        return f'No task files under {folder}/ (the task works at its base commit; untracked files are not here).{hint}'
 
     def code_files(self):
         """The project's read-only code-mount files by their /code/<alias>/ path, as the sandbox mounts them."""

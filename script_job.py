@@ -13,7 +13,7 @@ import shutil
 import time
 
 import assets
-from access import live_path
+from access import denied, live_path
 import host_train
 import measure
 from measure import MEASURE
@@ -93,7 +93,52 @@ def validate(project,command,args,files,then,vision=None,measure_spec=None):
     return steps
 
 
-def queue(project_name,command,note='',priority=0,args=None,files=None,then=None,vision=None,measure=None,**extra):
+MAX_COPIES=8
+
+
+def copied(spec,copies):
+    """files entries made from existing files: {out_path: {"from": source, "edits": [{"old", "text"}, ...]}}.
+    source is a path in the project's working tree or a /live/<alias>/... path. Each old must occur exactly once in the
+    text as it stands, so a stale template fails here, at submit, and not after a render."""
+    if not isinstance(copies,dict) or not 1<=len(copies)<=MAX_COPIES:
+        raise ValueError(f'copies must map 1 to {MAX_COPIES} output paths to {{"from": path, "edits": [{{"old","text"}}]}}')
+    root=project_root(spec).resolve()
+    out={}
+    for target,how in copies.items():
+        if not isinstance(how,dict) or not isinstance(how.get('from'),str) or set(how)-{'from','edits'}:
+            raise ValueError(f'copies[{target!r}] must be {{"from": path, "edits": [...]}}')
+        source=how['from']
+        if source.startswith('/live/'):
+            path=live_path(spec,source)
+        else:
+            if not safe(root,source) or denied(spec,source):
+                raise ValueError(f'copies[{target!r}]: from {source!r} must be a file path in the project\'s working tree '
+                                 'or a /live/<alias>/... path')
+            path=root/source
+        if not path.is_file():
+            raise ValueError(f'copies[{target!r}]: {source} not found')
+        try:
+            text=path.read_text('utf8')
+        except UnicodeDecodeError:
+            raise ValueError(f'copies[{target!r}]: {source} is not UTF-8 text') from None
+        edits=how.get('edits') or []
+        if not isinstance(edits,list) or len(edits)>64:
+            raise ValueError(f'copies[{target!r}]: edits must be a list of up to 64 {{"old","text"}}')
+        for n,edit in enumerate(edits,1):
+            if (not isinstance(edit,dict) or set(edit)!={'old','text'} or not isinstance(edit['old'],str) or not edit['old']
+                    or not isinstance(edit['text'],str)):
+                raise ValueError(f'copies[{target!r}] edit {n}: give {{"old": exact text, "text": replacement}}')
+            count=text.count(edit['old'])
+            if count!=1:
+                raise ValueError(f'copies[{target!r}] edit {n}: "old" occurs {count} times in {source}'
+                                 f'{" (after the edits before it)" if n>1 else ""}; it must occur exactly once. '
+                                 f'Start of old: {edit["old"][:80]!r}')
+            text=text.replace(edit['old'],edit['text'])
+        out[target]=text
+    return out
+
+
+def queue(project_name,command,note='',priority=0,args=None,files=None,then=None,vision=None,measure=None,copies=None,**extra):
     """Validate and queue a script job (run_script's core, shared with agent tasks). Returns its task ID."""
     spec=CFG['projects'].get(project_name)
     if not spec or (command not in spec.get('commands',{}) and command not in (spec.get('host_commands') or {})):
@@ -104,6 +149,12 @@ def queue(project_name,command,note='',priority=0,args=None,files=None,then=None
         raise ValueError('Priority must be -10 to 10')
     if not isinstance(note,str) or len(note)>400 or SECRET.search(note):
         raise ValueError('Invalid note')
+    if copies is not None:
+        made=copied(spec,copies)
+        clash=set(made)&set(files or {})
+        if clash:
+            raise ValueError('copies and files both write '+', '.join(sorted(clash)))
+        files={**(files or {}),**made}
     steps=validate(spec,command,args,files,then,vision,measure)
     extra.update({k:v for k,v in dict(args=args,files=files,then=then,vision=vision,measure=measure).items() if v})
     return store.enqueue(project_name,('Script '+' > '.join(steps)+(': '+note if note else '')),'developer',CFG['default_model'],0,

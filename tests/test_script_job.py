@@ -60,6 +60,26 @@ class ScriptJobTests(TestCase):
         self.assertEqual(task['status'],'escalated')
         self.assertIn('Script filler wrote 150 PNGs that were not exported (a/b/c/d/x.png)',task['escalation'])
 
+    def test_copies_make_files_from_a_template_with_exact_edits(self):
+        template=self.d/'demo'/'runs'/'r1'
+        template.mkdir(parents=True)
+        (template/'runner.py').write_text('SEEDS = [1, 2]\nWORDS = "smile"\nprint(SEEDS, WORDS)\n',encoding='utf8')
+        copies={'runs/r2/runner.py':{'from':'runs/r1/runner.py','edits':[{'old':'SEEDS = [1, 2]','text':'SEEDS = [7]'},
+                                                                         {'old':'"smile"','text':'"frown"'}]}}
+        uid=lai.run_script('demo','filler',args=['runs/r2/runner.py'],copies=copies)
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertEqual(task['files'],{'runs/r2/runner.py':'SEEDS = [7]\nWORDS = "frown"\nprint(SEEDS, WORDS)\n'})
+        for edits,why in (([{'old':'SEEDS = [1, 2]','text':'X'},{'old':'SEEDS = [1, 2]','text':'Y'}],'edit 2: "old" occurs 0 times'),
+                          ([{'old':'nope','text':'x'}],'edit 1: "old" occurs 0 times'),
+                          ([{'old':'S','text':'x'}],'occurs 6 times')):
+            with self.assertRaisesRegex(ValueError,why):
+                lai.run_script('demo','filler',copies={'runs/r3/runner.py':{'from':'runs/r1/runner.py','edits':edits}})
+        for source in ('../outside.py','runs/r1/missing.py','.git/config'):
+            with self.assertRaises(ValueError):
+                lai.run_script('demo','filler',copies={'x.py':{'from':source,'edits':[]}})
+        with self.assertRaisesRegex(ValueError,'both write'):
+            lai.run_script('demo','filler',files={'x.py':''},copies={'x.py':{'from':'runs/r1/runner.py'}})
+
     def test_unknown_command_is_refused(self):
         with self.assertRaises(ValueError):
             lai.run_script('demo','rm_everything')

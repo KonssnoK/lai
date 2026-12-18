@@ -1,5 +1,6 @@
 """Run one dispatched task: direct chats, agent jobs, workflows and IDE requests."""
 import json
+import re
 from pathlib import Path
 import subprocess as sp
 import time
@@ -55,7 +56,28 @@ INTERRUPTION=(httpx.TransportError,ConnectionError)
 CARRIED=('inputs','parameters','shared','tools','mode','priority','plan_source','vision_check','role_hint','expected_summary','workflow','script','args','files','then','access','vision','live_names','after','continuation','continues','spawned_by','follow_up_model','start_from')
 
 
-def requeue_once(t,reason):
+CONTEXT_FULL=re.compile(r'Context window full: the prompt needs about (\d+) of (\d+) tokens')
+
+
+def retry_context(t,context=None):
+    """The context for a retry: the one asked for, else room for the prompt a context-full failure needed, else the
+    task's own."""
+    if context is not None:
+        return context
+    full=CONTEXT_FULL.search(str(t.get('escalation') or ''))
+    if not full:
+        return t.get('context')
+    needed=int(full[1])
+    maximum=min(CFG.get('context_pool',CFG['context']*CFG['slots']),CFG.get('max_context',CFG['context']))
+    # Half again as much, so the steps after the one that overflowed fit too, in 4096-token steps.
+    raised=min(maximum,-(-(needed*3//2)//4096)*4096)
+    if raised<=needed:
+        raise ValueError(f'The task needed about {needed} tokens of context; the maximum is {maximum}. '
+                         'Resubmit with a shorter goal or fewer attached files.')
+    return max(raised,t.get('context') or 0)
+
+
+def requeue_once(t,reason,context=None):
     """Queue one automatic retry of an agent job cut off by infrastructure, resuming its partial work.
     Returns the new task ID, or None when the job is not eligible or was itself an automatic retry."""
     if t.get('auto_retry_of') or t.get('provider') or t.get('direct') or t.get('compare') or t.get('workflow'):
@@ -64,7 +86,7 @@ def requeue_once(t,reason):
     if t.get('partial') and (folder(t['id'])/'partial.patch').is_file() and t.get('mode','worktree')=='worktree':
         extra['resume_from']=t['id']
     try:
-        uid=store.enqueue(t['project'],t['goal'],t['role'],t.get('model_fallback',{}).get('requested',t['model']),t['context'],
+        uid=store.enqueue(t['project'],t['goal'],t['role'],t.get('model_fallback',{}).get('requested',t['model']),context or t['context'],
                           t.get('reasoning_effort','off'),auto_retry_of=t['id'],**extra)
     except (ValueError,OSError):
         return None
@@ -330,6 +352,15 @@ def run(t):
         fail(t,error)
         if t.get('interrupted'):
             requeue_once(t,t['escalation'])
+        elif not t.get('script') and CONTEXT_FULL.search(t.get('escalation') or ''):
+            # The prompt outgrew the context: one automatic retry with room for it, from any partial work.
+            try:
+                size=retry_context(t)
+            except ValueError as limit:
+                t['issues']=[t['escalation'],str(limit)]
+            else:
+                if size>t['context']:
+                    requeue_once(t,t['escalation'],size)
     t['seconds']=round(time.time()-t['start'],3)
     t.setdefault('ended',time.time())  # every finished task gets an end time: completion feeds page by it
     memory.try_checkpoint(store.S,t)

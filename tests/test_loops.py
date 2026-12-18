@@ -59,17 +59,45 @@ class LoopTests(TestCase):
         self.assertIn('return a + b',(lai.folder(again)/'change.patch').read_text())
         self.assertEqual(done['base'],task['base'])
 
+    def test_context_full_retries_once_with_room_and_the_feed_says_so(self):
+        uid=lai.submit('demo','fix',context=16384)
+        task=lai.read(lai.folder(uid)/'task.json')
+        task.update(status='running',start=__import__('time').time())
+        full=RuntimeError('Context window full: the prompt needs about 19970 of 16384 tokens. Raise context.')
+        with patch.dict(lai.CFG,max_context=65536,context_pool=65536),patch.object(runner,'execute',side_effect=full):
+            runner.run(task)
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertEqual(task['status'],'escalated')
+        again=lai.read(lai.folder(task['retried_as'])/'task.json')
+        self.assertEqual((again['context'],again['auto_retry_of']),(32768,uid))
+        # The automatic retry is not retried again.
+        again.update(status='running',start=__import__('time').time())
+        with patch.dict(lai.CFG,max_context=65536,context_pool=65536),patch.object(runner,'execute',side_effect=full):
+            runner.run(again)
+        self.assertNotIn('retried_as',lai.read(lai.folder(again['id'])/'task.json'))
+        feed=lai.project_events('demo',0)
+        line=next(h for h in feed['headlines'] if h.startswith('ESCALATED '+uid[:8]))
+        self.assertIn('Context window full',line)
+        self.assertIn('retried automatically as '+task['retried_as'][:8],line)
+
     def test_idle_steps_and_no_step_cap(self):
-        # 30 distinct reads with no write: one warning at 12 idle steps, the loop at 24.
+        # Distinct reads with nothing written yet: a write-now warning at 6 steps, the loop at 12.
         uid=lai.submit('demo','fix')
         task=self.run_task(uid,iter(dict(action='read',path='calc.py',offset=i) for i in range(40)))
-        self.assertIn('Loop',task['escalation'])
-        self.assertEqual(task['steps'],24)
+        self.assertIn('nothing written yet',task['escalation'])
+        self.assertEqual(task['steps'],12)
+        self.assertTrue(any('Write the file now with what you have' in p for p in self.prompts))
+        # After a first write the allowance is 12 idle steps: warning at 12, loop at 24 more.
+        uid=lai.submit('demo','fix')
+        task=self.run_task(uid,iter([dict(action='write',path='calc.py',text=FIX)]+
+                                    [dict(action='read',path='calc.py',offset=i) for i in range(40)]))
+        self.assertIn('without a write, run or check',task['escalation'])
+        self.assertEqual(task['steps'],25)
         # Progress without loops passes the old 12-step default.
         uid=lai.submit('demo','fix')
         replies=iter([*(dict(action='read',path='calc.py',offset=i % 9) for i in range(20)),
                       dict(action='write',path='calc.py',text=FIX),dict(action='finish',summary='done')])
-        with patch.object(agent,'IDLE_STEPS',100),patch.object(agent,'REPEAT_READS',100):
+        with patch.object(agent,'IDLE_STEPS',100),patch.object(agent,'WRITE_FIRST',100),patch.object(agent,'REPEAT_READS',100):
             task=self.run_task(uid,replies)
         self.assertEqual((task['status'],task['steps']),('passed',22))
 

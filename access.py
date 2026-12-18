@@ -92,6 +92,33 @@ def live_path(project,name):
     return path
 
 
+def live_listing(project,task,name,limit=300):
+    """The entries of a /live/<alias>/<folder> this agent task may read, as /live paths (folders end in /)."""
+    parts=name.rstrip('/').split('/') if isinstance(name,str) else []
+    mounts=project.get('live_mounts') or {}
+    if len(parts)<3 or parts[:2]!=['','live'] or parts[2] not in mounts or any(x in ('','.','..') for x in parts[3:]):
+        raise ValueError('list a /live/<alias>/<folder> of a live mount: '+', '.join('/live/'+a for a in sorted(mounts)))
+    root=project_root(mounts[parts[2]]).resolve()
+    folder=(root/'/'.join(parts[3:])).resolve()
+    if (folder!=root and root not in folder.parents) or not folder.is_dir():
+        raise ValueError(f'{name} is not a folder inside the live mount')
+    grant=((task.get('access') or {}).get('granted') or {}).get('read',[])
+    patterns=[q for p in grant if p.startswith('/live/') for q in (p,p.rstrip('/')+'/*')]
+    base='/'.join(parts)
+    out=[]
+    for entry in sorted(folder.iterdir(),key=lambda e:e.name):
+        if entry.is_symlink():
+            continue
+        path=f'{base}/{entry.name}'
+        probe=path+'/x' if entry.is_dir() else path
+        if matches(probe,patterns) and not denied(project,probe.split('/',3)[-1]):
+            out.append(path+('/' if entry.is_dir() else ''))
+            if len(out)>=limit:
+                out.append(f'... (first {limit} entries)')
+                break
+    return out
+
+
 def live_alias(project,repo,name):
     """The /live/<alias>/... path of a checkout file when one of the project's live mounts holds it, else None.
     The deepest mount wins, so a mount of the whole working tree serves whatever narrower mounts do not."""

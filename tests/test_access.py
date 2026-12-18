@@ -127,3 +127,26 @@ class LiveReadTests(AccessTests):
         self.assertIn('not in this task\'s read access',seen[3])
         self.assertIn('not in this task\'s read access',seen[4])
         self.assertIn('live_mounts',lai.options())
+
+    def test_agent_lists_task_and_granted_live_folders(self):
+        art=self.d/'art'
+        (art/'jobs'/'old').mkdir(parents=True)
+        (art/'jobs'/'r1.json').write_text('{}')
+        (art/'private.json').write_text('{}')
+        with patch.dict(lai.CFG['projects']['demo'],access={'read':['*'],'write':['*']},live_mounts={'art':{'path':str(art)}}):
+            uid=lai.submit('demo','Fix add.',access={'read':['/live/art/jobs']})
+            seen=[]
+            replies=iter([dict(action='list',path='/live/art/jobs'),dict(action='list',path='/live/art'),
+                          dict(action='list',path='/live/art/../..'),dict(action='list',path='missing_dir'),
+                          dict(action='write',path='calc.py',text=FIX),dict(action='finish',summary='done'),
+                          dict(action='finish',summary='done')])
+            def infer(messages,*a,**k):
+                seen.append(messages[-1]['content'] if isinstance(messages[-1]['content'],str) else '')
+                return json.dumps(next(replies)),dict(total_tokens=1),{}
+            task=lai.read(lai.folder(uid)/'task.json')
+            with patch.object(agent,'infer',infer),patch.object(agent,'check',return_value=[dict(exit=0,output='ok')]):
+                agent.execute(task,lai.folder(uid),lai.save)
+        self.assertEqual(seen[1],'/live/art/jobs/old/\n/live/art/jobs/r1.json')
+        self.assertEqual(seen[2],'/live/art/jobs/')  # private.json is outside the grant
+        self.assertIn('list a /live/<alias>/<folder>',seen[3])
+        self.assertIn('No task files under missing_dir/',seen[4])

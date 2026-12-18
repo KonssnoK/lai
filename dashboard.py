@@ -408,6 +408,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not RESTARTABLE:
                     raise ValueError('This dashboard was not started with lai.cmd dashboard, so it cannot start itself again. '
                                      'Stop it and run lai.cmd dashboard.')
+                # Start only a dashboard that can load: a checkout caught mid-edit would leave none running.
+                probe=sp.run([sys.executable,'-c','import dashboard'],cwd=ROOT,capture_output=True,text=True,timeout=60)
+                if probe.returncode:
+                    raise ValueError('Not restarted: the current checkout does not load. '+
+                                     (probe.stderr.strip().splitlines() or ['(no output)'])[-1][:120])
                 self.server.restart=True
                 self.send({'result':'restarting'})
                 self.server.shutdown()
