@@ -121,6 +121,41 @@ class ProxyGuidanceTests(ProxyTests):
                     self.assertEqual(json.loads(r.read()),{'busy':True})
                 self.assertEqual(self.call('GET','/queue'),200)  # reads still work
 
+    def test_slash_names_are_resent_with_comfyuis_backslashes(self):
+        names=['style_library\\StyleMk2Illust.safetensors','other\\x.safetensors']
+        class Picky(BaseHTTPRequestHandler):
+            seen=[]
+            def log_message(self,*a):
+                pass
+            def do_POST(self):
+                prompt=json.loads(self.rfile.read(int(self.headers['Content-Length'])))['prompt']
+                Picky.seen.append(prompt['3']['inputs']['lora_name'])
+                value=prompt['3']['inputs']['lora_name']
+                if value in names:
+                    status,data=200,{'prompt_id':'p1','number':1,'node_errors':{}}
+                else:
+                    status,data=400,{'error':{'type':'prompt_outputs_failed_validation'},'node_errors':{'3':{'class_type':'LoraLoader',
+                        'errors':[{'type':'value_not_in_list','extra_info':{'input_name':'lora_name','received_value':value,
+                                                                            'input_config':[names,{}]}}]}}}
+                body=json.dumps(data).encode()
+                self.send_response(status)
+                self.send_header('Content-Length',str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        upstream=serve(Picky)
+        self.addCleanup(upstream.server_close)
+        self.addCleanup(upstream.shutdown)
+        prompt=lambda name:json.dumps({'prompt':{'3':{'class_type':'LoraLoader','inputs':{'lora_name':name}}}}).encode()
+        with patch.object(comfy_proxy,'UPSTREAM',urlsplit(f'http://127.0.0.1:{upstream.server_port}')):
+            self.assertEqual(self.call('POST','/prompt',prompt('style_library/StyleMk2Illust.safetensors'),
+                                       {'Content-Type':'application/json'}),200)
+            self.assertEqual(Picky.seen,['style_library/StyleMk2Illust.safetensors',names[0]])
+            # A name that is wrong for another reason is not guessed: ComfyUI's refusal comes back with suggestions.
+            Picky.seen.clear()
+            self.assertEqual(self.call('POST','/prompt',prompt('style_library/Style.safetensors'),
+                                       {'Content-Type':'application/json'}),400)
+            self.assertEqual(len(Picky.seen),1)
+
     def test_value_not_in_list_gets_suggestions(self):
         names=['style_library\\StyleMk2Illust.safetensors','style_library\\Hero_v5.safetensors','other\\x.safetensors']
         error={'type':'value_not_in_list','extra_info':{'input_name':'lora_name','received_value':'style_library/StyleMk2Illust.safetensors'}}

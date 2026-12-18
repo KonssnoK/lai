@@ -29,6 +29,46 @@ def training():
     return any(os.path.exists(p) for p in LOCKS)
 
 
+def options_for(entry,node,nodes,extra):
+    config=extra.get('input_config')
+    options=config[0] if isinstance(config,list) and config and isinstance(config[0],list) else None
+    if options is None:
+        options=valid_options(entry.get('class_type') or nodes.get(node,{}).get('class_type'),extra.get('input_name'))
+    return options
+
+
+def fix_separators(reply,request):
+    """A prompt ComfyUI refused only for path separators (studio/x.safetensors where it lists studio\\x.safetensors):
+    the same prompt with ComfyUI's own spelling of those names, or None. Every process of a job goes through this
+    proxy, so a tool's subprocess needs no patch of its own."""
+    try:
+        data=json.loads(reply)
+        body=json.loads(request)
+        nodes=body['prompt']
+    except (ValueError,KeyError,TypeError):
+        return None
+    fixed=0
+    for node,entry in (data.get('node_errors') or {}).items():
+        for error in entry.get('errors',[]) if isinstance(entry,dict) else []:
+            extra=error.get('extra_info') or {}
+            value,name=extra.get('received_value'),extra.get('input_name')
+            if error.get('type')!='value_not_in_list' or not isinstance(value,str) or not isinstance(name,str):
+                continue
+            inputs=(nodes.get(node) or {}).get('inputs') or {}
+            if inputs.get(name)!=value:
+                continue
+            options=options_for(entry,node,nodes,extra) or []
+            same=[o for o in options if isinstance(o,str) and o!=value and o.replace('\\','/')==value.replace('\\','/')]
+            if len(same)!=1:
+                return None  # some other error, or an ambiguous name: let ComfyUI's reply through
+            inputs[name]=same[0]
+            fixed+=1
+    if not fixed:
+        return None
+    print(f'rewrote {fixed} path separators to ComfyUI\'s spelling',file=sys.stderr,flush=True)
+    return json.dumps(body).encode()
+
+
 def suggest(reply,request):
     """Add the closest valid names to ComfyUI's value_not_in_list errors, so a job does not guess."""
     try:
@@ -42,10 +82,7 @@ def suggest(reply,request):
             extra=error.get('extra_info') or {}
             if error.get('type')!='value_not_in_list' or not isinstance(extra.get('received_value'),str):
                 continue
-            config=extra.get('input_config')
-            options=config[0] if isinstance(config,list) and config and isinstance(config[0],list) else None
-            if options is None:
-                options=valid_options(entry.get('class_type') or nodes.get(node,{}).get('class_type'),extra.get('input_name'))
+            options=options_for(entry,node,nodes,extra)
             if not options:
                 continue
             key=lambda v:str(v).replace('/','\\').lower()
@@ -138,17 +175,15 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as error:
                     return self.refuse(400,str(error))
         headers={k:v for k,v in self.headers.items() if k.lower() not in HOP|{'host','content-length'}}
-        if body is not None:
-            headers['Content-Length']=str(len(body))
-        upstream=HTTPConnection(UPSTREAM.hostname,UPSTREAM.port or 80,timeout=600)
         try:
-            upstream.request(self.command,self.path,body=body,headers=headers)
-            reply=upstream.getresponse()
-            data=reply.read()
+            reply,data=self.send_upstream(body,headers)
+            if reply.status==400 and body is not None and re.match(PREFIX+'prompt$',urlsplit(self.path).path):
+                again=fix_separators(data,body)
+                if again is not None:
+                    body=again
+                    reply,data=self.send_upstream(body,headers)
         except OSError as error:
             return self.refuse(502,'ComfyUI unreachable: '+type(error).__name__)
-        finally:
-            upstream.close()
         if reply.status==400 and body is not None and re.match(PREFIX+'prompt$',urlsplit(self.path).path):
             data=suggest(data,body)
         if reply.status==200 and body is not None and re.match(PREFIX+'prompt$',urlsplit(self.path).path):
@@ -164,6 +199,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length',str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def send_upstream(self,body,headers):
+        if body is not None:
+            headers=dict(headers,**{'Content-Length':str(len(body))})
+        upstream=HTTPConnection(UPSTREAM.hostname,UPSTREAM.port or 80,timeout=600)
+        try:
+            upstream.request(self.command,self.path,body=body,headers=headers)
+            reply=upstream.getresponse()
+            return reply,reply.read()
+        finally:
+            upstream.close()
 
     do_GET=do_POST=forward
 
