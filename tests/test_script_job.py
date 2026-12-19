@@ -62,7 +62,10 @@ class ScriptJobTests(TestCase):
 
     def test_a_renderer_that_exports_nothing_escalates(self):
         def fake_check(folder,root,files,spec,remaining,cancel=None,live=False,keep_failed=False,step=None,progress=None):
-            return [dict(command=spec['checks'][0],exit=0,output='Jobs completed.',images=[])]
+            png=folder/'render-x'/'_prep__mask.png'  # a working file, not a render
+            png.parent.mkdir(exist_ok=True)
+            png.write_bytes(b'png')
+            return [dict(command=spec['checks'][0],exit=0,output='GIVE UP',images=['render-x/_prep__mask.png'])]
         for listed,status in ((['filler'],'escalated'),([],'passed')):
             with patch.dict(lai.CFG['projects']['demo'],image_commands=listed):
                 uid=lai.run_script('demo','filler')
@@ -92,6 +95,18 @@ class ScriptJobTests(TestCase):
                 lai.run_script('demo','filler',copies={'x.py':{'from':source,'edits':[]}})
         with self.assertRaisesRegex(ValueError,'both write'):
             lai.run_script('demo','filler',files={'x.py':''},copies={'x.py':{'from':'runs/r1/runner.py'}})
+
+    def test_a_renderer_needs_comfyui_running(self):
+        with patch.dict(lai.CFG['projects']['demo'],image_commands=['filler'],network={'comfyui':True}):
+            uid=lai.run_script('demo','filler')
+            task=lai.read(lai.folder(uid)/'task.json')
+            task.update(status='running',start=time.time())
+            with (patch.object(script_job,'comfy_up',return_value=False),
+                  patch.object(script_job,'check',side_effect=AssertionError('must not run'))):
+                runner.run(task)
+        task=lai.read(lai.folder(uid)/'task.json')
+        self.assertEqual(task['status'],'escalated')
+        self.assertIn('ComfyUI is not running',task['escalation'])
 
     def test_a_failed_script_job_retries_as_a_script_job(self):
         uid=lai.run_script('demo','filler',note='backlog',args=['a'],files={'x.json':'[]'},priority=2)

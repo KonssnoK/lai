@@ -161,6 +161,20 @@ def queue(project_name,command,note='',priority=0,args=None,files=None,then=None
                          reasoning_effort='off',script=command,mode='worktree',priority=priority,**extra)
 
 
+def comfy_up():
+    """True when the host's ComfyUI answers."""
+    try:
+        return HTTP.get('http://127.0.0.1:8188/system_stats',timeout=5).status_code==200
+    except Exception:
+        return False
+
+
+def renders(images):
+    """The PNGs that count as an image command's output: not working files under a folder or name starting with _
+    (a runner's _prep masks are exported as _prep__mask.png)."""
+    return [p for p in images if not p.name.startswith('_')]
+
+
 def comfy_timing(queued):
     """GPU and queue seconds for the prompts a job queued, from ComfyUI's own history."""
     gpu=wait=0.0
@@ -212,6 +226,10 @@ def reporter(task,index,steps,name):
 def execute(task,folder,save):
     project=CFG['projects'][task['project']]
     steps=validate(project,task['script'],task.get('args'),task.get('files'),task.get('then'),task.get('vision'),task.get('measure'))
+    if network_mode(project) and set(steps)&set(project.get('image_commands',[])) and not comfy_up():
+        # A renderer with no ComfyUI only collects 502s: say so at once instead of after its retries.
+        raise RuntimeError('ComfyUI is not running (no answer on http://127.0.0.1:8188/system_stats). Start ComfyUI, '
+                           'then retry this job.')
     default=project.get('script_timeout',project.get('command_timeout',90))
     # script_timeouts gives single commands their own limit, e.g. a batch that runs for hours.
     limits=[int((project.get('script_timeouts') or {}).get(s,default)) for s in steps]
@@ -339,11 +357,12 @@ def execute(task,folder,save):
         task.update(status='escalated',escalation=(why+'. Use names of letters, digits, _ and -, at most '
                     f'{assets.NESTED_DEPTH-1} subfolders deep, and no two that export to the same name. '
                     f'{len(images)} images were exported.')[:900],issues=[out['output'][-400:]])
-    elif not images and [x for x in validation if x['step'] in project.get('image_commands',[])]:
+    elif not renders(images) and [x for x in validation if x['step'] in project.get('image_commands',[])]:
         # A renderer that exported nothing did not do its job, whatever its exit code says.
         step=next(x['step'] for x in validation if x['step'] in project.get('image_commands',[]))
-        task.update(status='escalated',escalation=f'Script {step} exited 0 but exported no images (project '
-                    '"image_commands" lists it as one that must). Check that it renders and writes PNGs to /output.',
+        task.update(status='escalated',escalation=f'Script {step} exited 0 but exported no images (project "image_commands" '
+                    f'lists it as one that must; {len(images)} working files under _ do not count). Check that it renders '
+                    'and writes PNGs to /output.',
                     issues=[out['output'][-400:]])
     else:
         task.update(status='passed',confidence='script exit 0')
