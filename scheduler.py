@@ -102,7 +102,12 @@ def load_for_task(engine,t,key,reason):
 
 
 RESTART='worker.restart'
-SCRIPT_SLOTS=2  # Concurrent script jobs across projects
+SCRIPT_SLOTS=2  # Concurrent script jobs across projects; local.json "script_slots" (1-8) overrides it
+
+
+def script_slots():
+    value=CFG.get('script_slots',SCRIPT_SLOTS)
+    return value if type(value) is int and 1<=value<=8 else SCRIPT_SLOTS
 
 
 def comfy_script(t):
@@ -154,7 +159,7 @@ def worker(exit_when_idle=False,wait=0):
     handed_off=False
     # held (the worker lock and the IDE port) is released before the pool, so a draining worker can hand the
     # queue to its successor while it still watches its own script jobs.
-    with ThreadPoolExecutor(max(8,CFG['slots']+1+SCRIPT_SLOTS)) as pool,ExitStack() as held:
+    with ThreadPoolExecutor(max(8,CFG['slots']+1+8)) as pool,ExitStack() as held:
         held.enter_context(FileLock(store.S/'worker.lock',timeout=wait))
         provider=held.enter_context(gateway.serve(store.S))
         (store.S/RESTART).unlink(missing_ok=True)  # A restart request was for the previous worker.
@@ -255,7 +260,7 @@ def worker(exit_when_idle=False,wait=0):
                                 waiting(t,'Waiting for the jobs its earlier step queued: '+', '.join(i[:8] for i in open_jobs))
                                 continue
                         if t.get('script'):
-                            if max(len(scripts),running_scripts)>=SCRIPT_SLOTS:
+                            if max(len(scripts),running_scripts)>=script_slots():
                                 waiting(t,'All script slots occupied')
                                 continue
                             if comfy_script(t) and training_busy():

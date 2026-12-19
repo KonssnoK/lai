@@ -462,3 +462,13 @@ class WithdrawTests(TestCase):
                 patch.object(script_job.HTTP,'post') as post:
             self.assertEqual(script_job.withdraw([('mine-1',1.0)]),[])
             post.assert_not_called()
+
+
+class ScriptSlotTests(TestCase):
+    def test_script_slots_come_from_config(self):
+        import scheduler
+        for value,expected in ((None,2),(4,4),(0,2),(9,2),('4',2)):
+            with patch.dict(lai.CFG,{'script_slots':value} if value is not None else {}):
+                if value is None:
+                    lai.CFG.pop('script_slots',None)
+                self.assertEqual(scheduler.script_slots(),expected)
