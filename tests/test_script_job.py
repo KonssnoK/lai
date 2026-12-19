@@ -93,6 +93,16 @@ class ScriptJobTests(TestCase):
         with self.assertRaisesRegex(ValueError,'both write'):
             lai.run_script('demo','filler',files={'x.py':''},copies={'x.py':{'from':'runs/r1/runner.py'}})
 
+    def test_a_failed_script_job_retries_as_a_script_job(self):
+        uid=lai.run_script('demo','filler',note='backlog',args=['a'],files={'x.json':'[]'},priority=2)
+        task=lai.read(lai.folder(uid)/'task.json')
+        task.update(status='escalated',escalation='RuntimeError Could not create the sandbox network')
+        lai.save(task)
+        again=lai.read(lai.folder(lai.retry(uid))/'task.json')
+        self.assertEqual((again['script'],again['args'],again['files'],again['priority'],again['context'],again['retry_of']),
+                         ('filler',['a'],{'x.json':'[]'},2,0,uid))
+        self.assertTrue(again['goal'].endswith(': backlog'))
+
     def test_unknown_command_is_refused(self):
         with self.assertRaises(ValueError):
             lai.run_script('demo','rm_everything')

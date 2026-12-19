@@ -45,8 +45,11 @@ def comfy_network(name,upstream='http://host.docker.internal:8188',queued=None):
             lock_mounts+=['--mount',f'type=bind,src={path.parent},dst=/locks/{i},readonly']
             locks.append(f'/locks/{i}/{path.name}')
     try:
-        if docker('network','create','--internal',net).returncode:
-            raise RuntimeError('Could not create the sandbox network')
+        made=docker('network','create','--internal',net)
+        if made.returncode:
+            why=clean(made.stderr or made.stdout).strip()[:300]
+            hint=' Docker is not running: start Docker Desktop, then retry.' if 'docker API' in why or 'daemon' in why else ''
+            raise RuntimeError(f'Could not create the sandbox network ({why}).{hint}')
         started=docker('run','-d','--rm','--pull=never','--name',proxy,'--network',net,'--network-alias','comfyui',
                        '--memory=256m','--cpus=1','--pids-limit=32','--cap-drop=ALL','--user=65534',
                        '--security-opt=no-new-privileges','--read-only','--env','LAI_UPSTREAM='+upstream,

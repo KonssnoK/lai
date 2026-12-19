@@ -750,6 +750,12 @@ def retry(task_id:str,model:str='',reasoning_effort:str|None=None,context:int|No
         raise ValueError('Resend the request from your IDE')
     if t['status'] not in ('rejected','escalated','cancelled'):
         raise ValueError('Not retryable')
+    if t.get('script'):
+        # A script job has no model or context: run the same commands, args and files again.
+        refresh_settings()
+        note=t['goal'].split(': ',1)[1] if ': ' in t['goal'] else ''
+        return script_job.queue(t['project'],t['script'],note,t.get('priority',0),t.get('args'),t.get('files'),
+                                t.get('then'),t.get('vision'),t.get('measure'),retry_of=task_id)
     effort=t.get('reasoning_effort','off') if reasoning_effort is None else reasoning_effort
     size=retry_context(t,context)
     # Retry asks for the model the client chose, not a fallback the scheduler picked.
