@@ -472,3 +472,20 @@ class ScriptSlotTests(TestCase):
                 if value is None:
                     lai.CFG.pop('script_slots',None)
                 self.assertEqual(scheduler.script_slots(),expected)
+
+
+class TrainingRaceTests(TestCase):
+    def test_a_released_comfy_job_waits_again_for_a_new_training(self):
+        busy=iter([True,True,False])
+        saved=[]
+        with patch.object(script_job,'training_busy',lambda:next(busy)),patch.object(script_job.time,'sleep'):
+            script_job.wait_for_training({},saved.append,lambda:1)
+        self.assertEqual(len(saved),1)
+        self.assertIn('Waiting for GPU training',saved[0]['progress']['detail'])
+
+    def test_a_cancel_ends_the_wait(self):
+        def remaining():
+            raise InterruptedError()
+        with patch.object(script_job,'training_busy',return_value=True),patch.object(script_job.time,'sleep'):
+            with self.assertRaises(InterruptedError):
+                script_job.wait_for_training({},lambda t:None,remaining)

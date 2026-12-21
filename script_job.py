@@ -20,7 +20,7 @@ from measure import MEASURE
 from agent import git, matches, safe
 from common import SECRET, task_clock
 import store
-from engine import CFG, HTTP, context_for, project_root
+from engine import CFG, HTTP, context_for, project_root, training_busy
 from permissions import review
 from sandbox import check, live_binds, network_mode
 
@@ -161,6 +161,23 @@ def queue(project_name,command,note='',priority=0,args=None,files=None,then=None
                          reasoning_effort='off',script=command,mode='worktree',priority=priority,**extra)
 
 
+TRAINING_POLL=15
+
+
+def wait_for_training(task,save,remaining):
+    """A ComfyUI job released by the scheduler can find a new training lock taken in the same moment (one training
+    ended, the next started). Before it has run anything it waits again instead of failing."""
+    said=False
+    while training_busy():
+        remaining()  # raises on cancel
+        if not said:
+            task['progress']=dict(percent=0.0,step='waiting',detail='Waiting for GPU training to finish: this job uses '
+                                  'ComfyUI, and a new training took the lock as it started',updated=time.time())
+            save(task)
+            said=True
+        time.sleep(TRAINING_POLL)
+
+
 def comfy_up():
     """True when the host's ComfyUI answers."""
     try:
@@ -264,6 +281,8 @@ def execute(task,folder,save):
            project.get('permissions',{}).get('docker','ask'))
     live_binds(project)  # fail early on a bad live_mounts entry
     caps=assets.limits(project)
+    if network_mode(project) and steps[0] not in host and steps[0] not in (VISION,MEASURE):
+        wait_for_training(task,save,remaining)
     images,results,queued,validation,lost=[],{},[],[],[]
     out,step_images=None,[]
     for i,(name,command) in enumerate(zip(steps,commands,strict=True)):
